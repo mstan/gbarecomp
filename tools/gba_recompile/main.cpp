@@ -1006,13 +1006,15 @@ void write_body(const std::string& dir,
                             "void %s(void) {\n", t.function.source_addr,
                             t.function.name.c_str());
             const auto body = emit_function_body_str(t.function, t.bytes.data(), t.bytes.size(),
-                t.function.source_addr, no_direct_names, alu_immediate_override_pcs, mod_function_hook_keys, true);
+                t.function.source_addr, no_direct_names, alu_immediate_override_pcs, mod_function_hook_keys, true,
+                false, block_cpu_timing);
             std::fwrite(body.data(), 1, body.size(), f);
             std::fprintf(f, "}\n\n");
             if (!t.cart_function.name.empty()) {
                 std::fprintf(f,"void %s(void) {\n",t.cart_function.name.c_str());
                 const auto cart_body=emit_function_body_str(t.cart_function,t.bytes.data(),t.bytes.size(),
-                    t.cart_function.source_addr,no_direct_names,alu_immediate_override_pcs,mod_function_hook_keys,true);
+                    t.cart_function.source_addr,no_direct_names,alu_immediate_override_pcs,mod_function_hook_keys,true,
+                    false,block_cpu_timing);
                 std::fwrite(cart_body.data(),1,cart_body.size(),f);
                 std::fprintf(f,"}\n\n");
             }

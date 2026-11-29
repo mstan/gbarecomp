@@ -246,10 +246,11 @@ std::string emit_function_body_str(
         }
     }
     ctx.alu_immediate_override_pcs = alu_immediate_override_pcs;
-    // Block CPU timing covers fixed cartridge-ROM code. RAM code (live byte
-    // guards, self-modifying stores) and the BIOS keep exact emission.
-    const bool block = block_timing && !runtime_ram_placement &&
-        (fn.addr >> 24) >= 8u && (fn.addr >> 24) <= 13u;
+    // Block CPU timing covers cartridge code in ROM and RAM. RAM templates keep
+    // their per-instruction live byte guards (self-modifying stores still leave
+    // through them); the BIOS keeps exact emission.
+    const uint32_t region = fn.addr >> 24;
+    const bool block = block_timing && (region == 2u || region == 3u || (region >= 8u && region <= 13u));
     ctx.block_timing = block;
     if (block) {
         native_regions = false;  // superseded: no per-instruction calls remain to remove
@@ -709,20 +710,26 @@ std::string emit_function_body_str(
                 for (uint32_t b = 0; b < step; ++b)
                     opcode |= uint32_t(rom[off + b]) << (8u * b);
                 std::string guard;
+                // A failed live-byte check leaves the activation: charge the
+                // pending block first.
+                const char* guard_flush = block
+                    ? "        if (_blk) { runtime_tick(_blk); _blk = 0u; }\n" : "";
                 if (ctx.runtime_arm_immediate) appendf(guard,
                     "    if (!runtime_native_ram_instruction_matches_masked("
                     "_ram_base + %uu, 0x%08Xu, %uu, 0xFFFFF000u)) {\n"
+                    "%s"
                     "        g_cpu.R[15] = _ram_base + %uu;\n"
                     "        GBARECOMP_TAIL_DISPATCH(_ram_base + %uu);\n"
                     "    }\n",
-                    pc - fn.addr, opcode, step, pc - fn.addr, pc - fn.addr);
+                    pc - fn.addr, opcode, step, guard_flush, pc - fn.addr, pc - fn.addr);
                 else appendf(guard,
                     "    if (!runtime_native_ram_instruction_matches("
                     "_ram_base + %uu, 0x%08Xu, %uu)) {\n"
+                    "%s"
                     "        g_cpu.R[15] = _ram_base + %uu;\n"
                     "        GBARECOMP_TAIL_DISPATCH(_ram_base + %uu);\n"
                     "    }\n",
-                    pc - fn.addr, opcode, step, pc - fn.addr, pc - fn.addr);
+                    pc - fn.addr, opcode, step, guard_flush, pc - fn.addr, pc - fn.addr);
                 emitted = guard + emitted;
             }
             if (has_aliases || native_regions) {
@@ -760,13 +767,13 @@ std::string emit_function_body_str(
         // the exec loop with PC unchanged and re-dispatch the same
         // function forever. The trailing dispatch hands control to the
         // adjacent function via the dispatch table.
+        if (block) out += armv4t::block_timing_flush();
         if (runtime_ram_placement) {
             appendf(out,
                 "    g_cpu.R[15] = _ram_base + %uu;\n"
                 "    GBARECOMP_TAIL_DISPATCH(_ram_base + %uu);\n",
                 span.end - fn.addr, span.end - fn.addr);
         } else {
-            if (block) out += armv4t::block_timing_flush();
             appendf(out,
                 "    /* fall-through to 0x%08X */\n"
                 "    g_cpu.R[15] = 0x%08Xu;\n"
