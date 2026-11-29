@@ -18,7 +18,7 @@
 #include <io.h>
 #endif
 
-#if defined(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT) && defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
+#if !defined(GBARECOMP_SCANLINE_UNORDERED_REFERENCE) && defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
 extern "C" uint64_t gba_ordered_draw_test_rows();
 #endif
 
@@ -144,7 +144,7 @@ int main() {
         gba::foreign_presentation_internal::clear();
     }
     std::fprintf(stderr,"104 cases,16640 rows,all modes,7 foreign fallback combinations,partial/current-build restore; %llu exact-oracle output bytes\n",emitted);
-#if defined(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT) && defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
+#if !defined(GBARECOMP_SCANLINE_UNORDERED_REFERENCE) && defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
     const auto active = gba_ordered_draw_test_rows();
     std::fprintf(stderr,"ordered compositor rows=%llu\n",static_cast<unsigned long long>(active));
     if (active != 97u*(160u+106u)) return 5;

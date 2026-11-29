@@ -2,15 +2,14 @@ cmake_minimum_required(VERSION 3.20)
 project(gbarecomp C CXX)
 
 option(GBARECOMP_DETAILED_PHASE_PROFILE "Build additional opt-in device phase timers" OFF)
-option(GBARECOMP_DEVICE_AUDIO_WINDOWS "Let hardware audio own internal sample-event windows" OFF)
-if(GBARECOMP_DEVICE_AUDIO_WINDOWS)
-    set_property(SOURCE src/gba/gba_audio.cpp APPEND PROPERTY
-        COMPILE_DEFINITIONS GBARECOMP_DEVICE_AUDIO_WINDOWS=1)
-endif()
-option(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT "Render native jobs in visible front-to-back order" OFF)
-if(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT)
-    set_property(SOURCE src/gba/gba_ppu.cpp APPEND PROPERTY COMPILE_DEFINITIONS GBARECOMP_ORDERED_SCANLINE_EXPERIMENT=1)
-endif()
+# Hardware audio owns its internal sample-event windows and the scanline
+# compositor draws in visible front-to-back order: both are the only paths now
+# (exact output, fewer device materializations / less composition work).
+foreach(_removed GBARECOMP_DEVICE_AUDIO_WINDOWS GBARECOMP_ORDERED_SCANLINE_EXPERIMENT)
+    if(DEFINED ${_removed})
+        message(FATAL_ERROR "${_removed} was removed: that path is always used now")
+    endif()
+endforeach()
 option(GBARECOMP_NATIVE_REGIONS "Build bounded native CPU/RAM region experiment" OFF)
 option(GBARECOMP_NATIVE_RAM_CODE_VIEWS "Borrow live ordinary-RAM code views per generated activation" OFF)
 option(GBARECOMP_NATIVE_DRAW_JOBS "Build native draw-memory ownership experiment" OFF)
@@ -98,14 +97,6 @@ if(GBARECOMP_PRESENTATION_IMPLEMENTATION STREQUAL "HLE")
 endif()
 # The runner's exit path audit names every build selection, including those
 # compiled into other translation units.
-if(GBARECOMP_DEVICE_AUDIO_WINDOWS)
-    set_property(SOURCE src/runtime/runtime.cpp APPEND PROPERTY
-        COMPILE_DEFINITIONS GBARECOMP_DEVICE_AUDIO_WINDOWS=1)
-endif()
-if(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT)
-    set_property(SOURCE src/runtime/runtime.cpp APPEND PROPERTY
-        COMPILE_DEFINITIONS GBARECOMP_ORDERED_SCANLINE_EXPERIMENT=1)
-endif()
 if(GBARECOMP_MP2K_IMPLEMENTATION STREQUAL "HLE")
     set_property(SOURCE src/runtime/runtime.cpp APPEND PROPERTY
         COMPILE_DEFINITIONS GBARECOMP_MP2K_SELECTION_HLE=1)
@@ -1169,7 +1160,7 @@ endif()
 
 add_executable(audio_playback_tests tests/runtime/audio_playback_test.cpp)
 target_compile_definitions(audio_playback_tests PRIVATE
-    GBARECOMP_TEST_DEVICE_AUDIO_WINDOWS=$<BOOL:${GBARECOMP_DEVICE_AUDIO_WINDOWS}>)
+    GBARECOMP_TEST_DEVICE_AUDIO_WINDOWS=1)
 target_include_directories(audio_playback_tests PRIVATE src/debug)
 target_link_libraries(audio_playback_tests PRIVATE gbarecomp_gba)
 add_test(NAME audio_playback_tests COMMAND audio_playback_tests)
@@ -1406,6 +1397,12 @@ add_custom_command(OUTPUT "${RAM_CODE_VIEW_FIXTURE}"
     VERBATIM)
 add_gbarecomp_runtime_stack_test(native_ram_code_view_function_tests "${RAM_CODE_VIEW_FIXTURE}")
 set_tests_properties(native_ram_code_view_function_tests PROPERTIES SKIP_RETURN_CODE 77)
+# The oracle's reference build configures -DGBARECOMP_SCANLINE_UNORDERED_REFERENCE=ON to
+# compile the original unordered composition; no player build uses it.
+if(GBARECOMP_SCANLINE_UNORDERED_REFERENCE)
+    set_property(SOURCE src/gba/gba_ppu.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS GBARECOMP_SCANLINE_UNORDERED_REFERENCE=1)
+endif()
 # Deliberate separate-build oracle: stdout is a binary canonical-state corpus
 # (about0.8GB), not routine CTest text. Build/run reference and candidate
 # explicitly and compare the complete streams under a shared QA reservation.
@@ -1444,7 +1441,7 @@ add_gbarecomp_runtime_stack_test(dma_bulk_tests tests/dma/bulk_test_main.cpp)
 add_gbarecomp_runtime_stack_test(timer_tests tests/timers/test_main.cpp)
 add_gbarecomp_runtime_stack_test(device_audio_window_tests tests/runtime/device_audio_window_test.cpp)
 target_compile_definitions(device_audio_window_tests PRIVATE
-    GBARECOMP_TEST_DEVICE_AUDIO_WINDOWS=$<BOOL:${GBARECOMP_DEVICE_AUDIO_WINDOWS}>)
+    GBARECOMP_TEST_DEVICE_AUDIO_WINDOWS=1)
 
 add_executable(gpio_tests tests/gpio/test_main.cpp)
 target_link_libraries(gpio_tests PRIVATE gbarecomp_gba)
