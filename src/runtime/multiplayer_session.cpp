@@ -1,3 +1,4 @@
+#include "bios_hle.h"
 #include "multiplayer_session.h"
 #include "gba_simulation_state.h"
 #include "simulation_archive.h"
@@ -83,6 +84,9 @@ private:
 GbaInstance::GbaInstance(GbaMachineDescriptor value) : descriptor(std::move(value)) {
     execution.cpu.cpsr = 0xd3; // hardware reset: SVC, ARM, IRQ/FIQ masked
     execution.ram_dispatch_boundary=runtime_session_ram_dispatch_boundary;
+    // Same BIOS services as the single-player runner (build selection).
+    execution.bios_hook=gba::bios_hle_swi_hook(gba::bios_hle_build_default() ? gba::BiosHleMode::On : gba::BiosHleMode::Off);
+    execution.bios_dispatch_hook=gba::bios_hle_firmware_hook(gba::bios_hle_build_default());
     bus.io().set_bus(&bus);
     bus.io().set_ppu(&ppu);
     bus.rtc().set_emulated_clock(0); // startup replaces with agreed per-machine seed
@@ -185,8 +189,7 @@ void GbaMultiplayerSession::run_until(std::uint64_t target) {
             const bool ram_callback=e.ram_dispatch && e.cpu.R[15]>=0x02000000 && e.cpu.R[15]<0x04000000 &&
                 (!e.ram_dispatch_filter || e.ram_dispatch_filter(e.cpu.R[15],(e.cpu.cpsr&CPSR_T_BIT) ? 1 : 0));
             const bool generated = !e.program_dispatch && (!e.immediate_override || instance.immediate_override_is_observer) && !e.read_override &&
-                !e.force_interp && !e.entry_hook && !e.bios_hook &&
-                !e.bios_dispatch_hook &&
+                !e.force_interp && !e.entry_hook &&
                 !gba::g_rom_read16_override && !gba::g_rom_read32_override;
             if (native_slices_ && generated && !ram_callback) {
                 // No newly started cable transfer can complete within this

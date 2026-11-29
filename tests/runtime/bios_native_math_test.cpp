@@ -1,12 +1,11 @@
 // Actual canonical firmware is a private argument, never embedded. This tests
-// the build-selected math-only hook with the full legacy catalog Off.
+// the default BIOS HLE catalog's Div/DivArm/ArcTan2 against the original BIOS.
 #include "bios_firmware_fixture.h"
 #include "../../src/gba/signed_bits.h"
 #include <limits>
 
-namespace { bool allow_native_window=true; }
 namespace gbarecomp {
-bool native_service_window_allowed() { return allow_native_window; }
+bool native_service_window_allowed() { return true; }
 }
 
 int main(int argc,char** argv) try {
@@ -17,11 +16,10 @@ int main(int argc,char** argv) try {
     uint32_t crc=~0u;
     for(uint8_t byte:firmware){crc^=byte;for(unsigned i=0;i<8;++i)crc=(crc>>1)^(0xedb88320u&uint32_t(-int32_t(crc&1)));}
     if((crc^~0u)!=0x81977335u)throw std::runtime_error("canonical BIOS CRC");
-    if(!gba::bios_native_math_enabled())throw std::runtime_error("fixture did not compile native math profile");
-    gba::bios_hle_set_mode(gba::BiosHleMode::Off);
-    if(!g_bios_hle_hook || gba::bios_hle_mode()!=gba::BiosHleMode::Off)
-        throw std::runtime_error("math-only selection enabled full legacy catalog or lost hook");
-    unsigned cases=0,failures=0,declines=0;uint64_t instructions=0;
+    gba::bios_hle_set_mode(gba::BiosHleMode::On);
+    if(!g_bios_hle_hook || gba::bios_hle_mode()!=gba::BiosHleMode::On)
+        throw std::runtime_error("BIOS HLE catalog hook not installed");
+    unsigned cases=0,failures=0;uint64_t instructions=0;
     const auto check=[&](uint8_t swi,int32_t x,int32_t y,bool thumb) {
         Memory reference;reference.bios=firmware;
         for(unsigned i=0;i<reference.ewram.size();++i)reference.ewram[i]=uint8_t(i*73u+0xa7u);
@@ -63,36 +61,8 @@ int main(int argc,char** argv) try {
         seed=seed*1664525u+1013904223u;const int32_t y=gba::signed_bits<int32_t>(seed);
         for(bool thumb:{false,true})check(10,x,y,thumb);
     }
-    Memory untouched;untouched.bios=firmware;active=&untouched;
-    ArmCpuState caller{};
-    for(unsigned i=0;i<16;++i)caller.R[i]=0x73510000u+i;
-    caller.cpsr=0x9000003fu;
-    for(unsigned swi=0;swi<256;++swi) {
-        if(swi==6 || swi==7 || swi==10)continue;
-        g_cpu=caller;charged_cycles=0;
-        if(g_bios_hle_hook(swi) || charged_cycles || std::memcmp(&g_cpu,&caller,sizeof(g_cpu)) ||
-            std::any_of(untouched.ewram.begin(),untouched.ewram.end(),[](uint8_t v){return v!=0;}) ||
-            std::any_of(untouched.iwram.begin(),untouched.iwram.end(),[](uint8_t v){return v!=0;}))
-            throw std::runtime_error("unselected service changed caller/memory/cycles");
-        ++declines;
-    }
-    for(unsigned swi:{6u,7u}) {
-        ArmCpuState zero=caller;zero.R[swi==6?1:0]=0;
-        g_cpu=zero;charged_cycles=0;
-        if(g_bios_hle_hook(swi) || charged_cycles || std::memcmp(&g_cpu,&zero,sizeof(g_cpu)))
-            throw std::runtime_error("zero denominator did not decline untouched");
-        ++declines;
-    }
-    allow_native_window=false;
-    for(unsigned swi:{6u,7u,10u}) {
-        g_cpu=caller;charged_cycles=0;
-        if(g_bios_hle_hook(swi) || charged_cycles || std::memcmp(&g_cpu,&caller,sizeof(g_cpu)))
-            throw std::runtime_error("unowned sliced/shadow window did not decline untouched");
-        ++declines;
-    }
-    allow_native_window=true;
     active=nullptr;
-    std::printf("Native math original-BIOS oracle: cases=%u instructions=%llu untouched-declines=%u failures=%u; catalog Off\n",
-        cases,(unsigned long long)instructions,declines,failures);
+    std::printf("BIOS HLE math original-BIOS oracle: cases=%u instructions=%llu failures=%u\n",
+        cases,(unsigned long long)instructions,failures);
     return failures?1:0;
 } catch(const std::exception& error){std::fprintf(stderr,"Native math fixture: %s\n",error.what());return 2;}

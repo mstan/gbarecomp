@@ -11,36 +11,30 @@ Correctness fixes work by default; HLE is not synonymous with an elective mod.
 
 ---
 
-## 1. HLE BIOS backend — SHIPPED (2026-07-02)
+## 1. HLE BIOS backend — default
 
-Historical runtime interface for native BIOS services. The current configuration
-still defaults to the recompiled BIOS. These legacy selectors describe existing
-behavior; new service selection follows the build-time policy in HLE.md. Their
-presence does not establish cross-title or netplay qualification.
+BIOS services are the build selection `GBARECOMP_BIOS_IMPLEMENTATION` (see
+[HLE.md](HLE.md)). HLE is the default on every path, including link and netplay
+sessions; LLE (the recompiled real BIOS for every service) is the named build
+selection and announces itself at startup.
 
-- **Selection:** `[bios].hle = true` in a game's `game.toml` (default `false`);
-  `--bios-hle` / `--no-bios-hle`; `GBARECOMP_BIOS_HLE`. Boot-skip sub-toggle:
-  `[bios].hle_keep_intro` / `--bios-hle-keep-intro` / `GBARECOMP_BIOS_HLE_KEEP_INTRO`.
-- **What it does:** (a) services arithmetic/memory SWIs in-runtime
-  (Div/Sqrt/ArcTan/CpuSet/CpuFastSet/affine/decompressors/BitUnPack/etc.); (b)
-  skips the BIOS boot intro by synthesizing the post-boot handoff state and
-  jumping to the cart entry.
-- **Falls back to LLE** for the machine-state SWIs
-  (Halt/Stop/IntrWait/VBlankIntrWait/SoftReset/RegisterRamReset/sound-driver/
-  MultiBoot) and services it does not implement. This is the existing component
-  boundary, not a universal requirement for HLE. Unsupported caller behavior or
-  timing can still cause defects and must be qualified for the actual title.
-- **Code:** `src/runtime/bios_hle.{h,cpp}` (SWIs ported from mGBA `src/gba/bios.c`,
-  MPL-2.0, credited in `THIRD_PARTY_ATTRIBUTION.md`); the seam is one null-by-default
-  hook `g_bios_hle_hook` at the top of `runtime_swi()`. Startup banners
-  `bios_backend=` / `bios_boot=`.
-- **Verified:** Minish Cap + Pokémon Emerald boot to gameplay with the intro
-  skipped; Emerald flash save round-trips under HLE.
-- **Known limits (LLE stays the oracle):** cycle cost is approximate (only
-  Div/Sqrt/ArcTan/LZ77 have closed-form stalls ported); the affine SWIs and
-  MidiKey2Freq use host float, so they can differ from the real BIOS in the low
-  bits. Candidate for co-sim tuning: derive/refine the approximations by diffing
-  HLE against LLE in the first-divergence oracle.
+- **What HLE does:** services the SWI catalog in-runtime
+  (Div/DivArm/Sqrt/ArcTan/ArcTan2/CpuSet/CpuFastSet/affine/decompressors/
+  BitUnPack/etc.) and the firmware IRQ entry/return and
+  Halt/IntrWait/VBlankIntrWait services. SWIs outside the catalog (SoftReset,
+  RegisterRamReset, Stop, the sound-driver SWIs, MultiBoot) run the recompiled
+  BIOS; the path audit counts native and BIOS-executed SWIs separately.
+- **Boot intro:** independent of the service selection. `[bios].skip_intro`
+  chooses it; when unset, the legacy `[bios].hle` / `--bios-hle` /
+  `GBARECOMP_BIOS_HLE` inputs keep their old intro meaning only (hle=true skips
+  it unless `hle_keep_intro`) and print that they no longer select services.
+- **Code:** `src/runtime/bios_hle.{h,cpp}` and `bios_interrupt_hle.cpp` (SWIs
+  ported from mGBA `src/gba/bios.c`, MPL-2.0, credited in
+  `THIRD_PARTY_ATTRIBUTION.md`). Startup banners `bios_backend=` / `bios_boot=`;
+  exit report `[GBA-PATH-AUDIT] bios=... swi_bios_lle=... swi_native_hle=...`.
+- **Known limits:** cycle cost is approximate (only Div/Sqrt/ArcTan/LZ77 have
+  closed-form stalls ported); the affine SWIs and MidiKey2Freq use host float,
+  deterministic for one build profile.
 
 ### The BIOS dump is still required, even with HLE on
 

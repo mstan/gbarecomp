@@ -3,19 +3,14 @@
 // You can obtain one at https://mozilla.org/MPL/2.0/.
 // Full text: third_party/MPL-2.0.txt
 //
-// bios_hle.h — opt-in High-Level Emulation of GBA BIOS SWI calls.
+// bios_hle.h — High-Level Emulation of GBA BIOS SWI and firmware IRQ/wait
+// services: the default for every title, harness and mode.
 //
-// The recompiled real BIOS (LLE) is this project's default and remains the
-// correctness oracle (PRINCIPLES.md "BIOS is sacred — recompiled and
-// dispatched"). HLE is an *alternative*, selected per-game via the config
-// (`[bios].hle = true`), the `--bios-hle` CLI flag, or the GBARECOMP_BIOS_HLE
-// env var. GBARECOMP_BIOS_MATH_IMPLEMENTATION independently selects the complete
-// Div/DivArm/ArcTan2 operation family at build time; it does not enable this
-// full legacy catalog, alter boot presentation, or add a live math switch.
-// These are existing legacy selectors, not the build-time architecture
-// required for new HLE services in HLE.md. Implemented SWIs replace BIOS work;
-// unimplemented SWIs follow the original route. This mechanism alone supplies
-// no blanket compatibility, timing or netplay qualification guarantee.
+// GBARECOMP_BIOS_IMPLEMENTATION=HLE (default) services the SWI catalog and the
+// firmware IRQ entry/return and Halt/IntrWait/VBlankIntrWait natively; SWIs the
+// catalog does not cover run the recompiled real BIOS. =LLE is the one named
+// build selection that runs the recompiled real BIOS for every service. There
+// is no runtime switch.
 //
 // Mechanism: bios_hle_set_mode() installs (or clears) the runtime_swi hook
 // g_bios_hle_hook (declared in runtime_arm.h). With HLE on, runtime_swi calls
@@ -44,8 +39,13 @@ enum class BiosHleMode {
 void bios_hle_set_mode(BiosHleMode mode);
 void bios_hle_set_interrupts_enabled(bool enabled);
 
-// Fixed build identity, independent of the grandfathered catalog mode.
-bool bios_native_math_enabled();
+// Build selection GBARECOMP_BIOS_IMPLEMENTATION: true for the default HLE build,
+// false for the named LLE selection (recompiled real BIOS for every service).
+bool bios_hle_build_default();
+// Hooks a session instance installs for its own execution context, so link and
+// netplay machines get the same BIOS services as the single-player runner.
+int (*bios_hle_swi_hook(BiosHleMode mode))(uint32_t);
+int (*bios_hle_firmware_hook(bool enabled))(uint32_t, int);
 
 // Current mode (for the startup banner / diagnostics).
 BiosHleMode bios_hle_mode();

@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 HLE_FLAGS = [f"-DGBARECOMP_{name}_IMPLEMENTATION=HLE" for name in
-             ("BIOS_MATH", "DMA_RAM", "SCANLINE", "HD_SAMPLER", "MEMORY", "PRESENTATION")]
+             ("BIOS", "DMA_RAM", "SCANLINE", "HD_SAMPLER", "MEMORY", "PRESENTATION")]
 
 
 def verify(path, expected):

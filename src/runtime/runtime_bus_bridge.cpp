@@ -1380,7 +1380,9 @@ void runtime_capture_timing_context(RuntimeTimingContext& out) {
     out.event_budget = g_event_budget;
 }
 bool native_service_window_allowed() {
-    return !g_session_execution && !g_runtime_shadow_tick;
+    // Session machines run whole native BIOS services inside one guest
+    // instruction, as single play does; a shadow re-run never commits them.
+    return !g_runtime_shadow_tick;
 }
 void runtime_restore_timing_values(const RuntimeTimingContext& in) {
     g_runtime_cycles = in.cycles;

@@ -219,16 +219,14 @@ struct Args {
     // [audio] shadow = true|false — arm the MP2K verified-enhancement shadow
     // mixer (default off). GBARECOMP_AUDIO_SHADOW overrides at launch.
     bool audio_shadow = false;
-    // [bios] hle = true|false — service SWIs via High-Level Emulation instead
-    // of the recompiled real BIOS (LLE). Default false = LLE (the oracle);
-    // unimplemented SWIs fall back to LLE even when true. --bios-hle /
-    // --no-bios-hle and GBARECOMP_BIOS_HLE override at launch. See bios_hle.h.
-    bool bios_hle = false;
-    // [bios] hle_keep_intro = true|false — when HLE is on, KEEP the real
-    // recompiled BIOS boot intro (only HLE the SWIs) instead of skipping it.
-    // Default false: HLE mode also boot-skips (synthesizes the post-boot state
-    // and jumps to the cart). --bios-hle-keep-intro / GBARECOMP_BIOS_HLE_KEEP_INTRO
-    // override. Ignored when HLE is off (LLE always plays the real intro).
+    // BIOS services: the build selection GBARECOMP_BIOS_IMPLEMENTATION (HLE by
+    // default, LLE as the named selection). Not a runtime option; see bios_hle.h.
+    bool bios_hle = gba::bios_hle_build_default();
+    // Legacy intro inputs. [bios] hle / --bios-hle / GBARECOMP_BIOS_HLE no longer
+    // select the BIOS implementation; when skip_intro is unset they keep their
+    // historical meaning for the boot intro only: hle=true skips it unless
+    // hle_keep_intro is set. -1 = not given.
+    int legacy_intro_hle = -1;
     bool bios_hle_keep_intro = false;
     // [bios] skip_intro = true|false — skip the BIOS boot logo/chime
     // INDEPENDENTLY of the SWI backend. bios_hle_boot_skip() only synthesizes
@@ -849,7 +847,7 @@ bool apply_toml_file(const std::filesystem::path& path, Args* args,
         } else if (section == "audio" && key == "shadow") {
             args->audio_shadow = (val == "true" || val == "1");
         } else if (section == "bios" && key == "hle") {
-            args->bios_hle = (val == "true" || val == "1");
+            args->legacy_intro_hle = (val == "true" || val == "1") ? 1 : 0;
         } else if (section == "bios" && key == "hle_keep_intro") {
             args->bios_hle_keep_intro = (val == "true" || val == "1");
         } else if (section == "bios" && key == "skip_intro") {
@@ -1247,12 +1245,12 @@ bool parse_cli(int argc, char** argv, Args* args, std::string* err) {
             args->quiet = true;
             continue;
         }
-        if (s == "--bios-hle") {
-            args->bios_hle = true;
-            continue;
-        }
-        if (s == "--no-bios-hle") {
-            args->bios_hle = false;
+        if (s == "--bios-hle" || s == "--no-bios-hle") {
+            // Legacy intro input only; the BIOS implementation is the build selection.
+            args->legacy_intro_hle = s == "--bios-hle" ? 1 : 0;
+            std::fprintf(stderr, "[gbarecomp:runtime] %s no longer selects BIOS services "
+                "(build selection GBARECOMP_BIOS_IMPLEMENTATION=%s); it only sets the intro default\n",
+                s.c_str(), gba::bios_hle_build_default() ? "HLE" : "LLE");
             continue;
         }
         if (s == "--bios-hle-keep-intro") {
@@ -1818,28 +1816,30 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     else bus.enable_native_bios();
     bus.request_audio_shadow(args.audio_shadow);  // [audio].shadow default; env can override
 
-    // BIOS backend select: LLE (recompiled BIOS, the default + oracle) vs HLE
-    // (SWIs serviced in-runtime, unimplemented ones falling back to LLE).
-    // Config default from [bios].hle / --bios-hle; GBARECOMP_BIOS_HLE overrides
-    // (0 disables the legacy catalog, any other value enables it). A separately
-    // build-selected native math family remains fixed. Installs the SWI hook.
-    // The boot-skip decision (below, after reset_recomp_cpu) reads args.bios_hle
-    // + args.bios_hle_keep_intro, so resolve the env overrides into args here.
-    if (const char* e = std::getenv("GBARECOMP_BIOS_HLE"))
-        args.bios_hle = (e[0] && e[0] != '0');
+    // BIOS services follow the build selection GBARECOMP_BIOS_IMPLEMENTATION:
+    // HLE (default) installs the native SWI catalog and firmware IRQ/wait
+    // services; LLE runs the recompiled real BIOS for every service and says so.
+    // The boot-skip decision (below, after reset_recomp_cpu) reads the legacy
+    // intro inputs, so resolve their environment overrides here.
+    if (const char* e = std::getenv("GBARECOMP_BIOS_HLE")) {
+        args.legacy_intro_hle = (e[0] && e[0] != '0') ? 1 : 0;
+        std::fprintf(stderr, "[gbarecomp:runtime] GBARECOMP_BIOS_HLE no longer selects BIOS services "
+            "(build selection GBARECOMP_BIOS_IMPLEMENTATION=%s); it only sets the intro default\n",
+            gba::bios_hle_build_default() ? "HLE" : "LLE");
+    }
     if (const char* e = std::getenv("GBARECOMP_BIOS_HLE_KEEP_INTRO"))
         args.bios_hle_keep_intro = (e[0] && e[0] != '0');
     if (const char* e = std::getenv("GBARECOMP_BIOS_SKIP_INTRO"))
         args.bios_skip_intro = (e[0] && e[0] != '0') ? 1 : 0;
 #if !defined(GBARECOMP_HAVE_BIOS_RECOMP)
     if (!args.bios_hle) {
-        args.bios_hle = true;
-        if (!args.quiet) {
-            std::fprintf(stderr,
-                "[gbarecomp:runtime] recompiled BIOS is not linked; "
-                "using BIOS HLE boot instead\n");
-        }
+        std::fprintf(stderr,
+            "[gbarecomp:runtime] the BIOS LLE build selection requires the recompiled BIOS, "
+            "which this build does not link\n");
+        return 1;
     }
+    // Without BIOS code the intro cannot run; the HLE boot handoff is used.
+    if (args.legacy_intro_hle < 0) args.legacy_intro_hle = 1;
     if (args.bios_hle_keep_intro) {
         args.bios_hle_keep_intro = false;
         if (!args.quiet) {
@@ -1860,9 +1860,9 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     if (!args.quiet)
         std::printf("bios_backend=%s\n",
                     gba::bios_hle_mode_name(gba::bios_hle_mode()));
-    if (!args.quiet)
-        std::printf("bios_math_backend=%s\n", gba::bios_native_math_enabled()
-            ? "HLE (Div/DivArm/ArcTan2)" : "LLE");
+    if (!args.bios_hle)
+        std::fprintf(stderr, "[gbarecomp:runtime] BIOS LLE build selection "
+            "(GBARECOMP_BIOS_IMPLEMENTATION=LLE): the recompiled real BIOS services every SWI and IRQ\n");
 #if defined(GBARECOMP_SCANLINE_HLE)
     std::printf("scanline_backend=HLE (tile-span native-color composition)\n");
 #else
@@ -2352,7 +2352,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     // directly, so a game can drop the boot logo/chime for launch convenience
     // while keeping pure LLE SWI servicing. Unset (-1) reproduces the original
     // coupling exactly, so existing configs are untouched.
-    const bool skip_default = args.bios_hle && !args.bios_hle_keep_intro;
+    const bool skip_default = args.legacy_intro_hle == 1 && !args.bios_hle_keep_intro;
     const bool skip_requested = args.bios_skip_intro < 0
                                     ? skip_default
                                     : (args.bios_skip_intro != 0);
@@ -5379,10 +5379,10 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     frame_phase.dump();  // HP-002: CSV of the always-on ring when requested
     // Path audit: what this build and session actually ran (HLE-HEADROOM A2).
     std::fprintf(stderr,
-        "[GBA-PATH-AUDIT] bios=%s firmware_irq_wait=%s bios_math=%s scanline=%s memory=%s "
+        "[GBA-PATH-AUDIT] bios=%s firmware_irq_wait=%s bios_build=%s scanline=%s memory=%s "
         "dma_ram=%s hd_sampler=%s presentation=%s mp2k_selection=%s cpu=%s\n",
         gba::bios_hle_mode_name(gba::bios_hle_mode()), args.bios_hle ? "native" : "bios-lle",
-        gba::bios_native_math_enabled() ? "HLE" : "LLE",
+        args.bios_hle ? "HLE" : "LLE",
 #if defined(GBARECOMP_SCANLINE_HLE)
         "HLE-tile-span(exact)",
 #else
