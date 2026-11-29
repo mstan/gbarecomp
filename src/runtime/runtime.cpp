@@ -5403,7 +5403,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         g_force_interp ? "interpreter" : "static-recompiled");
     std::fprintf(stderr,
         "[GBA-PATH-AUDIT] native_regions=%d native_ram_code_views=%d native_draw_jobs=%d "
-        "gpu_hd=%d deferred_hd=%d device_audio_windows=%d ordered_scanline=%d "
+        "gpu_hd=%d deferred_hd=%d "
         "diagnostic_replay=%s rewind_seconds=%u fast_forward_multiplier=%d view_width=%u "
         "internal_resolution=%d\n",
 #if defined(GBARECOMP_NATIVE_REGIONS)
@@ -5427,16 +5427,6 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         0,
 #endif
 #if defined(GBARECOMP_DEFERRED_HD_EXPERIMENT)
-        1,
-#else
-        0,
-#endif
-#if defined(GBARECOMP_DEVICE_AUDIO_WINDOWS)
-        1,
-#else
-        0,
-#endif
-#if defined(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT)
         1,
 #else
         0,

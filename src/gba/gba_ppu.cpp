@@ -1581,7 +1581,7 @@ void render_scanline_internal(uint8_t* rgb, uint32_t y, uint16_t dispcnt,
                               const uint8_t* io, const uint8_t* vram,
                               const uint8_t* oam, const uint8_t* pal,
                               uint32_t width, uint32_t height) {
-#if defined(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT)
+#if !defined(GBARECOMP_SCANLINE_UNORDERED_REFERENCE)  // the ordered-corpus oracle's reference build only
     if (!foreign_presentation_internal::background() &&
         !foreign_presentation_internal::obj_focus() &&
         !foreign_presentation_internal::screen_overlay()) {
@@ -2691,7 +2691,7 @@ void render_scanline_wide(uint8_t* rgb, int y, uint16_t dispcnt,
                           uint32_t out_w, uint32_t ox, uint32_t oy = 0,
                           GbaHighResolutionFrame* hd = nullptr,
                           bool* native_equivalent = nullptr) {
-#if defined(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT)
+#if !defined(GBARECOMP_SCANLINE_UNORDERED_REFERENCE)  // the ordered-corpus oracle's reference build only
     const bool no_bg_callbacks = !g_ws_tilemap_provider && !g_ws_bg_x_provider && !g_ws_bg_xy_provider;
     if (!hd && (no_bg_callbacks || read_only_wide_bg.matches()) &&
         !foreign_presentation_internal::background() &&
