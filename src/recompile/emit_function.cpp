@@ -668,8 +668,10 @@ std::string emit_function_body_str(
             if (backward_targets.count(pc) != 0 || alias_set.count(pc) != 0) {
                 appendf(out, "L_%08X:\n", pc);
             }
-            ctx.block_leader = block && (pc == span.start ||
-                backward_targets.count(pc) != 0 || alias_set.count(pc) != 0);
+            // Leaders: span starts and loop headers, so every loop iteration
+            // charges its block and runs the yield check. Resume aliases are
+            // goto targets only: entering one starts with nothing pending.
+            ctx.block_leader = block && (pc == span.start || backward_targets.count(pc) != 0);
 
             if(const auto found=native_blocks.find(pc);found!=native_blocks.end()) {
                 appendf(out,"#if defined(GBARECOMP_NATIVE_REGIONS) && defined(__cplusplus) && !defined(GBA_COSIM)\n"
