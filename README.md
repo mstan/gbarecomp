@@ -313,8 +313,10 @@ cmake --build build
 ctest --test-dir build
 ```
 
-Fresh builds use the shared scanline HLE renderer. To select the LLE renderer,
-configure a separate build directory:
+Fresh builds use the shared tile-span scanline compositor
+(`GBARECOMP_SCANLINE_IMPLEMENTATION=HLE`). Despite the selection name it is an
+exact-equivalence fast path: it produces the same pixels as the per-pixel
+renderer. To select the per-pixel renderer, configure a separate build directory:
 
 ```sh
 cmake -S . -B build-lle -DGBARECOMP_SCANLINE_IMPLEMENTATION=LLE
