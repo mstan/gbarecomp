@@ -8,6 +8,7 @@
 #include "../armv4t/runtime_arm.h"
 #include "../armv4t/runtime_native_region.h"
 #include "../armv4t/runtime_context.h"
+#include "../armv4t/runtime_stats.h"
 #include "runtime_bus_bridge.h"
 #include "mobile_platform.h"
 #include "multiplayer_slice.h"
@@ -514,6 +515,7 @@ template<unsigned Width> static void write_memory(uint32_t addr, uint32_t value)
 }
 
 extern "C" uint32_t bus_read_u32(uint32_t addr) {
+    ++g_gba_stage.bus_reads;
     if (is_io_addr(addr)) runtime_mmio_catch_up();
     if (!is_idle_safe_read(addr)) ++g_idle_disturb_epoch;
     note_mmio_read(addr, 4u);
@@ -525,6 +527,7 @@ extern "C" uint32_t bus_read_u32(uint32_t addr) {
 }
 
 extern "C" uint16_t bus_read_u16(uint32_t addr) {
+    ++g_gba_stage.bus_reads;
     if (is_io_addr(addr)) runtime_mmio_catch_up();
     if (!is_idle_safe_read(addr)) ++g_idle_disturb_epoch;
     note_mmio_read(addr, 2u);
@@ -536,6 +539,7 @@ extern "C" uint16_t bus_read_u16(uint32_t addr) {
 }
 
 extern "C" uint8_t bus_read_u8(uint32_t addr) {
+    ++g_gba_stage.bus_reads;
     if (is_io_addr(addr)) runtime_mmio_catch_up();
     if (!is_idle_safe_read(addr)) ++g_idle_disturb_epoch;
     note_mmio_read(addr, 1u);
@@ -547,6 +551,7 @@ extern "C" uint8_t bus_read_u8(uint32_t addr) {
 }
 
 extern "C" void bus_write_u32(uint32_t addr, uint32_t val) {
+    ++g_gba_stage.bus_writes;
     bool io = is_io_addr(addr);
     if (io) runtime_mmio_catch_up();
     write_memory<4>(addr, val);
@@ -555,6 +560,7 @@ extern "C" void bus_write_u32(uint32_t addr, uint32_t val) {
 }
 
 extern "C" void bus_write_u16(uint32_t addr, uint16_t val) {
+    ++g_gba_stage.bus_writes;
     bool io = is_io_addr(addr);
     if (io) runtime_mmio_catch_up();
     write_memory<2>(addr, val);
@@ -563,6 +569,7 @@ extern "C" void bus_write_u16(uint32_t addr, uint16_t val) {
 }
 
 extern "C" void bus_write_u8(uint32_t addr, uint8_t val) {
+    ++g_gba_stage.bus_writes;
     bool io = is_io_addr(addr);
     if (io) runtime_mmio_catch_up();
     write_memory<1>(addr, val);
@@ -608,7 +615,17 @@ struct DeviceTickGuard {
     ~DeviceTickGuard() { g_in_device_tick = prev; }
 };
 
+static void tick_devices_body(gba::GbaBus* bus, gba::GbaPpu* ppu, uint32_t cycles);
 static void tick_devices(gba::GbaBus* bus, gba::GbaPpu* ppu, uint32_t cycles) {
+    // Always-on stage record: one clock pair per materialization (nested
+    // drains are attributed once, to the outermost call).
+    if (g_in_device_tick) { tick_devices_body(bus, ppu, cycles); return; }
+    const uint64_t start = gba_stage_clock();
+    tick_devices_body(bus, ppu, cycles);
+    ++g_gba_stage.device_runs;
+    g_gba_stage.device_clock += gba_stage_clock() - start;
+}
+static void tick_devices_body(gba::GbaBus* bus, gba::GbaPpu* ppu, uint32_t cycles) {
     DeviceTickGuard _dtg;
     // Stage 2: materializing device state can raise IF, advance the PPU phase,
     // run timed DMA into watched RAM, etc. Any of these can change a polled
@@ -639,6 +656,7 @@ static void tick_devices(gba::GbaBus* bus, gba::GbaPpu* ppu, uint32_t cycles) {
             ppu->vcount() < gba::GbaPpu::kLinesVisible) {
             std::chrono::steady_clock::time_point _prof_t0;
             if (g_phase_prof) _prof_t0 = std::chrono::steady_clock::now();
+            const uint64_t scanline_start = gba_stage_clock();
             ppu->render_scanline(ppu->vcount(),
                                  bus->io().read16(0x000),
                                  bus->io().raw(),
@@ -649,6 +667,8 @@ static void tick_devices(gba::GbaBus* bus, gba::GbaPpu* ppu, uint32_t cycles) {
                                  , bus->draw_memory_supported() ? bus->draw_memory() : nullptr
 #endif
                                  );
+            ++g_gba_stage.scanlines;
+            g_gba_stage.scanline_clock += gba_stage_clock() - scanline_start;
             if (g_phase_prof) {
                 g_prof_scanline_ns += static_cast<unsigned long long>(
                     std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -808,6 +828,7 @@ static void account_host_service_instructions(uint32_t count) {
 }
 
 extern "C" void runtime_tick(uint32_t cycles) {
+    ++g_gba_stage.ticks;
     if (g_session_execution) { g_runtime_cycles += cycles; return; }
     // P6 shadow-tick: a healed shard's validation re-run only accumulates its
     // cycle cost (for the cycle diff); the interpreter pass already pumped the

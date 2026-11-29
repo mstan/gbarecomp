@@ -82,6 +82,20 @@ if(GBARECOMP_PRESENTATION_IMPLEMENTATION STREQUAL "HLE")
     set_property(SOURCE src/runtime/host_window.cpp src/runtime/color_lut.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS GBARECOMP_NATIVE_PRESENTATION=1)
 endif()
+# The runner's exit path audit names every build selection, including those
+# compiled into other translation units.
+if(GBARECOMP_DEVICE_AUDIO_WINDOWS)
+    set_property(SOURCE src/runtime/runtime.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS GBARECOMP_DEVICE_AUDIO_WINDOWS=1)
+endif()
+if(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT)
+    set_property(SOURCE src/runtime/runtime.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS GBARECOMP_ORDERED_SCANLINE_EXPERIMENT=1)
+endif()
+if(GBARECOMP_MP2K_IMPLEMENTATION STREQUAL "HLE")
+    set_property(SOURCE src/runtime/runtime.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS GBARECOMP_MP2K_SELECTION_HLE=1)
+endif()
 if(GBARECOMP_MEMORY_IMPLEMENTATION STREQUAL "HLE")
     set_property(SOURCE src/runtime/runtime_bus_bridge.cpp src/runtime/runtime.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS GBARECOMP_NATIVE_MEMORY=1)
@@ -327,6 +341,7 @@ arm_recomp_core_include_dirs(GBA_ARM_RECOMP_CORE_INCLUDE_DIRS armv4t_gba)
 add_library(gbarecomp_armv4t STATIC
     ${GBA_ARM_RECOMP_CORE_SOURCES}
     src/armv4t/runtime_arm.cpp
+    src/armv4t/runtime_stats.cpp
     src/armv4t/symbol_lookup.cpp
 )
 target_include_directories(gbarecomp_armv4t PUBLIC

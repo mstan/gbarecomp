@@ -8,6 +8,7 @@
 // interpreter's case in src/armv4t/interpreter.cpp.
 
 #include "runtime_arm.h"
+#include "runtime_stats.h"
 #include "runtime_context.h"
 #include "symbol_lookup.h"
 
@@ -1076,8 +1077,10 @@ const DispatchEntry* dispatch_resolve(uint32_t target_pc) {
         // No byte-verified body matched. A fixed mutable-code entry describes
         // the old bytes and must not silently execute after a code rewrite.
     } else if (pc < kBiosRegionEnd) {
-        if (g_bios_hle_dispatch_hook && g_bios_hle_dispatch_hook(pc, thumb ? 1 : 0))
+        if (g_bios_hle_dispatch_hook && g_bios_hle_dispatch_hook(pc, thumb ? 1 : 0)) {
+            ++g_gba_stage.firmware_hle;
             return nullptr;
+        }
         entry = lookup_in(
             kBiosDispatchTable, kBiosDispatchTableLen, pc, thumb);
     } else {
@@ -1652,11 +1655,13 @@ bool swi_enter(uint32_t swi_imm) {
         // The hook ticks the service's cost; the SWI instruction itself
         // still took its 1S fetch (mGBA charges the same under HLE).
         if (g_bios_hle_hook(swi_num)) {
+            ++g_gba_stage.swi_hle;
             runtime_tick(1u + swi_fetch);
             return false;
         }
     }
 
+    ++g_gba_stage.swi_lle;
     // Switch to SVC mode. SPSR_svc gets the pre-SWI CPSR. LR_svc gets
     // the return address. R8..R12 don't change unless leaving FIQ.
     uint32_t new_cpsr =
