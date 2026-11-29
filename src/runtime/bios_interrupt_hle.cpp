@@ -238,7 +238,11 @@ int dispatch_firmware(uint32_t pc, int thumb) {
 }  // namespace
 
 void bios_hle_set_interrupts_enabled(bool enabled) {
-    g_bios_hle_dispatch_hook = enabled ? &dispatch_firmware : nullptr;
+    g_bios_hle_dispatch_hook = bios_hle_firmware_hook(enabled);
+}
+
+int (*bios_hle_firmware_hook(bool enabled))(uint32_t, int) {
+    return enabled ? &dispatch_firmware : nullptr;
 }
 
 }  // namespace gba

@@ -33,11 +33,15 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-set(GBARECOMP_BIOS_MATH_IMPLEMENTATION "LLE" CACHE STRING
-    "Build-selected BIOS Div/DivArm/ArcTan2 services: LLE or native HLE (qualification)")
-set_property(CACHE GBARECOMP_BIOS_MATH_IMPLEMENTATION PROPERTY STRINGS LLE HLE)
-if(NOT GBARECOMP_BIOS_MATH_IMPLEMENTATION MATCHES "^(LLE|HLE)$")
-    message(FATAL_ERROR "GBARECOMP_BIOS_MATH_IMPLEMENTATION must be LLE or HLE")
+if(DEFINED GBARECOMP_BIOS_MATH_IMPLEMENTATION)
+    message(FATAL_ERROR "GBARECOMP_BIOS_MATH_IMPLEMENTATION was removed: the BIOS HLE catalog "
+        "(default) includes Div/DivArm/ArcTan2. Use GBARECOMP_BIOS_IMPLEMENTATION=HLE|LLE.")
+endif()
+set(GBARECOMP_BIOS_IMPLEMENTATION "HLE" CACHE STRING
+    "BIOS services: native SWI catalog + firmware IRQ/wait (HLE) or the recompiled real BIOS for everything (LLE)")
+set_property(CACHE GBARECOMP_BIOS_IMPLEMENTATION PROPERTY STRINGS LLE HLE)
+if(NOT GBARECOMP_BIOS_IMPLEMENTATION MATCHES "^(LLE|HLE)$")
+    message(FATAL_ERROR "GBARECOMP_BIOS_IMPLEMENTATION must be LLE or HLE")
 endif()
 
 set(GBARECOMP_MP2K_IMPLEMENTATION "LLE" CACHE STRING
@@ -500,8 +504,8 @@ if(GBARECOMP_ROM_ARCHIVES)
     target_link_libraries(gbarecomp_rom_input PUBLIC LibArchive::LibArchive)
     target_compile_definitions(gbarecomp_rom_input PRIVATE GBARECOMP_ROM_ARCHIVES=1)
 endif()
-if(GBARECOMP_BIOS_MATH_IMPLEMENTATION STREQUAL "HLE")
-    target_compile_definitions(gbarecomp_runtime PRIVATE GBARECOMP_BIOS_MATH_HLE=1)
+if(GBARECOMP_BIOS_IMPLEMENTATION STREQUAL "LLE")
+    target_compile_definitions(gbarecomp_runtime PRIVATE GBARECOMP_BIOS_LLE=1)
 endif()
 if(GBARECOMP_ENABLE_MODS)
     add_executable(codebreaker_memory_tests
@@ -1332,9 +1336,8 @@ add_test(NAME bios_math_tests COMMAND bios_math_tests)
 add_executable(bios_native_math_tests
     tests/runtime/bios_native_math_test.cpp src/runtime/bios_hle.cpp)
 target_include_directories(bios_native_math_tests PRIVATE src/runtime src/armv4t)
-target_compile_definitions(bios_native_math_tests PRIVATE GBARECOMP_BIOS_MATH_HLE=1)
 target_link_libraries(bios_native_math_tests PRIVATE gbarecomp_armv4t)
-set(GBARECOMP_BIOS_MATH_TEST_BIOS "" CACHE FILEPATH "Local canonical BIOS for build-selected native math contract")
+set(GBARECOMP_BIOS_MATH_TEST_BIOS "" CACHE FILEPATH "Local canonical BIOS for the BIOS HLE math contract")
 if(GBARECOMP_BIOS_MATH_TEST_BIOS)
     add_test(NAME bios_native_math_contract COMMAND bios_native_math_tests "${GBARECOMP_BIOS_MATH_TEST_BIOS}")
 else()
