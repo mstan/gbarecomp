@@ -101,6 +101,9 @@ struct Cli {
     bool bios_mode = false;     // set when --bios is parsed
     bool emit_symbol_map = true; // --no-symbol-map opts out (debug aid)
     bool native_regions = false; // --native-regions: experimental static regions
+    // Cartridge code uses block CPU timing unless --exact-cpu-timing (or the
+    // GBARECOMP_CPU_TIMING_IMPLEMENTATION=LLE build) selects per-instruction emission.
+    bool block_cpu_timing = gbarecomp::kDefaultBlockCpuTiming;
 };
 
 void print_usage() {
@@ -110,7 +113,7 @@ void print_usage() {
         "              [--out DIR] [--rom-base HEX]\n"
         "              [--max-functions N] [--codegen-shards N]\n"
         "              [--output-prefix IDENTIFIER_PREFIX]\n"
-        "              [--native-regions]\n"
+        "              [--native-regions] [--exact-cpu-timing]\n"
         "\n"
         "  Cart-recompile mode. Discovers functions reachable from\n"
         "  --entry + --symbols seeds and writes two or more deterministic\n"
@@ -180,6 +183,7 @@ Cli parse_cli(int argc, char** argv) {
         else if (a == "--rom-base")     parse_hex(next(), c.rom_base);
         else if (a == "--no-symbol-map") c.emit_symbol_map = false;
         else if (a == "--native-regions") c.native_regions = true;
+        else if (a == "--exact-cpu-timing") c.block_cpu_timing = false;
         else if (a == "--symbol-map")    c.emit_symbol_map = true;
         else if (a == "--codegen-shards") {
             const char* v = next();
@@ -918,7 +922,7 @@ void write_body(const std::string& dir,
                 const std::unordered_set<uint32_t>*
                     alu_immediate_override_pcs,
                 const std::unordered_set<uint64_t>* mod_function_hook_keys,
-                bool native_regions) {
+                bool native_regions, bool block_cpu_timing) {
     std::unordered_map<uint64_t, std::string> name_by_key;
     const bool mutable_cartridge=std::any_of(ram_templates.begin(),ram_templates.end(),
         [](const auto& t) { return !t.cart_function.name.empty(); });
@@ -992,7 +996,7 @@ void write_body(const std::string& dir,
             fn.name.c_str());
         emit_function_body(f, fn, rom, rom_size, rom_base, name_by_key,
                            alu_immediate_override_pcs,
-                           mod_function_hook_keys,native_regions);
+                           mod_function_hook_keys,native_regions,block_cpu_timing);
         std::fprintf(f, "}\n\n");
         }
         const std::unordered_map<uint64_t, std::string> no_direct_names;
@@ -1670,7 +1674,7 @@ int main(int argc, char** argv) {
                alu_immediate_override_pcs.empty()
                    ? nullptr : &alu_immediate_override_pcs,
                mod_function_hook_keys.empty()
-                   ? nullptr : &mod_function_hook_keys,cli.native_regions);
+                   ? nullptr : &mod_function_hook_keys,cli.native_regions,cli.block_cpu_timing);
     write_dispatch_table(cli.out_dir, emit_funcs, ram_templates, names, effective_rom_base, rom.size());
     std::printf("==> wrote %s/{%s, %s%s, %s}\n",
                 cli.out_dir.c_str(),

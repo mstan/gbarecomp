@@ -85,6 +85,9 @@ extern "C" RuntimeDispatchObserver g_runtime_dispatch_observer = nullptr;
 extern "C" uint32_t g_runtime_observed_pcs[RUNTIME_MAX_OBSERVED_PCS] = {};
 extern "C" unsigned g_runtime_observed_pc_count = 0;
 extern "C" RuntimeForceInterpHook g_runtime_force_interp_hook = nullptr;
+// Block CPU timing: nonzero asks block-timed generated code for an instruction
+// boundary (see runtime_arm.h). Production sets it in runtime_bus_bridge.cpp.
+extern "C" uint32_t g_runtime_slow_path = 0;
 extern "C" int g_runtime_force_interp_step_active = 0;
 
 // VBlank-start counter (defined in src/runtime/runtime_bus_bridge.cpp).
@@ -1437,6 +1440,9 @@ extern "C" uint32_t runtime_mrs_spsr(void) {
 }
 
 extern "C" void runtime_msr_cpsr(uint32_t value, uint32_t mask) {
+    // A CPSR write can unmask a pending IRQ or change mode: block-timed code
+    // takes an instruction boundary next, as the exact emission would.
+    g_runtime_slow_path |= 1u;
     uint32_t bytewise = 0;
     if (mask & 1u) bytewise |= 0x000000FFu;
     if (mask & 2u) bytewise |= 0x0000FF00u;

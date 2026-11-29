@@ -195,7 +195,7 @@ std::string emit_function_body_str(
     const std::unordered_set<uint32_t>*
         alu_immediate_override_pcs,
     const std::unordered_set<uint64_t>* mod_function_hook_keys,
-    bool runtime_ram_placement, bool native_regions) {
+    bool runtime_ram_placement, bool native_regions, bool block_timing) {
     std::string out;
 
     const uint32_t step = (fn.mode == CpuMode::Thumb) ? 2u : 4u;
@@ -246,6 +246,15 @@ std::string emit_function_body_str(
         }
     }
     ctx.alu_immediate_override_pcs = alu_immediate_override_pcs;
+    // Block CPU timing covers fixed cartridge-ROM code. RAM code (live byte
+    // guards, self-modifying stores) and the BIOS keep exact emission.
+    const bool block = block_timing && !runtime_ram_placement &&
+        (fn.addr >> 24) >= 8u && (fn.addr >> 24) <= 13u;
+    ctx.block_timing = block;
+    if (block) {
+        native_regions = false;  // superseded: no per-instruction calls remain to remove
+        out += armv4t::block_timing_prologue();
+    }
     const uint32_t fn_source_addr = fn.source_addr ? fn.source_addr : fn.addr;
     std::vector<FunctionBlock> blocks = fn.switch_blocks;
     blocks.push_back({fn.addr, fn.end_addr});
@@ -659,6 +668,8 @@ std::string emit_function_body_str(
             if (backward_targets.count(pc) != 0 || alias_set.count(pc) != 0) {
                 appendf(out, "L_%08X:\n", pc);
             }
+            ctx.block_leader = block && (pc == span.start ||
+                backward_targets.count(pc) != 0 || alias_set.count(pc) != 0);
 
             if(const auto found=native_blocks.find(pc);found!=native_blocks.end()) {
                 appendf(out,"#if defined(GBARECOMP_NATIVE_REGIONS) && defined(__cplusplus) && !defined(GBA_COSIM)\n"
@@ -753,6 +764,7 @@ std::string emit_function_body_str(
                 "    GBARECOMP_TAIL_DISPATCH(_ram_base + %uu);\n",
                 span.end - fn.addr, span.end - fn.addr);
         } else {
+            if (block) out += armv4t::block_timing_flush();
             appendf(out,
                 "    /* fall-through to 0x%08X */\n"
                 "    g_cpu.R[15] = 0x%08Xu;\n"
@@ -771,11 +783,12 @@ void emit_function_body(
     const std::unordered_set<uint32_t>*
         alu_immediate_override_pcs,
     const std::unordered_set<uint64_t>* mod_function_hook_keys,
-    bool native_regions) {
+    bool native_regions, bool block_timing) {
     std::string body = emit_function_body_str(fn, rom, rom_size, rom_base,
                                               func_names_by_key,
                                               alu_immediate_override_pcs,
-                                              mod_function_hook_keys,false,native_regions);
+                                              mod_function_hook_keys,false,native_regions,
+                                              block_timing);
     std::fwrite(body.data(), 1, body.size(), f);
 }
 

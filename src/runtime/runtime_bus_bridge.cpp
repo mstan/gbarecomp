@@ -556,7 +556,12 @@ extern "C" void bus_write_u32(uint32_t addr, uint32_t val) {
     if (io) runtime_mmio_catch_up();
     write_memory<4>(addr, val);
     ++g_idle_disturb_epoch;   // any guest write may change a watched poll value
-    if (io) runtime_resync_horizon();
+    if (io) {
+        runtime_resync_horizon();
+        // Device stores (HALTCNT, IE/IME, timers, DMA) take effect at the next
+        // instruction boundary in block-timed code too.
+        g_runtime_slow_path |= 1u;
+    }
 }
 
 extern "C" void bus_write_u16(uint32_t addr, uint16_t val) {
@@ -565,7 +570,12 @@ extern "C" void bus_write_u16(uint32_t addr, uint16_t val) {
     if (io) runtime_mmio_catch_up();
     write_memory<2>(addr, val);
     ++g_idle_disturb_epoch;
-    if (io) runtime_resync_horizon();
+    if (io) {
+        runtime_resync_horizon();
+        // Device stores (HALTCNT, IE/IME, timers, DMA) take effect at the next
+        // instruction boundary in block-timed code too.
+        g_runtime_slow_path |= 1u;
+    }
 }
 
 extern "C" void bus_write_u8(uint32_t addr, uint8_t val) {
@@ -574,7 +584,12 @@ extern "C" void bus_write_u8(uint32_t addr, uint8_t val) {
     if (io) runtime_mmio_catch_up();
     write_memory<1>(addr, val);
     ++g_idle_disturb_epoch;
-    if (io) runtime_resync_horizon();
+    if (io) {
+        runtime_resync_horizon();
+        // Device stores (HALTCNT, IE/IME, timers, DMA) take effect at the next
+        // instruction boundary in block-timed code too.
+        g_runtime_slow_path |= 1u;
+    }
 }
 
 extern "C" uint32_t runtime_mem_cycles(uint32_t addr, uint32_t width,
@@ -1129,6 +1144,23 @@ void runtime_set_vblank_input_hook(std::function<void()> h) {
     g_vblank_input_hook = std::move(h);
 }
 
+// Block CPU timing boundary (see runtime_arm.h). Persistent reasons keep bit 1
+// set while instruction granularity is required; the one-shot bit 0 is
+// consumed here.
+static inline uint32_t persistent_slow_path() {
+    return (g_runtime_force_interp_hook || g_runtime_insn_trace || g_runtime_break_pc ||
+            g_session_execution) ? 2u : 0u;
+}
+extern "C" bool runtime_block_boundary(uint32_t pending_cycles) {
+    ++g_gba_stage.block_boundaries;
+    g_runtime_slow_path = persistent_slow_path();
+    if (pending_cycles) runtime_tick(pending_cycles);
+    if (runtime_should_yield()) return true;
+    if (g_runtime_insn_trace) runtime_insn_fp();
+    // Hooks and sessions can change inside a presented frame.
+    g_runtime_slow_path |= persistent_slow_path();
+    return false;
+}
 extern "C" bool runtime_should_yield(void) {
     // Host-stack budget guard: branch/dispatch chains that fail to unwind
     // (e.g. a busy-wait split across generated functions whose wake flag

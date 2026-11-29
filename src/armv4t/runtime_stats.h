@@ -21,6 +21,7 @@
 
 struct GbaStageCounters {
     uint64_t ticks = 0;          // runtime_tick calls (per generated instruction + services)
+    uint64_t block_boundaries = 0; // block-timed boundaries (leaders + requested)
     uint64_t device_runs = 0;    // tick_devices materializations
     uint64_t device_clock = 0;   // stage clock inside tick_devices (includes scanlines)
     uint64_t scanlines = 0;      // render_scanline calls
