@@ -5451,7 +5451,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             "[GBA-PATH-AUDIT] interpreted_insns=%llu healed_native_functions=%llu "
             "healed_native_calls=%llu native_region_insns=%llu swi_bios_lle=%llu "
             "swi_native_hle=%llu firmware_native=%llu dma_unit_words=%llu "
-            "dma_bulk_words=%llu runtime_ticks=%llu bus_calls=%llu\n",
+            "dma_bulk_words=%llu runtime_ticks=%llu block_boundaries=%llu bus_calls=%llu\n",
             static_cast<unsigned long long>(self_heal_interpreted_insns()),
             static_cast<unsigned long long>(healed), static_cast<unsigned long long>(native_calls),
 #if defined(GBARECOMP_NATIVE_REGIONS)
@@ -5465,6 +5465,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             static_cast<unsigned long long>(g_gba_stage.dma_unit_words),
             static_cast<unsigned long long>(g_gba_stage.dma_bulk_words),
             static_cast<unsigned long long>(g_gba_stage.ticks),
+            static_cast<unsigned long long>(g_gba_stage.block_boundaries),
             static_cast<unsigned long long>(g_gba_stage.bus_reads + g_gba_stage.bus_writes));
     }
     frame_phase.report();

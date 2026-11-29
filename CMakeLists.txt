@@ -66,6 +66,16 @@ if(NOT GBARECOMP_DMA_RAM_IMPLEMENTATION MATCHES "^(LLE|HLE)$")
     message(FATAL_ERROR "GBARECOMP_DMA_RAM_IMPLEMENTATION must be LLE or HLE")
 endif()
 
+set(GBARECOMP_CPU_TIMING_IMPLEMENTATION "HLE" CACHE STRING
+    "Generated cartridge code timing: block-charged HLE or exact per-instruction LLE (gba_recompile default)")
+set_property(CACHE GBARECOMP_CPU_TIMING_IMPLEMENTATION PROPERTY STRINGS LLE HLE)
+if(NOT GBARECOMP_CPU_TIMING_IMPLEMENTATION MATCHES "^(LLE|HLE)$")
+    message(FATAL_ERROR "GBARECOMP_CPU_TIMING_IMPLEMENTATION must be LLE or HLE")
+endif()
+if(GBARECOMP_CPU_TIMING_IMPLEMENTATION STREQUAL "LLE")
+    message(STATUS "gbarecomp: CPU timing LLE selected: gba_recompile emits exact per-instruction timing")
+endif()
+
 set(GBARECOMP_MEMORY_IMPLEMENTATION "HLE" CACHE STRING
     "Ordinary RAM access: native backing arrays (HLE) or full bus (LLE)")
 set_property(CACHE GBARECOMP_MEMORY_IMPLEMENTATION PROPERTY STRINGS LLE HLE)
@@ -373,6 +383,9 @@ add_library(gbarecomp_recompile_core STATIC
 target_include_directories(gbarecomp_recompile_core PUBLIC src/recompile)
 target_link_libraries(gbarecomp_recompile_core PUBLIC gbarecomp_armv4t)
 set_property(TARGET gbarecomp_recompile_core PROPERTY POSITION_INDEPENDENT_CODE ON)
+if(GBARECOMP_CPU_TIMING_IMPLEMENTATION STREQUAL "LLE")
+    target_compile_definitions(gbarecomp_recompile_core PUBLIC GBARECOMP_CPU_TIMING_EXACT=1)
+endif()
 
 # ─────────────────────────────────────────────────────────────────────────────
 # gba — GBA-specific bus, IO, IRQ, DMA, timers, PPU, audio, input, save, BIOS.

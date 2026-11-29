@@ -44,7 +44,8 @@ std::string emit_function_body_str(
     const std::unordered_set<uint64_t>*
         mod_function_hook_keys = nullptr,
     bool runtime_ram_placement = false,
-    bool native_regions = false);
+    bool native_regions = false,
+    bool block_timing = false);
 
 // Thin FILE* wrapper: emit_function_body_str + fputs. Used by the offline
 // tool's write_body() so its output stays byte-identical.
@@ -56,6 +57,17 @@ void emit_function_body(
         alu_immediate_override_pcs = nullptr,
     const std::unordered_set<uint64_t>*
         mod_function_hook_keys = nullptr,
-    bool native_regions = false);
+    bool native_regions = false,
+    bool block_timing = false);
+
+// Build default for production emission (gba_recompile and runtime self-heal):
+// block CPU timing unless GBARECOMP_CPU_TIMING_IMPLEMENTATION=LLE selected the
+// exact per-instruction emission.
+constexpr bool kDefaultBlockCpuTiming =
+#if defined(GBARECOMP_CPU_TIMING_EXACT)
+    false;
+#else
+    true;
+#endif
 
 }  // namespace gbarecomp
