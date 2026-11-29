@@ -11,7 +11,9 @@ foreach(_removed GBARECOMP_DEVICE_AUDIO_WINDOWS GBARECOMP_ORDERED_SCANLINE_EXPER
     endif()
 endforeach()
 option(GBARECOMP_NATIVE_REGIONS "Build bounded native CPU/RAM region experiment" OFF)
-option(GBARECOMP_NATIVE_RAM_CODE_VIEWS "Borrow live ordinary-RAM code views per generated activation" OFF)
+if(DEFINED GBARECOMP_NATIVE_RAM_CODE_VIEWS)
+    message(FATAL_ERROR "GBARECOMP_NATIVE_RAM_CODE_VIEWS was removed: RAM code always borrows its live view per activation")
+endif()
 option(GBARECOMP_NATIVE_DRAW_JOBS "Build native draw-memory ownership experiment" OFF)
 option(GBARECOMP_DEFERRED_HD_EXPERIMENT "Exercise immutable HD jobs with portable readback" OFF)
 option(GBARECOMP_GPU_HD_EXPERIMENT "Render supported immutable HD jobs through resident GPU presentation" OFF)
@@ -373,11 +375,15 @@ target_include_directories(gbarecomp_armv4t PUBLIC
     ${GBA_ARM_RECOMP_CORE_INCLUDE_DIRS})
 set_property(TARGET gbarecomp_armv4t PROPERTY POSITION_INDEPENDENT_CODE ON)
 if(GBARECOMP_NATIVE_REGIONS)
+    if(NOT GBARECOMP_CPU_TIMING_IMPLEMENTATION STREQUAL "LLE")
+        message(FATAL_ERROR "GBARECOMP_NATIVE_REGIONS is superseded by block CPU timing (the default); "
+            "it only applies to the exact GBARECOMP_CPU_TIMING_IMPLEMENTATION=LLE emission")
+    endif()
     target_compile_definitions(gbarecomp_armv4t PUBLIC GBARECOMP_NATIVE_REGIONS=1)
 endif()
-if(GBARECOMP_NATIVE_RAM_CODE_VIEWS)
-    target_compile_definitions(gbarecomp_armv4t PUBLIC GBARECOMP_NATIVE_RAM_CODE_VIEWS=1)
-endif()
+# RAM-placed generated code checks its live bytes through a view borrowed once
+# per activation (exact; measured cheaper than the out-of-line per-instruction lookup).
+target_compile_definitions(gbarecomp_armv4t PUBLIC GBARECOMP_NATIVE_RAM_CODE_VIEWS=1)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # recompile_core — function discovery + per-function codegen, as a LIBRARY.
