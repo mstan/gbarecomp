@@ -49,19 +49,19 @@ Use focused tests, meaningful boundary comparisons and bounded game samples.
 Measure actual emulation/presentation work per useful frame. Record limitations
 and failed experiments; a smaller instruction count alone is not a speedup.
 
-`GBARECOMP_BIOS_MATH_IMPLEMENTATION=LLE|HLE` selects a qualification package for
-the complete Div, DivArm and ArcTan2 operations. It defaults to LLE. The HLE
-build uses the existing native algorithms directly before BIOS exception entry,
-independently of the full legacy catalog and boot-intro policy. Zero-denominator
-division declines untouched to the real BIOS; other services, including affine,
-retain the original route unless the separate grandfathered catalog is enabled.
-Sliced link and shadow owners retain BIOS execution until they grant a complete
-native-service window; no native-math link speedup is claimed.
-There is no new runtime math selector or reference execution beneath a handled
-math call. The selection enters source compatibility identity; mixed builds
-are not qualified peers. The inherited nominal timing model remains approximate.
-Original-BIOS caller tests and actual matched game behavior/cost qualification
-are required before adopting this package; merely compiling it is not a gain.
+`GBARECOMP_BIOS_IMPLEMENTATION=HLE|LLE` selects BIOS services at build time.
+HLE is the default for every title, harness and mode, including link and
+netplay sessions: the native SWI catalog (math, copies, decompression, affine
+setup and the rest of the implemented catalog) and the firmware IRQ entry/return
+and Halt/IntrWait/VBlankIntrWait services. SWIs the catalog does not cover run
+the recompiled real BIOS; the boot intro, when a title keeps it, also runs the
+recompiled BIOS. LLE is the one named selection that runs the recompiled real
+BIOS for every service; it announces itself at startup and requires the
+recompiled BIOS to be linked. There is no runtime switch: `[bios].hle`,
+`--bios-hle`/`--no-bios-hle` and `GBARECOMP_BIOS_HLE` only keep their historical
+meaning for the intro default when `skip_intro` is unset, and say so. The
+former `GBARECOMP_BIOS_MATH_IMPLEMENTATION` package is part of the catalog and
+was removed; configuring it fails. The selection enters netplay identity.
 
 `GBARECOMP_GEN3_UI_IMPLEMENTATION=HLE|LLE` selects the Gen III relocated-menu
 snapshot compositor when configuring a consuming title. HLE prepares the two
