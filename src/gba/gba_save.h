@@ -1,4 +1,4 @@
-// gba_save.h — STUB. Cartridge save chip controller.
+// gba_save.h — Cartridge save chip controller (SRAM, Flash, EEPROM).
 //
 // Detect on ROM scan: the standard heuristic is to grep the ROM for
 // SRAM_Vnnn / FLASH_Vnnn / FLASH512_Vnnn / FLASH1M_Vnnn / EEPROM_Vnnn

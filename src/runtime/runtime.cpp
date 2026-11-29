@@ -1864,7 +1864,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         std::fprintf(stderr, "[gbarecomp:runtime] BIOS LLE build selection "
             "(GBARECOMP_BIOS_IMPLEMENTATION=LLE): the recompiled real BIOS services every SWI and IRQ\n");
 #if defined(GBARECOMP_SCANLINE_HLE)
-    std::printf("scanline_backend=HLE (tile-span native-color composition)\n");
+    std::printf("scanline_backend=tile-span compositor (selection HLE; exact pixels)\n");
 #else
     std::printf("scanline_backend=LLE (per-pixel composition)\n");
 #endif
@@ -1902,7 +1902,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         return 1;
     }
 #if defined(GBARECOMP_SCANLINE_HLE)
-    std::printf("scanline_backend=HLE (tile-span native-color composition)\n");
+    std::printf("scanline_backend=tile-span compositor (selection HLE; exact pixels)\n");
 #else
     std::printf("scanline_backend=LLE (per-pixel composition)\n");
 #endif
