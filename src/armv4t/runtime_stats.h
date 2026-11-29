@@ -47,3 +47,6 @@ inline uint64_t gba_stage_clock() {
 
 // Stage-clock units per nanosecond, measured over the process lifetime so far.
 double gba_stage_clock_per_ns();
+
+// One exit line with every unit counter, for runners without the frame ring.
+void gba_stage_report_units(const char* path, uint64_t frames);
