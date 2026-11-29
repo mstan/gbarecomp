@@ -41,10 +41,29 @@ if(NOT GBARECOMP_BIOS_MATH_IMPLEMENTATION MATCHES "^(LLE|HLE)$")
 endif()
 
 set(GBARECOMP_MP2K_IMPLEMENTATION "LLE" CACHE STRING
-    "Reviewed MP2K mono mixer service: LLE or native HLE (qualification build)")
+    "MP2K mixer: guest driver (LLE) or a title-bound native service (HLE; requires a title binding)")
 set_property(CACHE GBARECOMP_MP2K_IMPLEMENTATION PROPERTY STRINGS LLE HLE)
 if(NOT GBARECOMP_MP2K_IMPLEMENTATION MATCHES "^(LLE|HLE)$")
     message(FATAL_ERROR "GBARECOMP_MP2K_IMPLEMENTATION must be LLE or HLE")
+endif()
+# The engine has no MP2K runtime of its own: HLE only takes effect when a title
+# binds a native service (target property GBARECOMP_NATIVE_SERVICES naming an
+# mp2k service, e.g. MKSC's mksc-mp2k-mono-v1). Refuse a selection that would
+# silently do nothing.
+if(GBARECOMP_MP2K_IMPLEMENTATION STREQUAL "HLE")
+    function(_gbarecomp_require_mp2k_binding)
+        get_property(_targets DIRECTORY "${CMAKE_SOURCE_DIR}" PROPERTY BUILDSYSTEM_TARGETS)
+        foreach(_target IN LISTS _targets)
+            get_target_property(_services ${_target} GBARECOMP_NATIVE_SERVICES)
+            if(_services MATCHES "mp2k")
+                return()
+            endif()
+        endforeach()
+        message(FATAL_ERROR "GBARECOMP_MP2K_IMPLEMENTATION=HLE selects nothing: no target in "
+            "${CMAKE_SOURCE_DIR} binds a native MP2K service (GBARECOMP_NATIVE_SERVICES). "
+            "Use LLE, or add the title's MP2K binding.")
+    endfunction()
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _gbarecomp_require_mp2k_binding)
 endif()
 
 set(GBARECOMP_SCANLINE_IMPLEMENTATION "HLE" CACHE STRING
