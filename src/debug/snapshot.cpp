@@ -32,6 +32,9 @@
 #include "runtime_bus_bridge.h"
 #include "runtime_context.h"
 
+// Defined in runtime_arm.cpp: 0 while the firmware boot intro runs.
+extern "C" uint32_t g_bios_cart_started;
+
 namespace gbarecomp::debug {
 
 namespace {
@@ -104,6 +107,7 @@ bool deserialize_cpu(SnapshotReader& r, bool commit) {
     if (!r.ok() || r.remaining() != 0) return false;
     if (commit) {
         g_cpu = cpu;
+        if (cpu.R[15] >= 0x02000000u) g_bios_cart_started = 1;  // restored past the boot intro
         runtime_call_stack_restore(entries.data(), depth);
         runtime_restore_swi_context(swi);
     }
