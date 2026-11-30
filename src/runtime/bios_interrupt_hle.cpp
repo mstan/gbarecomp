@@ -226,6 +226,13 @@ int dispatch_firmware(uint32_t pc, int thumb) {
     }
     if (pc == kWaitResume && mode == kSystemMode && g_cpu.R[12] == kIoBase &&
         g_cpu.R[3] == 0 && g_cpu.R[4] == 1) {
+        // The interrupt that ended the halt is taken before the wait checks its
+        // flags. A multi-machine session delivers interrupts only at instruction
+        // boundaries, so take it here explicitly; the handler returns to this PC.
+        if (bus->io().irq_pending() && !(g_cpu.cpsr & kIrqMask)) {
+            runtime_irq(pc);
+            return 1;
+        }
         g_cpu.R[14] = kWaitResume + 4u;
         const uint32_t check_cost = consume_interrupt_flags();
         runtime_tick(3u + check_cost + (g_cpu.R[0] ? 1u : 3u));
