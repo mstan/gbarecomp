@@ -8,6 +8,7 @@
 #include "../armv4t/runtime_arm.h"
 #include "../armv4t/runtime_native_region.h"
 #include "../armv4t/runtime_context.h"
+#include "../armv4t/runtime_stats.h"
 #include "runtime_bus_bridge.h"
 #include "mobile_platform.h"
 #include "multiplayer_slice.h"
@@ -514,6 +515,7 @@ template<unsigned Width> static void write_memory(uint32_t addr, uint32_t value)
 }
 
 extern "C" uint32_t bus_read_u32(uint32_t addr) {
+    ++g_gba_stage.bus_reads;
     if (is_io_addr(addr)) runtime_mmio_catch_up();
     if (!is_idle_safe_read(addr)) ++g_idle_disturb_epoch;
     note_mmio_read(addr, 4u);
@@ -525,6 +527,7 @@ extern "C" uint32_t bus_read_u32(uint32_t addr) {
 }
 
 extern "C" uint16_t bus_read_u16(uint32_t addr) {
+    ++g_gba_stage.bus_reads;
     if (is_io_addr(addr)) runtime_mmio_catch_up();
     if (!is_idle_safe_read(addr)) ++g_idle_disturb_epoch;
     note_mmio_read(addr, 2u);
@@ -536,6 +539,7 @@ extern "C" uint16_t bus_read_u16(uint32_t addr) {
 }
 
 extern "C" uint8_t bus_read_u8(uint32_t addr) {
+    ++g_gba_stage.bus_reads;
     if (is_io_addr(addr)) runtime_mmio_catch_up();
     if (!is_idle_safe_read(addr)) ++g_idle_disturb_epoch;
     note_mmio_read(addr, 1u);
@@ -547,27 +551,45 @@ extern "C" uint8_t bus_read_u8(uint32_t addr) {
 }
 
 extern "C" void bus_write_u32(uint32_t addr, uint32_t val) {
+    ++g_gba_stage.bus_writes;
     bool io = is_io_addr(addr);
     if (io) runtime_mmio_catch_up();
     write_memory<4>(addr, val);
     ++g_idle_disturb_epoch;   // any guest write may change a watched poll value
-    if (io) runtime_resync_horizon();
+    if (io) {
+        runtime_resync_horizon();
+        // Device stores (HALTCNT, IE/IME, timers, DMA) take effect at the next
+        // instruction boundary in block-timed code too.
+        g_runtime_slow_path |= 1u;
+    }
 }
 
 extern "C" void bus_write_u16(uint32_t addr, uint16_t val) {
+    ++g_gba_stage.bus_writes;
     bool io = is_io_addr(addr);
     if (io) runtime_mmio_catch_up();
     write_memory<2>(addr, val);
     ++g_idle_disturb_epoch;
-    if (io) runtime_resync_horizon();
+    if (io) {
+        runtime_resync_horizon();
+        // Device stores (HALTCNT, IE/IME, timers, DMA) take effect at the next
+        // instruction boundary in block-timed code too.
+        g_runtime_slow_path |= 1u;
+    }
 }
 
 extern "C" void bus_write_u8(uint32_t addr, uint8_t val) {
+    ++g_gba_stage.bus_writes;
     bool io = is_io_addr(addr);
     if (io) runtime_mmio_catch_up();
     write_memory<1>(addr, val);
     ++g_idle_disturb_epoch;
-    if (io) runtime_resync_horizon();
+    if (io) {
+        runtime_resync_horizon();
+        // Device stores (HALTCNT, IE/IME, timers, DMA) take effect at the next
+        // instruction boundary in block-timed code too.
+        g_runtime_slow_path |= 1u;
+    }
 }
 
 extern "C" uint32_t runtime_mem_cycles(uint32_t addr, uint32_t width,
@@ -608,7 +630,17 @@ struct DeviceTickGuard {
     ~DeviceTickGuard() { g_in_device_tick = prev; }
 };
 
+static void tick_devices_body(gba::GbaBus* bus, gba::GbaPpu* ppu, uint32_t cycles);
 static void tick_devices(gba::GbaBus* bus, gba::GbaPpu* ppu, uint32_t cycles) {
+    // Always-on stage record: one clock pair per materialization (nested
+    // drains are attributed once, to the outermost call).
+    if (g_in_device_tick) { tick_devices_body(bus, ppu, cycles); return; }
+    const uint64_t start = gba_stage_clock();
+    tick_devices_body(bus, ppu, cycles);
+    ++g_gba_stage.device_runs;
+    g_gba_stage.device_clock += gba_stage_clock() - start;
+}
+static void tick_devices_body(gba::GbaBus* bus, gba::GbaPpu* ppu, uint32_t cycles) {
     DeviceTickGuard _dtg;
     // Stage 2: materializing device state can raise IF, advance the PPU phase,
     // run timed DMA into watched RAM, etc. Any of these can change a polled
@@ -639,6 +671,7 @@ static void tick_devices(gba::GbaBus* bus, gba::GbaPpu* ppu, uint32_t cycles) {
             ppu->vcount() < gba::GbaPpu::kLinesVisible) {
             std::chrono::steady_clock::time_point _prof_t0;
             if (g_phase_prof) _prof_t0 = std::chrono::steady_clock::now();
+            const uint64_t scanline_start = gba_stage_clock();
             ppu->render_scanline(ppu->vcount(),
                                  bus->io().read16(0x000),
                                  bus->io().raw(),
@@ -649,6 +682,8 @@ static void tick_devices(gba::GbaBus* bus, gba::GbaPpu* ppu, uint32_t cycles) {
                                  , bus->draw_memory_supported() ? bus->draw_memory() : nullptr
 #endif
                                  );
+            ++g_gba_stage.scanlines;
+            g_gba_stage.scanline_clock += gba_stage_clock() - scanline_start;
             if (g_phase_prof) {
                 g_prof_scanline_ns += static_cast<unsigned long long>(
                     std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -808,6 +843,7 @@ static void account_host_service_instructions(uint32_t count) {
 }
 
 extern "C" void runtime_tick(uint32_t cycles) {
+    ++g_gba_stage.ticks;
     if (g_session_execution) { g_runtime_cycles += cycles; return; }
     // P6 shadow-tick: a healed shard's validation re-run only accumulates its
     // cycle cost (for the cycle diff); the interpreter pass already pumped the
@@ -1108,6 +1144,23 @@ void runtime_set_vblank_input_hook(std::function<void()> h) {
     g_vblank_input_hook = std::move(h);
 }
 
+// Block CPU timing boundary (see runtime_arm.h). Persistent reasons keep bit 1
+// set while instruction granularity is required; the one-shot bit 0 is
+// consumed here.
+static inline uint32_t persistent_slow_path() {
+    return (g_runtime_force_interp_hook || g_runtime_insn_trace || g_runtime_break_pc ||
+            g_session_execution) ? 2u : 0u;
+}
+extern "C" bool runtime_block_boundary(uint32_t pending_cycles) {
+    ++g_gba_stage.block_boundaries;
+    g_runtime_slow_path = persistent_slow_path();
+    if (pending_cycles) runtime_tick(pending_cycles);
+    if (runtime_should_yield()) return true;
+    if (g_runtime_insn_trace) runtime_insn_fp();
+    // Hooks and sessions can change inside a presented frame.
+    g_runtime_slow_path |= persistent_slow_path();
+    return false;
+}
 extern "C" bool runtime_should_yield(void) {
     // Host-stack budget guard: branch/dispatch chains that fail to unwind
     // (e.g. a busy-wait split across generated functions whose wake flag
@@ -1327,7 +1380,9 @@ void runtime_capture_timing_context(RuntimeTimingContext& out) {
     out.event_budget = g_event_budget;
 }
 bool native_service_window_allowed() {
-    return !g_session_execution && !g_runtime_shadow_tick;
+    // Session machines run whole native BIOS services inside one guest
+    // instruction, as single play does; a shadow re-run never commits them.
+    return !g_runtime_shadow_tick;
 }
 void runtime_restore_timing_values(const RuntimeTimingContext& in) {
     g_runtime_cycles = in.cycles;

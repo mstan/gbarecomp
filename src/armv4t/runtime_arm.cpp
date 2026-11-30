@@ -8,6 +8,7 @@
 // interpreter's case in src/armv4t/interpreter.cpp.
 
 #include "runtime_arm.h"
+#include "runtime_stats.h"
 #include "runtime_context.h"
 #include "symbol_lookup.h"
 
@@ -84,6 +85,11 @@ extern "C" RuntimeDispatchObserver g_runtime_dispatch_observer = nullptr;
 extern "C" uint32_t g_runtime_observed_pcs[RUNTIME_MAX_OBSERVED_PCS] = {};
 extern "C" unsigned g_runtime_observed_pc_count = 0;
 extern "C" RuntimeForceInterpHook g_runtime_force_interp_hook = nullptr;
+// Block CPU timing: nonzero asks block-timed generated code for an instruction
+// boundary (see runtime_arm.h). Production sets it in runtime_bus_bridge.cpp.
+extern "C" uint32_t g_runtime_slow_path = 0;
+// 0 while the firmware boot intro runs; set at the first cartridge dispatch.
+extern "C" uint32_t g_bios_cart_started = 1;
 extern "C" int g_runtime_force_interp_step_active = 0;
 
 // VBlank-start counter (defined in src/runtime/runtime_bus_bridge.cpp).
@@ -1020,6 +1026,9 @@ const DispatchEntry* dispatch_resolve(uint32_t target_pc) {
     if (gbarecomp::runtime_dispatch_suspended()) return nullptr;
     // Strip THUMB bit; codegen handles the mode via cpsr_T already.
     uint32_t pc = target_pc & ~1u;
+    // Native BIOS services start once the firmware has handed off to the
+    // cartridge; the boot intro keeps running the firmware's own code.
+    if (!g_bios_cart_started && pc >= 0x08000000u && pc < 0x0E000000u) g_bios_cart_started = 1;
     if (runtime_trace_enabled())
         runtime_trace_event(RUNTIME_TRACE_DISPATCH, pc, target_pc, 0, 0);
 
@@ -1076,8 +1085,10 @@ const DispatchEntry* dispatch_resolve(uint32_t target_pc) {
         // No byte-verified body matched. A fixed mutable-code entry describes
         // the old bytes and must not silently execute after a code rewrite.
     } else if (pc < kBiosRegionEnd) {
-        if (g_bios_hle_dispatch_hook && g_bios_hle_dispatch_hook(pc, thumb ? 1 : 0))
+        if (g_bios_hle_dispatch_hook && g_bios_hle_dispatch_hook(pc, thumb ? 1 : 0)) {
+            ++g_gba_stage.firmware_hle;
             return nullptr;
+        }
         entry = lookup_in(
             kBiosDispatchTable, kBiosDispatchTableLen, pc, thumb);
     } else {
@@ -1434,6 +1445,9 @@ extern "C" uint32_t runtime_mrs_spsr(void) {
 }
 
 extern "C" void runtime_msr_cpsr(uint32_t value, uint32_t mask) {
+    // A CPSR write can unmask a pending IRQ or change mode: block-timed code
+    // takes an instruction boundary next, as the exact emission would.
+    g_runtime_slow_path |= 1u;
     uint32_t bytewise = 0;
     if (mask & 1u) bytewise |= 0x000000FFu;
     if (mask & 2u) bytewise |= 0x0000FF00u;
@@ -1646,17 +1660,21 @@ bool swi_enter(uint32_t swi_imm) {
     // remains the correctness oracle; HLE is purely additive. The SWI number is
     // decoded the way the real BIOS reads it: THUMB from the low byte, ARM from
     // bits 23..16 (arm_decode stores the full 24-bit comment in swi_imm).
-    if (g_bios_hle_hook) {
+    // The firmware's own SWIs (the boot intro waiting on VBlank, for example)
+    // run the firmware: native services are for cartridge callers.
+    if (g_bios_hle_hook && g_bios_cart_started && return_address >= 0x00004000u) {
         bool thumb = (saved_cpsr & CPSR_T_BIT) != 0;
         uint32_t swi_num = thumb ? (swi_imm & 0xFFu) : ((swi_imm >> 16) & 0xFFu);
         // The hook ticks the service's cost; the SWI instruction itself
         // still took its 1S fetch (mGBA charges the same under HLE).
         if (g_bios_hle_hook(swi_num)) {
+            ++g_gba_stage.swi_hle;
             runtime_tick(1u + swi_fetch);
             return false;
         }
     }
 
+    ++g_gba_stage.swi_lle;
     // Switch to SVC mode. SPSR_svc gets the pre-SWI CPSR. LR_svc gets
     // the return address. R8..R12 don't change unless leaving FIQ.
     uint32_t new_cpsr =
@@ -1924,6 +1942,7 @@ void runtime_capture_arm_context(RuntimeArmContext& out) {
     out.entry_hook = g_runtime_fn_entry_hook;
     out.bios_hook = g_bios_hle_hook;
     out.bios_dispatch_hook = g_bios_hle_dispatch_hook;
+    out.bios_cart_started = g_bios_cart_started;
 }
 void runtime_restore_arm_context(const RuntimeArmContext& in) {
     if (in.swi_returns.size() > kSwiLedgerCap)
@@ -1951,6 +1970,7 @@ void runtime_restore_arm_context(const RuntimeArmContext& in) {
     g_runtime_fn_entry_hook = in.entry_hook;
     g_bios_hle_hook = in.bios_hook;
     g_bios_hle_dispatch_hook = in.bios_dispatch_hook;
+    g_bios_cart_started = in.bios_cart_started;
 }
 void runtime_set_resumable_context(RuntimeArmContext* context) {
     g_resumable_context = context;

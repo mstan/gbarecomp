@@ -571,37 +571,33 @@ int dispatch_native(uint32_t swi) {
     return 1;
 }
 
-int dispatch_selected_math(uint32_t swi) {
-#if defined(GBARECOMP_BIOS_MATH_HLE)
-    // A sliced link/shadow owner advances devices at instruction boundaries.
-    // It has not granted this whole operation an atomic timing window.
-    if (!gbarecomp::native_service_window_allowed()) return 0;
-#endif
-    // Division by zero is outside this selected arithmetic contract. Preserve
-    // the real BIOS path without any native effects for those requests.
-    if ((swi == SWI_DIV && R(1) == 0) || (swi == SWI_DIV_ARM && R(0) == 0)) return 0;
-    return dispatch_math(swi);
-}
-
 }  // namespace
 
 void bios_hle_set_mode(BiosHleMode mode) {
     g_mode = mode;
     switch (mode) {
     case BiosHleMode::Off:
-        g_bios_hle_hook = bios_native_math_enabled() ? &dispatch_selected_math : nullptr;
+        g_bios_hle_hook = nullptr;
         break;
     case BiosHleMode::On: g_bios_hle_hook = &dispatch; break;
     case BiosHleMode::Native: g_bios_hle_hook = &dispatch_native; break;
     }
 }
 
-bool bios_native_math_enabled() {
-#if defined(GBARECOMP_BIOS_MATH_HLE)
-    return true;
-#else
+bool bios_hle_build_default() {
+#if defined(GBARECOMP_BIOS_LLE)
     return false;
+#else
+    return true;
 #endif
+}
+
+int (*bios_hle_swi_hook(BiosHleMode mode))(uint32_t) {
+    switch (mode) {
+    case BiosHleMode::On: return &dispatch;
+    case BiosHleMode::Native: return &dispatch_native;
+    default: return nullptr;
+    }
 }
 
 void bios_hle_boot_skip(uint32_t cart_entry) {
@@ -638,9 +634,8 @@ BiosHleMode bios_hle_mode() { return g_mode; }
 
 const char* bios_hle_mode_name(BiosHleMode mode) {
     switch (mode) {
-    case BiosHleMode::Off: return bios_native_math_enabled()
-        ? "LLE (build-selected native math)" : "LLE (recompiled BIOS)";
-    case BiosHleMode::On:  return "HLE (with LLE fallback)";
+    case BiosHleMode::Off: return "LLE (recompiled BIOS; GBARECOMP_BIOS_IMPLEMENTATION=LLE)";
+    case BiosHleMode::On:  return "HLE (native SWI catalog + firmware IRQ/wait; uncovered SWIs run the recompiled BIOS)";
     case BiosHleMode::Native: return "HLE (no firmware image)";
     }
     return "unknown";

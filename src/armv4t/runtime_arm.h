@@ -457,6 +457,18 @@ uint32_t runtime_trace_copy_recent(RuntimeTraceEntry* out,
 void runtime_tick(uint32_t cycles);
 bool runtime_should_yield(void);
 
+// ── Block CPU timing (default generated cartridge code) ────────────────
+// Block-timed generated code charges a block's cycles and runs the yield
+// check once per block (runtime_block_boundary). Between leaders each
+// instruction tests g_runtime_slow_path and takes the boundary only when it
+// is nonzero: bit 0 is a one-shot request (a device-register store, a CPSR
+// write), bit 1 stays set while something needs instruction granularity (a
+// force-interpreter hook, the instruction fingerprint trace, a debugger PC
+// break, multi-machine session stepping). Returns true when the caller must
+// return to the dispatcher, exactly like runtime_should_yield().
+extern uint32_t g_runtime_slow_path;
+bool runtime_block_boundary(uint32_t pending_cycles);
+
 // ── Stage 2 idle-loop elision ──────────────────────────────────────
 // Emitted by codegen at the back-edge of a statically-eligible quiescent
 // loop (CodegenCtx::idle_backedge_pcs), called once per completed iteration

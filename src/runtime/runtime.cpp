@@ -43,6 +43,8 @@
 #include "mobile_platform.h"
 #include "save_config.h"
 #include "self_heal.h"
+#include "../armv4t/runtime_stats.h"
+#include "../armv4t/runtime_native_region.h"
 #include "overlay_loader.h"
 #include "../gba/mod_audio.h"
 #include "codebreaker.h"
@@ -121,6 +123,9 @@ void runtime_set_vblank_input_hook(std::function<void()>);
 #ifndef GBARECOMP_DEFAULT_DEBUG_PORT
 #define GBARECOMP_DEFAULT_DEBUG_PORT 0
 #endif
+
+// Defined in runtime_arm.cpp: 0 while the firmware boot intro runs.
+extern "C" uint32_t g_bios_cart_started;
 
 namespace {
 // Host light level for the solar sensor, read once per ADC conversion.
@@ -217,16 +222,14 @@ struct Args {
     // [audio] shadow = true|false — arm the MP2K verified-enhancement shadow
     // mixer (default off). GBARECOMP_AUDIO_SHADOW overrides at launch.
     bool audio_shadow = false;
-    // [bios] hle = true|false — service SWIs via High-Level Emulation instead
-    // of the recompiled real BIOS (LLE). Default false = LLE (the oracle);
-    // unimplemented SWIs fall back to LLE even when true. --bios-hle /
-    // --no-bios-hle and GBARECOMP_BIOS_HLE override at launch. See bios_hle.h.
-    bool bios_hle = false;
-    // [bios] hle_keep_intro = true|false — when HLE is on, KEEP the real
-    // recompiled BIOS boot intro (only HLE the SWIs) instead of skipping it.
-    // Default false: HLE mode also boot-skips (synthesizes the post-boot state
-    // and jumps to the cart). --bios-hle-keep-intro / GBARECOMP_BIOS_HLE_KEEP_INTRO
-    // override. Ignored when HLE is off (LLE always plays the real intro).
+    // BIOS services: the build selection GBARECOMP_BIOS_IMPLEMENTATION (HLE by
+    // default, LLE as the named selection). Not a runtime option; see bios_hle.h.
+    bool bios_hle = gba::bios_hle_build_default();
+    // Legacy intro inputs. [bios] hle / --bios-hle / GBARECOMP_BIOS_HLE no longer
+    // select the BIOS implementation; when skip_intro is unset they keep their
+    // historical meaning for the boot intro only: hle=true skips it unless
+    // hle_keep_intro is set. -1 = not given.
+    int legacy_intro_hle = -1;
     bool bios_hle_keep_intro = false;
     // [bios] skip_intro = true|false — skip the BIOS boot logo/chime
     // INDEPENDENTLY of the SWI backend. bios_hle_boot_skip() only synthesizes
@@ -847,7 +850,7 @@ bool apply_toml_file(const std::filesystem::path& path, Args* args,
         } else if (section == "audio" && key == "shadow") {
             args->audio_shadow = (val == "true" || val == "1");
         } else if (section == "bios" && key == "hle") {
-            args->bios_hle = (val == "true" || val == "1");
+            args->legacy_intro_hle = (val == "true" || val == "1") ? 1 : 0;
         } else if (section == "bios" && key == "hle_keep_intro") {
             args->bios_hle_keep_intro = (val == "true" || val == "1");
         } else if (section == "bios" && key == "skip_intro") {
@@ -1245,12 +1248,12 @@ bool parse_cli(int argc, char** argv, Args* args, std::string* err) {
             args->quiet = true;
             continue;
         }
-        if (s == "--bios-hle") {
-            args->bios_hle = true;
-            continue;
-        }
-        if (s == "--no-bios-hle") {
-            args->bios_hle = false;
+        if (s == "--bios-hle" || s == "--no-bios-hle") {
+            // Legacy intro input only; the BIOS implementation is the build selection.
+            args->legacy_intro_hle = s == "--bios-hle" ? 1 : 0;
+            std::fprintf(stderr, "[gbarecomp:runtime] %s no longer selects BIOS services "
+                "(build selection GBARECOMP_BIOS_IMPLEMENTATION=%s); it only sets the intro default\n",
+                s.c_str(), gba::bios_hle_build_default() ? "HLE" : "LLE");
             continue;
         }
         if (s == "--bios-hle-keep-intro") {
@@ -1816,28 +1819,30 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     else bus.enable_native_bios();
     bus.request_audio_shadow(args.audio_shadow);  // [audio].shadow default; env can override
 
-    // BIOS backend select: LLE (recompiled BIOS, the default + oracle) vs HLE
-    // (SWIs serviced in-runtime, unimplemented ones falling back to LLE).
-    // Config default from [bios].hle / --bios-hle; GBARECOMP_BIOS_HLE overrides
-    // (0 disables the legacy catalog, any other value enables it). A separately
-    // build-selected native math family remains fixed. Installs the SWI hook.
-    // The boot-skip decision (below, after reset_recomp_cpu) reads args.bios_hle
-    // + args.bios_hle_keep_intro, so resolve the env overrides into args here.
-    if (const char* e = std::getenv("GBARECOMP_BIOS_HLE"))
-        args.bios_hle = (e[0] && e[0] != '0');
+    // BIOS services follow the build selection GBARECOMP_BIOS_IMPLEMENTATION:
+    // HLE (default) installs the native SWI catalog and firmware IRQ/wait
+    // services; LLE runs the recompiled real BIOS for every service and says so.
+    // The boot-skip decision (below, after reset_recomp_cpu) reads the legacy
+    // intro inputs, so resolve their environment overrides here.
+    if (const char* e = std::getenv("GBARECOMP_BIOS_HLE")) {
+        args.legacy_intro_hle = (e[0] && e[0] != '0') ? 1 : 0;
+        std::fprintf(stderr, "[gbarecomp:runtime] GBARECOMP_BIOS_HLE no longer selects BIOS services "
+            "(build selection GBARECOMP_BIOS_IMPLEMENTATION=%s); it only sets the intro default\n",
+            gba::bios_hle_build_default() ? "HLE" : "LLE");
+    }
     if (const char* e = std::getenv("GBARECOMP_BIOS_HLE_KEEP_INTRO"))
         args.bios_hle_keep_intro = (e[0] && e[0] != '0');
     if (const char* e = std::getenv("GBARECOMP_BIOS_SKIP_INTRO"))
         args.bios_skip_intro = (e[0] && e[0] != '0') ? 1 : 0;
 #if !defined(GBARECOMP_HAVE_BIOS_RECOMP)
     if (!args.bios_hle) {
-        args.bios_hle = true;
-        if (!args.quiet) {
-            std::fprintf(stderr,
-                "[gbarecomp:runtime] recompiled BIOS is not linked; "
-                "using BIOS HLE boot instead\n");
-        }
+        std::fprintf(stderr,
+            "[gbarecomp:runtime] the BIOS LLE build selection requires the recompiled BIOS, "
+            "which this build does not link\n");
+        return 1;
     }
+    // Without BIOS code the intro cannot run; the HLE boot handoff is used.
+    if (args.legacy_intro_hle < 0) args.legacy_intro_hle = 1;
     if (args.bios_hle_keep_intro) {
         args.bios_hle_keep_intro = false;
         if (!args.quiet) {
@@ -1858,11 +1863,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     if (!args.quiet)
         std::printf("bios_backend=%s\n",
                     gba::bios_hle_mode_name(gba::bios_hle_mode()));
-    if (!args.quiet)
-        std::printf("bios_math_backend=%s\n", gba::bios_native_math_enabled()
-            ? "HLE (Div/DivArm/ArcTan2)" : "LLE");
+    if (!args.bios_hle)
+        std::fprintf(stderr, "[gbarecomp:runtime] BIOS LLE build selection "
+            "(GBARECOMP_BIOS_IMPLEMENTATION=LLE): the recompiled real BIOS services every SWI and IRQ\n");
 #if defined(GBARECOMP_SCANLINE_HLE)
-    std::printf("scanline_backend=HLE (tile-span native-color composition)\n");
+    std::printf("scanline_backend=tile-span compositor (selection HLE; exact pixels)\n");
 #else
     std::printf("scanline_backend=LLE (per-pixel composition)\n");
 #endif
@@ -1900,7 +1905,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         return 1;
     }
 #if defined(GBARECOMP_SCANLINE_HLE)
-    std::printf("scanline_backend=HLE (tile-span native-color composition)\n");
+    std::printf("scanline_backend=tile-span compositor (selection HLE; exact pixels)\n");
 #else
     std::printf("scanline_backend=LLE (per-pixel composition)\n");
 #endif
@@ -2350,11 +2355,14 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     // directly, so a game can drop the boot logo/chime for launch convenience
     // while keeping pure LLE SWI servicing. Unset (-1) reproduces the original
     // coupling exactly, so existing configs are untouched.
-    const bool skip_default = args.bios_hle && !args.bios_hle_keep_intro;
+    const bool skip_default = args.legacy_intro_hle == 1 && !args.bios_hle_keep_intro;
     const bool skip_requested = args.bios_skip_intro < 0
                                     ? skip_default
                                     : (args.bios_skip_intro != 0);
     const bool boot_skip = skip_requested && args.load_state.empty();
+    // Native BIOS services wait for the firmware's cartridge handoff when the
+    // intro plays (the intro keeps running the firmware's own services).
+    g_bios_cart_started = (boot_skip || !args.load_state.empty()) ? 1u : 0u;
     if (boot_skip) gba::bios_hle_boot_skip(0x08000000u);
     if (!args.quiet && args.load_state.empty())
         std::printf("bios_boot=%s (%s)\n",
@@ -3140,39 +3148,51 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         framedump_start = std::strtoull(e, nullptr, 0);
     if (const char* e = std::getenv("GBARECOMP_FRAMEDUMP_COUNT"))
         framedump_max = std::atoi(e);
-    // ── HP-002 frame-phase ring ─────────────────────────────────────────
-    // Opt-in per-presented-frame breakdown of where wall time went
-    // between consecutive presents: guest execution, view-sync + render/
-    // latched-copy, SDL present, audio push (mutex shared with the SDL
-    // callback), input pump, pacer wait, plus the game-thread overlay-
-    // compile delta. Query instrument for the measured ~230 ms quasi-
-    // periodic >25 ms present gaps (ISSUES.md HP-002): for any late frame
-    // the dominant column names the culprit phase. GBARECOMP_FRAME_PHASE=
-    // <path> enables recording and dumps the ring as CSV when the runner exits.
+    // ── Always-on frame stage ring (HLE-HEADROOM A3) ───────────────────
+    // Per presented frame: guest execution (generated code plus its
+    // per-instruction runtime calls and BIOS code), device materialization
+    // (timers, audio synthesis, PPU events, DMA) and scanline composition from
+    // the bus bridge's stage clock, diagnostic replay capture, view-sync +
+    // render/latched copy, SDL present, audio push, input pump, pacer wait and
+    // the game-thread overlay-compile delta, plus unit counters. Always
+    // recorded (a few clock reads per frame); the exit report summarizes the
+    // ring and GBARECOMP_FRAME_PHASE=<path> writes it as CSV at exit.
     struct FramePhaseSample {
         uint64_t frame = 0;
-        uint32_t guest_us = 0;    // guest resumed -> present block entered
+        uint32_t guest_us = 0;    // guest resumed -> boundary, minus devices/scanlines
+        uint32_t devices_us = 0;  // device materialization excluding scanlines
+        uint32_t scanline_us = 0; // scanline composition
+        uint32_t diag_us = 0;     // diagnostic replay frame_end + frame_begin
         uint32_t render_us = 0;   // view sync + latched copy / fresh render
         uint32_t present_us = 0;  // win.present (+ framedump in loop path)
         uint32_t audio_us = 0;
-        uint32_t pump_us = 0;
+        uint32_t pump_us = 0;     // input pump, pause service, input replay
         uint32_t pacer_us = 0;
         uint32_t compile_us = 0;  // overlay game-thread compile this frame
+        uint32_t ticks = 0, bus = 0, swi_lle = 0, swi_hle = 0, firmware_hle = 0,
+                 dma_unit = 0, dma_bulk = 0, interp = 0, scanlines = 0, device_runs = 0;
+        uint32_t total_us() const {
+            return guest_us + devices_us + scanline_us + diag_us + render_us +
+                   present_us + audio_us + pump_us + pacer_us;
+        }
     };
     struct FramePhaseRing {
         enum : int { kSize = 16384 };  // local class: no static data members
-        std::vector<FramePhaseSample> ring;
+        std::vector<FramePhaseSample> ring = std::vector<FramePhaseSample>(kSize);
         uint64_t total = 0;
         uint64_t prev_exit_ns = 0;
         unsigned long long prev_compile_ns = 0;
+        GbaStageCounters prev{};
+        uint64_t prev_interp = 0;
+        uint64_t diag_begin_ns = 0;  // accumulated by the boundary's frame_begin
         std::string dump_path;
+        // Totals over every recorded frame (the ring keeps the tail).
+        double sum_us[11] = {};
+        double sum_units[10] = {};
         FramePhaseRing() {
-            const char* p = std::getenv("GBARECOMP_FRAME_PHASE");
-            if (!p || !*p) return;
-            dump_path = p;
-            ring.resize(kSize);
+            if (const char* p = std::getenv("GBARECOMP_FRAME_PHASE"); p && *p) dump_path = p;
         }
-        bool active() const { return !dump_path.empty(); }
+        bool active() const { return true; }
         static uint64_t now_ns() {
             return static_cast<uint64_t>(
                 std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -3182,38 +3202,113 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         static uint32_t us(uint64_t a, uint64_t b) {
             return b > a ? static_cast<uint32_t>((b - a) / 1000ull) : 0u;
         }
-        void record(uint64_t frame, uint64_t t0, uint64_t t1, uint64_t t2,
+        static uint32_t d32(uint64_t now, uint64_t before) {
+            return static_cast<uint32_t>(now - before);
+        }
+        // tp: before diag.frame_end(); t0..t5: the established boundary marks.
+        void record(uint64_t frame, uint64_t tp, uint64_t t0, uint64_t t1, uint64_t t2,
                     uint64_t t3, uint64_t t4, uint64_t t5) {
-            if (!active()) return;
             FramePhaseSample s;
             s.frame = frame;
-            s.guest_us = prev_exit_ns ? us(prev_exit_ns, t0) : 0;
+            const GbaStageCounters now = g_gba_stage;
+            const double per_ns = gba_stage_clock_per_ns();
+            const auto clock_us = [per_ns](uint64_t c) {
+                return static_cast<uint32_t>(static_cast<double>(c) / per_ns / 1000.0);
+            };
+            const uint32_t scan = clock_us(now.scanline_clock - prev.scanline_clock);
+            const uint32_t dev = clock_us(now.device_clock - prev.device_clock);
+            const uint32_t between = prev_exit_ns ? us(prev_exit_ns, tp) : 0;
+            s.scanline_us = prev_exit_ns ? scan : 0;
+            s.devices_us = prev_exit_ns ? (dev > scan ? dev - scan : 0) : 0;
+            const uint32_t device_total = s.scanline_us + s.devices_us;
+            s.guest_us = between > device_total ? between - device_total : 0;
+            s.diag_us = us(tp, t0) + static_cast<uint32_t>(diag_begin_ns / 1000ull);
             s.render_us = us(t0, t1);
             s.present_us = us(t1, t2);
             s.audio_us = us(t2, t3);
-            s.pump_us = us(t3, t4);
+            const uint32_t pump = us(t3, t4);
+            const uint32_t begin_us = static_cast<uint32_t>(diag_begin_ns / 1000ull);
+            s.pump_us = pump > begin_us ? pump - begin_us : 0;
             s.pacer_us = us(t4, t5);
+            diag_begin_ns = 0;
             const unsigned long long cc = overlay_game_thread_compile_ns();
             s.compile_us = static_cast<uint32_t>(
                 (cc - prev_compile_ns) / 1000ull);
             prev_compile_ns = cc;
             prev_exit_ns = t5;
+            const uint64_t interp = self_heal_interpreted_insns();
+            s.ticks = d32(now.ticks, prev.ticks);
+            s.bus = d32(now.bus_reads + now.bus_writes, prev.bus_reads + prev.bus_writes);
+            s.swi_lle = d32(now.swi_lle, prev.swi_lle);
+            s.swi_hle = d32(now.swi_hle, prev.swi_hle);
+            s.firmware_hle = d32(now.firmware_hle, prev.firmware_hle);
+            s.dma_unit = d32(now.dma_unit_words, prev.dma_unit_words);
+            s.dma_bulk = d32(now.dma_bulk_words, prev.dma_bulk_words);
+            s.interp = d32(interp, prev_interp);
+            s.scanlines = d32(now.scanlines, prev.scanlines);
+            s.device_runs = d32(now.device_runs, prev.device_runs);
+            prev = now;
+            prev_interp = interp;
+            if (total > 0) {  // the first boundary has no preceding interval
+                const uint32_t v[11] = {s.guest_us, s.devices_us, s.scanline_us, s.diag_us,
+                    s.render_us, s.present_us, s.audio_us, s.pump_us, s.pacer_us,
+                    s.compile_us, s.total_us()};
+                for (int i = 0; i < 11; ++i) sum_us[i] += v[i];
+                const uint32_t u[10] = {s.ticks, s.bus, s.swi_lle, s.swi_hle, s.firmware_hle,
+                    s.dma_unit, s.dma_bulk, s.interp, s.scanlines, s.device_runs};
+                for (int i = 0; i < 10; ++i) sum_units[i] += u[i];
+            }
             ring[total % kSize] = s;
             ++total;
         }
+        void report() const {
+            if (total < 2) return;
+            const double n = static_cast<double>(total - 1);
+            const double frame_ms = sum_us[10] / n / 1000.0;
+            const auto pct = [&](int i) { return sum_us[10] > 0 ? 100.0 * sum_us[i] / sum_us[10] : 0.0; };
+            std::fprintf(stderr,
+                "[GBA-STAGES] frames=%.0f frame_ms=%.4f guest_ms=%.4f devices_ms=%.4f "
+                "scanline_ms=%.4f diag_replay_ms=%.4f render_copy_ms=%.4f present_ms=%.4f "
+                "audio_push_ms=%.4f input_ms=%.4f pacer_ms=%.4f compile_ms=%.4f "
+                "guest_pct=%.1f devices_pct=%.1f scanline_pct=%.1f diag_replay_pct=%.1f "
+                "render_copy_pct=%.1f present_pct=%.1f audio_push_pct=%.1f input_pct=%.1f pacer_pct=%.1f\n",
+                n, frame_ms, sum_us[0] / n / 1000.0, sum_us[1] / n / 1000.0, sum_us[2] / n / 1000.0,
+                sum_us[3] / n / 1000.0, sum_us[4] / n / 1000.0, sum_us[5] / n / 1000.0,
+                sum_us[6] / n / 1000.0, sum_us[7] / n / 1000.0, sum_us[8] / n / 1000.0,
+                sum_us[9] / n / 1000.0, pct(0), pct(1), pct(2), pct(3), pct(4), pct(5), pct(6),
+                pct(7), pct(8));
+            // Tails over the ring (the most recent kSize frames, first excluded).
+            const uint64_t m = std::min<uint64_t>(total - 1, kSize - 1);
+            std::vector<uint32_t> t;
+            t.reserve(m);
+            for (uint64_t i = 0; i < m; ++i) t.push_back(ring[(total - 1 - i) % kSize].total_us());
+            std::sort(t.begin(), t.end());
+            const auto q = [&](double p) { return t.empty() ? 0u : t[std::min<size_t>(t.size() - 1, size_t(p * t.size()))]; };
+            std::fprintf(stderr, "[GBA-TAILS] ring_frames=%zu p50_ms=%.3f p99_ms=%.3f max_ms=%.3f\n",
+                         t.size(), q(0.50) / 1000.0, q(0.99) / 1000.0, t.empty() ? 0.0 : t.back() / 1000.0);
+            std::fprintf(stderr,
+                "[GBA-UNITS] per_frame runtime_ticks=%.0f bus_calls=%.0f swi_bios_lle=%.2f swi_native_hle=%.2f "
+                "firmware_native=%.2f dma_unit_words=%.1f dma_bulk_words=%.1f interpreted_insns=%.1f "
+                "scanlines=%.1f device_runs=%.1f\n",
+                sum_units[0] / n, sum_units[1] / n, sum_units[2] / n, sum_units[3] / n,
+                sum_units[4] / n, sum_units[5] / n, sum_units[6] / n, sum_units[7] / n,
+                sum_units[8] / n, sum_units[9] / n);
+        }
         void dump() const {
-            if (!active() || total == 0) return;
+            if (dump_path.empty() || total == 0) return;
             std::FILE* f = std::fopen(dump_path.c_str(), "w");
             if (!f) return;
-            std::fprintf(f, "frame,guest_us,render_us,present_us,audio_us,"
-                            "pump_us,pacer_us,compile_us\n");
+            std::fprintf(f, "frame,guest_us,devices_us,scanline_us,diag_us,render_us,present_us,"
+                            "audio_us,pump_us,pacer_us,compile_us,ticks,bus,swi_lle,swi_hle,"
+                            "firmware_hle,dma_unit,dma_bulk,interp,scanlines,device_runs\n");
             const uint64_t n = std::min<uint64_t>(total, kSize);
             for (uint64_t i = 0; i < n; ++i) {
                 const FramePhaseSample& s = ring[(total - n + i) % kSize];
-                std::fprintf(f, "%llu,%u,%u,%u,%u,%u,%u,%u\n",
-                    static_cast<unsigned long long>(s.frame), s.guest_us,
-                    s.render_us, s.present_us, s.audio_us, s.pump_us,
-                    s.pacer_us, s.compile_us);
+                std::fprintf(f, "%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+                    static_cast<unsigned long long>(s.frame), s.guest_us, s.devices_us,
+                    s.scanline_us, s.diag_us, s.render_us, s.present_us, s.audio_us, s.pump_us,
+                    s.pacer_us, s.compile_us, s.ticks, s.bus, s.swi_lle, s.swi_hle,
+                    s.firmware_hle, s.dma_unit, s.dma_bulk, s.interp, s.scanlines, s.device_runs);
             }
             std::fclose(f);
             std::fprintf(stderr, "[frame-phase] dumped %llu frames -> %s\n",
@@ -4739,6 +4834,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 // The previous frame has executed: fingerprint it before any
                 // host work at this boundary.
                 const bool repeated_boundary = diag.repeated_boundary();
+                const uint64_t fp_tp = FramePhaseRing::now_ns();
                 diag.frame_end();
                 const bool phase_active = frame_phase.active();
                 uint64_t fp_t0 = 0;
@@ -4783,7 +4879,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 if (input_replay_requested && !(repeated_boundary && diag.recording()))
                     apply_input_replay();
                 // Every host input for the next frame is final here.
-                diag.frame_begin('h');
+                {
+                    const uint64_t fp_db = FramePhaseRing::now_ns();
+                    diag.frame_begin('h');
+                    frame_phase.diag_begin_ns += FramePhaseRing::now_ns() - fp_db;
+                }
                 if (diag.playing() && (diag.finished() || diag.failed()))
                     host_quit = true;
                 if (phase_active) fp_t4 = FramePhaseRing::now_ns();
@@ -4800,7 +4900,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                     if (pacer) pacer->wait_for_next_frame(banked_frames);
                 }
                 if (phase_active) {
-                    frame_phase.record(frame, fp_t0, fp_t1, fp_t2, fp_t3,
+                    frame_phase.record(frame, fp_tp, fp_t0, fp_t1, fp_t2, fp_t3,
                                        fp_t4, FramePhaseRing::now_ns());
                 }
             }
@@ -5182,6 +5282,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 // HALT-driven games advance frames here rather than in the
                 // present-in-place hook; both boundaries are captured.
                 const bool repeated_boundary = diag.repeated_boundary();
+                const uint64_t fp_tp = FramePhaseRing::now_ns();
                 diag.frame_end();
                 const bool phase_active = frame_phase.active();
                 uint64_t fp_t0 = 0;
@@ -5227,7 +5328,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 pump_mid_frame = false;
                 if (input_replay_requested && !(repeated_boundary && diag.recording()))
                     apply_input_replay();
-                diag.frame_begin('l');
+                {
+                    const uint64_t fp_db = FramePhaseRing::now_ns();
+                    diag.frame_begin('l');
+                    frame_phase.diag_begin_ns += FramePhaseRing::now_ns() - fp_db;
+                }
                 if (diag.playing() && (diag.finished() || diag.failed()))
                     host_quit = true;
                 if (phase_active) fp_t4 = FramePhaseRing::now_ns();
@@ -5246,7 +5351,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                     if (pacer) pacer->wait_for_next_frame(banked_frames);
                 }
                 if (phase_active) {
-                    frame_phase.record(frame, fp_t0, fp_t1, fp_t2, fp_t3,
+                    frame_phase.record(frame, fp_tp, fp_t0, fp_t1, fp_t2, fp_t3,
                                        fp_t4, FramePhaseRing::now_ns());
                 }
             }
@@ -5277,7 +5382,89 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     // pacer, live_fb, …) go out of scope at function return.
     runtime_set_frame_present_hook(nullptr);
     runtime_set_host_service_hook(nullptr);
-    frame_phase.dump();  // HP-002: flush the phase ring (env-gated CSV)
+    frame_phase.dump();  // HP-002: CSV of the always-on ring when requested
+    // Path audit: what this build and session actually ran (HLE-HEADROOM A2).
+    std::fprintf(stderr,
+        "[GBA-PATH-AUDIT] bios=%s firmware_irq_wait=%s bios_build=%s scanline=%s memory=%s "
+        "dma_ram=%s hd_sampler=%s presentation=%s mp2k_selection=%s cpu=%s\n",
+        gba::bios_hle_mode_name(gba::bios_hle_mode()), args.bios_hle ? "native" : "bios-lle",
+        args.bios_hle ? "HLE" : "LLE",
+#if defined(GBARECOMP_SCANLINE_HLE)
+        "HLE-tile-span(exact)",
+#else
+        "LLE-per-pixel",
+#endif
+#if defined(GBARECOMP_NATIVE_MEMORY)
+        "HLE",
+#else
+        "LLE",
+#endif
+        gba::dma_ram_implementation(), gba::GbaHighResolutionFrame::sampler_implementation(),
+        runtime::ColorLut::upload_implementation(),
+#if defined(GBARECOMP_MP2K_SELECTION_HLE)
+        "HLE(title-bound native service)",
+#else
+        "LLE(guest driver)",
+#endif
+        g_force_interp ? "interpreter" : "static-recompiled");
+    std::fprintf(stderr,
+        "[GBA-PATH-AUDIT] native_regions=%d native_ram_code_views=%d native_draw_jobs=%d "
+        "gpu_hd=%d deferred_hd=%d "
+        "diagnostic_replay=%s rewind_seconds=%u fast_forward_multiplier=%d view_width=%u "
+        "internal_resolution=%d\n",
+#if defined(GBARECOMP_NATIVE_REGIONS)
+        1,
+#else
+        0,
+#endif
+#if defined(GBARECOMP_NATIVE_RAM_CODE_VIEWS)
+        1,
+#else
+        0,
+#endif
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+        1,
+#else
+        0,
+#endif
+#if defined(GBARECOMP_GPU_HD_EXPERIMENT)
+        1,
+#else
+        0,
+#endif
+#if defined(GBARECOMP_DEFERRED_HD_EXPERIMENT)
+        1,
+#else
+        0,
+#endif
+        diag.recording() ? "recording" : (diag.playing() ? "playing" : "off"),
+        static_cast<unsigned>(opts.rewind_history_seconds), fast_forward_multiplier,
+        ppu.render_width(), args.internal_resolution);
+    {
+        std::uint64_t healed = 0, native_calls = 0, inflight = 0, failed = 0;
+        overlay_counters(&healed, &native_calls, &inflight, &failed);
+        std::fprintf(stderr,
+            "[GBA-PATH-AUDIT] interpreted_insns=%llu healed_native_functions=%llu "
+            "healed_native_calls=%llu native_region_insns=%llu swi_bios_lle=%llu "
+            "swi_native_hle=%llu firmware_native=%llu dma_unit_words=%llu "
+            "dma_bulk_words=%llu runtime_ticks=%llu block_boundaries=%llu bus_calls=%llu\n",
+            static_cast<unsigned long long>(self_heal_interpreted_insns()),
+            static_cast<unsigned long long>(healed), static_cast<unsigned long long>(native_calls),
+#if defined(GBARECOMP_NATIVE_REGIONS)
+            static_cast<unsigned long long>(runtime_native_region_instruction_count()),
+#else
+            0ull,
+#endif
+            static_cast<unsigned long long>(g_gba_stage.swi_lle),
+            static_cast<unsigned long long>(g_gba_stage.swi_hle),
+            static_cast<unsigned long long>(g_gba_stage.firmware_hle),
+            static_cast<unsigned long long>(g_gba_stage.dma_unit_words),
+            static_cast<unsigned long long>(g_gba_stage.dma_bulk_words),
+            static_cast<unsigned long long>(g_gba_stage.ticks),
+            static_cast<unsigned long long>(g_gba_stage.block_boundaries),
+            static_cast<unsigned long long>(g_gba_stage.bus_reads + g_gba_stage.bus_writes));
+    }
+    frame_phase.report();
     // HP-002: flush the opt-in MMIO write ring (gba_io.cpp) to CSV.
     // GBARECOMP_MMIO_DUMP=<path> arms capture. Offline analysis derives the scanline of
     // each write as (cycle % 280896) / 1232 — e.g. histogramming BG scroll

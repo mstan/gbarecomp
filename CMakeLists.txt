@@ -2,17 +2,18 @@ cmake_minimum_required(VERSION 3.20)
 project(gbarecomp C CXX)
 
 option(GBARECOMP_DETAILED_PHASE_PROFILE "Build additional opt-in device phase timers" OFF)
-option(GBARECOMP_DEVICE_AUDIO_WINDOWS "Let hardware audio own internal sample-event windows" OFF)
-if(GBARECOMP_DEVICE_AUDIO_WINDOWS)
-    set_property(SOURCE src/gba/gba_audio.cpp APPEND PROPERTY
-        COMPILE_DEFINITIONS GBARECOMP_DEVICE_AUDIO_WINDOWS=1)
-endif()
-option(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT "Render native jobs in visible front-to-back order" OFF)
-if(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT)
-    set_property(SOURCE src/gba/gba_ppu.cpp APPEND PROPERTY COMPILE_DEFINITIONS GBARECOMP_ORDERED_SCANLINE_EXPERIMENT=1)
-endif()
+# Hardware audio owns its internal sample-event windows and the scanline
+# compositor draws in visible front-to-back order: both are the only paths now
+# (exact output, fewer device materializations / less composition work).
+foreach(_removed GBARECOMP_DEVICE_AUDIO_WINDOWS GBARECOMP_ORDERED_SCANLINE_EXPERIMENT)
+    if(DEFINED ${_removed})
+        message(FATAL_ERROR "${_removed} was removed: that path is always used now")
+    endif()
+endforeach()
 option(GBARECOMP_NATIVE_REGIONS "Build bounded native CPU/RAM region experiment" OFF)
-option(GBARECOMP_NATIVE_RAM_CODE_VIEWS "Borrow live ordinary-RAM code views per generated activation" OFF)
+if(DEFINED GBARECOMP_NATIVE_RAM_CODE_VIEWS)
+    message(FATAL_ERROR "GBARECOMP_NATIVE_RAM_CODE_VIEWS was removed: RAM code always borrows its live view per activation")
+endif()
 option(GBARECOMP_NATIVE_DRAW_JOBS "Build native draw-memory ownership experiment" OFF)
 option(GBARECOMP_DEFERRED_HD_EXPERIMENT "Exercise immutable HD jobs with portable readback" OFF)
 option(GBARECOMP_GPU_HD_EXPERIMENT "Render supported immutable HD jobs through resident GPU presentation" OFF)
@@ -33,18 +34,41 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-set(GBARECOMP_BIOS_MATH_IMPLEMENTATION "LLE" CACHE STRING
-    "Build-selected BIOS Div/DivArm/ArcTan2 services: LLE or native HLE (qualification)")
-set_property(CACHE GBARECOMP_BIOS_MATH_IMPLEMENTATION PROPERTY STRINGS LLE HLE)
-if(NOT GBARECOMP_BIOS_MATH_IMPLEMENTATION MATCHES "^(LLE|HLE)$")
-    message(FATAL_ERROR "GBARECOMP_BIOS_MATH_IMPLEMENTATION must be LLE or HLE")
+if(DEFINED GBARECOMP_BIOS_MATH_IMPLEMENTATION)
+    message(FATAL_ERROR "GBARECOMP_BIOS_MATH_IMPLEMENTATION was removed: the BIOS HLE catalog "
+        "(default) includes Div/DivArm/ArcTan2. Use GBARECOMP_BIOS_IMPLEMENTATION=HLE|LLE.")
+endif()
+set(GBARECOMP_BIOS_IMPLEMENTATION "HLE" CACHE STRING
+    "BIOS services: native SWI catalog + firmware IRQ/wait (HLE) or the recompiled real BIOS for everything (LLE)")
+set_property(CACHE GBARECOMP_BIOS_IMPLEMENTATION PROPERTY STRINGS LLE HLE)
+if(NOT GBARECOMP_BIOS_IMPLEMENTATION MATCHES "^(LLE|HLE)$")
+    message(FATAL_ERROR "GBARECOMP_BIOS_IMPLEMENTATION must be LLE or HLE")
 endif()
 
 set(GBARECOMP_MP2K_IMPLEMENTATION "LLE" CACHE STRING
-    "Reviewed MP2K mono mixer service: LLE or native HLE (qualification build)")
+    "MP2K mixer: guest driver (LLE) or a title-bound native service (HLE; requires a title binding)")
 set_property(CACHE GBARECOMP_MP2K_IMPLEMENTATION PROPERTY STRINGS LLE HLE)
 if(NOT GBARECOMP_MP2K_IMPLEMENTATION MATCHES "^(LLE|HLE)$")
     message(FATAL_ERROR "GBARECOMP_MP2K_IMPLEMENTATION must be LLE or HLE")
+endif()
+# The engine has no MP2K runtime of its own: HLE only takes effect when a title
+# binds a native service (target property GBARECOMP_NATIVE_SERVICES naming an
+# mp2k service, e.g. MKSC's mksc-mp2k-mono-v1). Refuse a selection that would
+# silently do nothing.
+if(GBARECOMP_MP2K_IMPLEMENTATION STREQUAL "HLE")
+    function(_gbarecomp_require_mp2k_binding)
+        get_property(_targets DIRECTORY "${CMAKE_SOURCE_DIR}" PROPERTY BUILDSYSTEM_TARGETS)
+        foreach(_target IN LISTS _targets)
+            get_target_property(_services ${_target} GBARECOMP_NATIVE_SERVICES)
+            if(_services MATCHES "mp2k")
+                return()
+            endif()
+        endforeach()
+        message(FATAL_ERROR "GBARECOMP_MP2K_IMPLEMENTATION=HLE selects nothing: no target in "
+            "${CMAKE_SOURCE_DIR} binds a native MP2K service (GBARECOMP_NATIVE_SERVICES). "
+            "Use LLE, or add the title's MP2K binding.")
+    endfunction()
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _gbarecomp_require_mp2k_binding)
 endif()
 
 set(GBARECOMP_SCANLINE_IMPLEMENTATION "HLE" CACHE STRING
@@ -59,11 +83,21 @@ set_property(CACHE GBARECOMP_HD_SAMPLER_IMPLEMENTATION PROPERTY STRINGS LLE HLE)
 if(NOT GBARECOMP_HD_SAMPLER_IMPLEMENTATION MATCHES "^(LLE|HLE)$")
     message(FATAL_ERROR "GBARECOMP_HD_SAMPLER_IMPLEMENTATION must be LLE or HLE")
 endif()
-set(GBARECOMP_DMA_RAM_IMPLEMENTATION "LLE" CACHE STRING
-    "Developer build choice for contiguous ordinary-RAM DMA: LLE or HLE")
+set(GBARECOMP_DMA_RAM_IMPLEMENTATION "HLE" CACHE STRING
+    "Contiguous ordinary-RAM DMA: bulk copy (HLE, default) or one bus access per unit (LLE)")
 set_property(CACHE GBARECOMP_DMA_RAM_IMPLEMENTATION PROPERTY STRINGS LLE HLE)
 if(NOT GBARECOMP_DMA_RAM_IMPLEMENTATION MATCHES "^(LLE|HLE)$")
     message(FATAL_ERROR "GBARECOMP_DMA_RAM_IMPLEMENTATION must be LLE or HLE")
+endif()
+
+set(GBARECOMP_CPU_TIMING_IMPLEMENTATION "HLE" CACHE STRING
+    "Generated cartridge code timing: block-charged HLE or exact per-instruction LLE (gba_recompile default)")
+set_property(CACHE GBARECOMP_CPU_TIMING_IMPLEMENTATION PROPERTY STRINGS LLE HLE)
+if(NOT GBARECOMP_CPU_TIMING_IMPLEMENTATION MATCHES "^(LLE|HLE)$")
+    message(FATAL_ERROR "GBARECOMP_CPU_TIMING_IMPLEMENTATION must be LLE or HLE")
+endif()
+if(GBARECOMP_CPU_TIMING_IMPLEMENTATION STREQUAL "LLE")
+    message(STATUS "gbarecomp: CPU timing LLE selected: gba_recompile emits exact per-instruction timing")
 endif()
 
 set(GBARECOMP_MEMORY_IMPLEMENTATION "HLE" CACHE STRING
@@ -81,6 +115,12 @@ endif()
 if(GBARECOMP_PRESENTATION_IMPLEMENTATION STREQUAL "HLE")
     set_property(SOURCE src/runtime/host_window.cpp src/runtime/color_lut.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS GBARECOMP_NATIVE_PRESENTATION=1)
+endif()
+# The runner's exit path audit names every build selection, including those
+# compiled into other translation units.
+if(GBARECOMP_MP2K_IMPLEMENTATION STREQUAL "HLE")
+    set_property(SOURCE src/runtime/runtime.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS GBARECOMP_MP2K_SELECTION_HLE=1)
 endif()
 if(GBARECOMP_MEMORY_IMPLEMENTATION STREQUAL "HLE")
     set_property(SOURCE src/runtime/runtime_bus_bridge.cpp src/runtime/runtime.cpp
@@ -327,6 +367,7 @@ arm_recomp_core_include_dirs(GBA_ARM_RECOMP_CORE_INCLUDE_DIRS armv4t_gba)
 add_library(gbarecomp_armv4t STATIC
     ${GBA_ARM_RECOMP_CORE_SOURCES}
     src/armv4t/runtime_arm.cpp
+    src/armv4t/runtime_stats.cpp
     src/armv4t/symbol_lookup.cpp
 )
 target_include_directories(gbarecomp_armv4t PUBLIC
@@ -334,11 +375,15 @@ target_include_directories(gbarecomp_armv4t PUBLIC
     ${GBA_ARM_RECOMP_CORE_INCLUDE_DIRS})
 set_property(TARGET gbarecomp_armv4t PROPERTY POSITION_INDEPENDENT_CODE ON)
 if(GBARECOMP_NATIVE_REGIONS)
+    if(NOT GBARECOMP_CPU_TIMING_IMPLEMENTATION STREQUAL "LLE")
+        message(FATAL_ERROR "GBARECOMP_NATIVE_REGIONS is superseded by block CPU timing (the default); "
+            "it only applies to the exact GBARECOMP_CPU_TIMING_IMPLEMENTATION=LLE emission")
+    endif()
     target_compile_definitions(gbarecomp_armv4t PUBLIC GBARECOMP_NATIVE_REGIONS=1)
 endif()
-if(GBARECOMP_NATIVE_RAM_CODE_VIEWS)
-    target_compile_definitions(gbarecomp_armv4t PUBLIC GBARECOMP_NATIVE_RAM_CODE_VIEWS=1)
-endif()
+# RAM-placed generated code checks its live bytes through a view borrowed once
+# per activation (exact; measured cheaper than the out-of-line per-instruction lookup).
+target_compile_definitions(gbarecomp_armv4t PUBLIC GBARECOMP_NATIVE_RAM_CODE_VIEWS=1)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # recompile_core — function discovery + per-function codegen, as a LIBRARY.
@@ -358,6 +403,9 @@ add_library(gbarecomp_recompile_core STATIC
 target_include_directories(gbarecomp_recompile_core PUBLIC src/recompile)
 target_link_libraries(gbarecomp_recompile_core PUBLIC gbarecomp_armv4t)
 set_property(TARGET gbarecomp_recompile_core PROPERTY POSITION_INDEPENDENT_CODE ON)
+if(GBARECOMP_CPU_TIMING_IMPLEMENTATION STREQUAL "LLE")
+    target_compile_definitions(gbarecomp_recompile_core PUBLIC GBARECOMP_CPU_TIMING_EXACT=1)
+endif()
 
 # ─────────────────────────────────────────────────────────────────────────────
 # gba — GBA-specific bus, IO, IRQ, DMA, timers, PPU, audio, input, save, BIOS.
@@ -485,8 +533,8 @@ if(GBARECOMP_ROM_ARCHIVES)
     target_link_libraries(gbarecomp_rom_input PUBLIC LibArchive::LibArchive)
     target_compile_definitions(gbarecomp_rom_input PRIVATE GBARECOMP_ROM_ARCHIVES=1)
 endif()
-if(GBARECOMP_BIOS_MATH_IMPLEMENTATION STREQUAL "HLE")
-    target_compile_definitions(gbarecomp_runtime PRIVATE GBARECOMP_BIOS_MATH_HLE=1)
+if(GBARECOMP_BIOS_IMPLEMENTATION STREQUAL "LLE")
+    target_compile_definitions(gbarecomp_runtime PRIVATE GBARECOMP_BIOS_LLE=1)
 endif()
 if(GBARECOMP_ENABLE_MODS)
     add_executable(codebreaker_memory_tests
@@ -1137,7 +1185,7 @@ endif()
 
 add_executable(audio_playback_tests tests/runtime/audio_playback_test.cpp)
 target_compile_definitions(audio_playback_tests PRIVATE
-    GBARECOMP_TEST_DEVICE_AUDIO_WINDOWS=$<BOOL:${GBARECOMP_DEVICE_AUDIO_WINDOWS}>)
+    GBARECOMP_TEST_DEVICE_AUDIO_WINDOWS=1)
 target_include_directories(audio_playback_tests PRIVATE src/debug)
 target_link_libraries(audio_playback_tests PRIVATE gbarecomp_gba)
 add_test(NAME audio_playback_tests COMMAND audio_playback_tests)
@@ -1301,7 +1349,8 @@ target_link_libraries(mp2k_native_tests PRIVATE gbarecomp_gba gbarecomp_armv4t)
 # memory bridge so it tests the actual HLE service without scheduler timing.
 add_executable(bios_fast_set_tests
     tests/runtime/bios_fast_set_test.cpp src/runtime/bios_hle.cpp)
-target_include_directories(bios_fast_set_tests PRIVATE src/runtime src/armv4t)
+target_include_directories(bios_fast_set_tests PRIVATE src/runtime src/armv4t src/gba)
+target_sources(bios_fast_set_tests PRIVATE tests/runtime/bios_hle_test_stubs.cpp)
 target_link_libraries(bios_fast_set_tests PRIVATE gbarecomp_armv4t)
 set(GBARECOMP_BIOS_COPY_TEST_BIOS "" CACHE FILEPATH "Local canonical BIOS for native CpuFastSet contract")
 if(GBARECOMP_BIOS_COPY_TEST_BIOS)
@@ -1312,14 +1361,15 @@ endif()
 set_tests_properties(bios_fast_set_contract PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(bios_math_tests
     tests/runtime/bios_math_test.cpp src/runtime/bios_hle.cpp)
-target_include_directories(bios_math_tests PRIVATE src/runtime src/armv4t)
+target_include_directories(bios_math_tests PRIVATE src/runtime src/armv4t src/gba)
+target_sources(bios_math_tests PRIVATE tests/runtime/bios_hle_test_stubs.cpp)
 add_test(NAME bios_math_tests COMMAND bios_math_tests)
 add_executable(bios_native_math_tests
     tests/runtime/bios_native_math_test.cpp src/runtime/bios_hle.cpp)
-target_include_directories(bios_native_math_tests PRIVATE src/runtime src/armv4t)
-target_compile_definitions(bios_native_math_tests PRIVATE GBARECOMP_BIOS_MATH_HLE=1)
+target_include_directories(bios_native_math_tests PRIVATE src/runtime src/armv4t src/gba)
+target_sources(bios_native_math_tests PRIVATE tests/runtime/bios_hle_test_stubs.cpp)
 target_link_libraries(bios_native_math_tests PRIVATE gbarecomp_armv4t)
-set(GBARECOMP_BIOS_MATH_TEST_BIOS "" CACHE FILEPATH "Local canonical BIOS for build-selected native math contract")
+set(GBARECOMP_BIOS_MATH_TEST_BIOS "" CACHE FILEPATH "Local canonical BIOS for the BIOS HLE math contract")
 if(GBARECOMP_BIOS_MATH_TEST_BIOS)
     add_test(NAME bios_native_math_contract COMMAND bios_native_math_tests "${GBARECOMP_BIOS_MATH_TEST_BIOS}")
 else()
@@ -1372,6 +1422,12 @@ add_custom_command(OUTPUT "${RAM_CODE_VIEW_FIXTURE}"
     VERBATIM)
 add_gbarecomp_runtime_stack_test(native_ram_code_view_function_tests "${RAM_CODE_VIEW_FIXTURE}")
 set_tests_properties(native_ram_code_view_function_tests PROPERTIES SKIP_RETURN_CODE 77)
+# The oracle's reference build configures -DGBARECOMP_SCANLINE_UNORDERED_REFERENCE=ON to
+# compile the original unordered composition; no player build uses it.
+if(GBARECOMP_SCANLINE_UNORDERED_REFERENCE)
+    set_property(SOURCE src/gba/gba_ppu.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS GBARECOMP_SCANLINE_UNORDERED_REFERENCE=1)
+endif()
 # Deliberate separate-build oracle: stdout is a binary canonical-state corpus
 # (about0.8GB), not routine CTest text. Build/run reference and candidate
 # explicitly and compare the complete streams under a shared QA reservation.
@@ -1410,7 +1466,7 @@ add_gbarecomp_runtime_stack_test(dma_bulk_tests tests/dma/bulk_test_main.cpp)
 add_gbarecomp_runtime_stack_test(timer_tests tests/timers/test_main.cpp)
 add_gbarecomp_runtime_stack_test(device_audio_window_tests tests/runtime/device_audio_window_test.cpp)
 target_compile_definitions(device_audio_window_tests PRIVATE
-    GBARECOMP_TEST_DEVICE_AUDIO_WINDOWS=$<BOOL:${GBARECOMP_DEVICE_AUDIO_WINDOWS}>)
+    GBARECOMP_TEST_DEVICE_AUDIO_WINDOWS=1)
 
 add_executable(gpio_tests tests/gpio/test_main.cpp)
 target_link_libraries(gpio_tests PRIVATE gbarecomp_gba)

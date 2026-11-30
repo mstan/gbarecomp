@@ -18,7 +18,7 @@
 #include <io.h>
 #endif
 
-#if defined(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT) && defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
+#if !defined(GBARECOMP_SCANLINE_UNORDERED_REFERENCE) && defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
 extern "C" uint64_t gba_ordered_draw_test_rows();
 #if defined(GBARECOMP_PUBLISHED_TEXT_SPANS_API)
 extern "C" uint64_t gba_ordered_wide_text_span_test_jobs();
@@ -133,7 +133,7 @@ int bg_x_row(int bg,int,int width,int,gba::WsBgXSpan* spans,int capacity) {
     spans[2]={width*2/3,width,239,0,1};
     return 3;
 }
-#if defined(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT) && defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
+#if !defined(GBARECOMP_SCANLINE_UNORDERED_REFERENCE) && defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
 extern "C" uint64_t gba_ordered_wide_draw_test_rows();
 #endif
 #endif
@@ -147,7 +147,7 @@ int main() {
     for (unsigned test = 0; test < 88; ++test) {
         current_case=test; current_profile=test/8; callback_trace.clear();
         const unsigned profile=current_profile;
-#if defined(GBARECOMP_WIDE_BG_SAMPLER_API) && defined(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT) && defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
+#if defined(GBARECOMP_WIDE_BG_SAMPLER_API) && !defined(GBARECOMP_SCANLINE_UNORDERED_REFERENCE) && defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
         const auto before=gba_ordered_wide_draw_test_rows();
 #endif
         unsigned seed = 0x73bd48f1u + test * 0x3187au;
@@ -319,7 +319,7 @@ int main() {
         if (std::fwrite(&trace_size,1,sizeof(trace_size),stdout)!=sizeof(trace_size)) return 2;
         if (trace_size && std::fwrite(callback_trace.data(),sizeof(uint32_t),trace_size,stdout)!=trace_size) return 2;
         emitted+=sizeof(trace_size)+trace_size*sizeof(uint32_t);
-#if defined(GBARECOMP_WIDE_BG_SAMPLER_API) && defined(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT) && defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
+#if defined(GBARECOMP_WIDE_BG_SAMPLER_API) && !defined(GBARECOMP_SCANLINE_UNORDERED_REFERENCE) && defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
         const auto selected=gba_ordered_wide_draw_test_rows()-before;
         // Internal scale alone is not path coverage. Only accepted affine HD
         // jobs bypass CPU composition; ordinary/bitmap rows use CPU upscale.
@@ -332,7 +332,7 @@ int main() {
         gba::foreign_presentation_internal::clear();
     }
     std::fprintf(stderr,"88 expanded cases,all modes,scalar/row/tile providers,8 malformed spans,uncertified/changed/foreign fallbacks,full callback trace,HD2x,public user-state restored branches; %llu exact-oracle bytes\n",emitted);
-#if defined(GBARECOMP_WIDE_BG_SAMPLER_API) && defined(GBARECOMP_ORDERED_SCANLINE_EXPERIMENT) && defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
+#if defined(GBARECOMP_WIDE_BG_SAMPLER_API) && !defined(GBARECOMP_SCANLINE_UNORDERED_REFERENCE) && defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
     std::fprintf(stderr,"actual ordered expanded rows=%llu\n",(unsigned long long)gba_ordered_wide_draw_test_rows());
 #if defined(GBARECOMP_PUBLISHED_TEXT_SPANS_API) && defined(GBARECOMP_SCANLINE_HLE)
     if (!gba_ordered_wide_text_span_test_jobs()) return 11;

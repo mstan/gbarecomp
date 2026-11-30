@@ -1,5 +1,6 @@
 // gba_io.cpp — see gba_io.h.
 
+#include "../armv4t/runtime_stats.h"
 #include "gba_io.h"
 #include "gba_serial_device.h"
 
@@ -321,10 +322,11 @@ void GbaIo::run_immediate_dma(int channel) {
         (dest_ctrl == 0 || dest_ctrl == 3) && word_count >= 4u &&
         dynamic_cast<GbaBus*>(bus_) &&
         static_cast<GbaBus*>(bus_)->dma_copy_ram(s, d, word_count * step);
-    if (copied) { s += word_count * step; d += word_count * step; }
+    if (copied) { s += word_count * step; d += word_count * step; g_gba_stage.dma_bulk_words += word_count; }
     else
 #endif
     for (uint32_t k = 0; k < word_count; ++k) {
+        ++g_gba_stage.dma_unit_words;
         if (transfer_32) {
             bus_->write32(d, bus_->read32(s));
         } else {
@@ -393,10 +395,11 @@ void GbaIo::run_timed_dma(int start_mode) {
             (dest_ctrl == 0 || dest_ctrl == 3) && word_count >= 4u &&
             dynamic_cast<GbaBus*>(bus_) &&
             static_cast<GbaBus*>(bus_)->dma_copy_ram(s, d, word_count * step);
-        if (copied) { s += word_count * step; d += word_count * step; }
+        if (copied) { s += word_count * step; d += word_count * step; g_gba_stage.dma_bulk_words += word_count; }
         else
 #endif
         for (uint32_t k = 0; k < word_count; ++k) {
+            ++g_gba_stage.dma_unit_words;
             if (transfer_32) bus_->write32(d, bus_->read32(s));
             else             bus_->write16(d, bus_->read16(s));
             if (dma_watch >= 0 && d == static_cast<uint32_t>(dma_watch)) {
@@ -450,6 +453,7 @@ void GbaIo::run_sound_fifo_dma(int channel) {
     dma_words_[channel] += 4;
 
     // Sound-FIFO DMA is always 4 units of 32-bit; dest (FIFO) is fixed.
+    g_gba_stage.dma_unit_words += 4;
     dma_steal_cycles_ += dma_transfer_cost(sad, dad, /*transfer_32=*/true, 4);
     uint32_t s = sad;
     for (int i = 0; i < 4; ++i) {

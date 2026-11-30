@@ -3,7 +3,9 @@
 #include "multiplayer_pacing.h"
 #include "host_window.h"
 #include "gba_bios.h"
+#include "bios_hle.h"
 #include "sha1.h"
+#include "runtime_stats.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -85,7 +87,7 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
     options.identity=std::string(launch.medium==GbaLinkMedium::Wireless ? "gba-wireless/1:" : "gba-cable/1:")+launch.program_id+":"+launch.build_identity+":"+
         boot.expected_rom_sha1+":"+boot.bios->sha1_hex()+":"+
         std::to_string(static_cast<unsigned>(boot.save.type))+":"+std::to_string(boot.save.size)+":"+
-        gba_netplay_seat_identity(launch)+":native-lle";
+        gba_netplay_seat_identity(launch)+(gba::bios_hle_build_default() ? ":bios-hle" : ":bios-lle");
     const auto identity_digest=gba::sha1(reinterpret_cast<const std::uint8_t*>(options.identity.data()),options.identity.size());
     options.build_fingerprint=std::uint32_t(identity_digest.bytes[0])|
         (std::uint32_t(identity_digest.bytes[1])<<8)|(std::uint32_t(identity_digest.bytes[2])<<16)|
@@ -132,7 +134,20 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
     GbaNetplayOutput output;
     std::string previous_title;
     bool closing=false;
-    while (true) {
+    // Always-on stage record for the netplay loop: simulation (including
+    // rollback resimulation), presentation and audio push per forwarded tick,
+    // printed with the unit counters on every exit.
+    struct NetplayStages {
+        std::chrono::steady_clock::duration sim{}, present{}, audio{};
+        std::uint64_t forwarded=0;
+        ~NetplayStages() {
+            const double n=forwarded ? double(forwarded) : 1.0;
+            const auto ms=[n](auto d) { return std::chrono::duration<double,std::milli>(d).count()/n; };
+            std::fprintf(stderr,"[GBA-STAGES] path=netplay frames=%llu sim_ms=%.4f present_ms=%.4f audio_push_ms=%.4f\n",
+                static_cast<unsigned long long>(forwarded),ms(sim),ms(present),ms(audio));
+            gba_stage_report_units("netplay",forwarded);
+        }
+    } stages;    while (true) {
         if (launch.pump_lobby) launch.pump_lobby();
         const auto events=window.pump();
         if (events.terminating) return 0; // keep the previous durable pair
@@ -160,7 +175,8 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
         // simulation. A save hotkey requests a confirmed paired save-and-leave.
         const auto now=GbaNetplayPacer::Clock::now();
         const auto step=match.poll(pacer.ready(now));
-        if (step==GbaNetplayMatch::Step::Forward) pacer.forwarded(now);
+        stages.sim+=GbaNetplayPacer::Clock::now()-now;
+        if (step==GbaNetplayMatch::Step::Forward) { pacer.forwarded(now); ++stages.forwarded; }
         if (match.phase()==GbaNetplayMatch::Phase::Failed)
             throw std::runtime_error(match.error());
         if (match.checkpoint_pending() && !boot.finish_tick) closing=true;
@@ -192,6 +208,7 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
         if (match.take_output(output)) {
             // Canonical consoles keep no raster. After a mid-frame restore,
             // wait for a complete private presentation, while audio advances.
+            const auto present_start=std::chrono::steady_clock::now();
             if (const auto* pixels=presentation->pixels()) {
                 const unsigned width=presentation->logical_width();
                 if (!window.set_surface_size(width,160))
@@ -199,11 +216,14 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
                 window.set_view_margins((width-240)/2,(width-240)-(width-240)/2,0,0);
                 window.present(pixels,presentation->width(),presentation->height());
             }
+            const auto audio_start=std::chrono::steady_clock::now();
+            stages.present+=audio_start-present_start;
             std::size_t offset=0;
             for (const auto& block:output.audio_blocks) {
                 window.push_audio_block(output.audio.data()+offset,block.count,block.rate);
                 offset+=block.count;
             }
+            stages.audio+=std::chrono::steady_clock::now()-audio_start;
         }
         if (step==GbaNetplayMatch::Step::Idle) pacer.idle();
     }

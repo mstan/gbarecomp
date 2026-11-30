@@ -23,6 +23,9 @@ if(GBA_TIMING_FIXTURE_ROM OR (GBA_TIMING_ARM_GCC AND GBA_TIMING_ARM_OBJCOPY))
         COMMAND $<TARGET_FILE:gba_recompile> --rom ${timing_rom} --entry 0x08000000
             --config ${CMAKE_CURRENT_SOURCE_DIR}/timing_fixture.toml
             --codegen-shards 2 --out ${timing_gen}
+            # These anchors pin the exact per-instruction model (the LLE CPU timing
+            # selection); default block timing charges per block by design.
+            --exact-cpu-timing
         DEPENDS gba_recompile ${timing_rom} timing_fixture.toml VERBATIM)
     add_executable(timing_rom_tests timing_test.cpp ${timing_gen}/dispatch_table.cpp
         ${timing_gen}/recompiled_000.cpp ${timing_gen}/recompiled_001.cpp)

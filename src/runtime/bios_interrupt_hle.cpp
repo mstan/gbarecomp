@@ -9,6 +9,9 @@
 
 extern "C" uint32_t g_irq_nest_depth;
 
+// Defined in runtime_arm.cpp: 0 while the firmware boot intro runs.
+extern "C" uint32_t g_bios_cart_started;
+
 namespace gba {
 namespace {
 
@@ -210,7 +213,12 @@ int dispatch_firmware(uint32_t pc, int thumb) {
     const uint32_t mode = g_cpu.cpsr & 0x1fu;
     auto* bus = gbarecomp::active_bus();
     if (!bus) return 0;
-    if (pc == kSwiVector && mode == kSvcMode) return enter_interrupt_service(*bus);
+    // Until the firmware hands off to the cartridge its own intro interrupt and
+    // wait code runs as is.
+    if (!g_bios_cart_started) return 0;
+    // SWIs issued by the firmware itself (the boot intro) keep the firmware path.
+    if (pc == kSwiVector && mode == kSvcMode)
+        return g_cpu.R[14] >= 0x4000u ? enter_interrupt_service(*bus) : 0;
     if (pc == kHaltResume && mode == kSystemMode && g_cpu.R[14] == 0x170u &&
         g_cpu.R[12] == kIoBase) {
         return_from_swi(*bus, 3);
@@ -218,6 +226,13 @@ int dispatch_firmware(uint32_t pc, int thumb) {
     }
     if (pc == kWaitResume && mode == kSystemMode && g_cpu.R[12] == kIoBase &&
         g_cpu.R[3] == 0 && g_cpu.R[4] == 1) {
+        // The interrupt that ended the halt is taken before the wait checks its
+        // flags. A multi-machine session delivers interrupts only at instruction
+        // boundaries, so take it here explicitly; the handler returns to this PC.
+        if (bus->io().irq_pending() && !(g_cpu.cpsr & kIrqMask)) {
+            runtime_irq(pc);
+            return 1;
+        }
         g_cpu.R[14] = kWaitResume + 4u;
         const uint32_t check_cost = consume_interrupt_flags();
         runtime_tick(3u + check_cost + (g_cpu.R[0] ? 1u : 3u));
@@ -238,7 +253,11 @@ int dispatch_firmware(uint32_t pc, int thumb) {
 }  // namespace
 
 void bios_hle_set_interrupts_enabled(bool enabled) {
-    g_bios_hle_dispatch_hook = enabled ? &dispatch_firmware : nullptr;
+    g_bios_hle_dispatch_hook = bios_hle_firmware_hook(enabled);
+}
+
+int (*bios_hle_firmware_hook(bool enabled))(uint32_t, int) {
+    return enabled ? &dispatch_firmware : nullptr;
 }
 
 }  // namespace gba

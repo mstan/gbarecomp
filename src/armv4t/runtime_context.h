@@ -48,6 +48,7 @@ struct RuntimeArmContext {
     void (*entry_hook)(std::uint32_t) = nullptr;
     int (*bios_hook)(std::uint32_t) = nullptr;
     int (*bios_dispatch_hook)(std::uint32_t, int) = nullptr;
+    std::uint32_t bios_cart_started = 0; // native BIOS services wait for the cartridge handoff
     // Optional per-program dispatch, required when heterogeneous images are
     // implemented. nullptr uses this executable's shared generated tables.
     int (*program_dispatch)(std::uint32_t, int) = nullptr;
