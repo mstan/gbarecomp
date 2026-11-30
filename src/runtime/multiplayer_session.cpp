@@ -34,6 +34,8 @@ template<class Archive, class Context> void execution_state(Archive& a, Context&
     if constexpr (!std::is_const_v<Context>) state.swi_returns.resize(count);
     for (auto& f : state.swi_returns) a(f.continuation, f.return_pc);
     a(state.return_floor,state.irq_depth,state.iret_depth,state.resume_pc,state.irq_from_halt);
+    if constexpr (!std::is_const_v<Context>)
+        if (state.cpu.R[15] >= 0x02000000u) state.bios_cart_started = 1;  // restored past the boot intro
     if (state.return_floor > state.returns.size() || state.irq_depth != state.interrupts.size())
         throw std::invalid_argument("inconsistent execution continuation");
     for (const auto& f : state.interrupts)

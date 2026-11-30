@@ -124,6 +124,9 @@ void runtime_set_vblank_input_hook(std::function<void()>);
 #define GBARECOMP_DEFAULT_DEBUG_PORT 0
 #endif
 
+// Defined in runtime_arm.cpp: 0 while the firmware boot intro runs.
+extern "C" uint32_t g_bios_cart_started;
+
 namespace {
 // Host light level for the solar sensor, read once per ADC conversion.
 // 0 = darkest, 255 = full sun; gba_solar.h owns the inversion to the
@@ -2357,6 +2360,9 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                                     ? skip_default
                                     : (args.bios_skip_intro != 0);
     const bool boot_skip = skip_requested && args.load_state.empty();
+    // Native BIOS services wait for the firmware's cartridge handoff when the
+    // intro plays (the intro keeps running the firmware's own services).
+    g_bios_cart_started = (boot_skip || !args.load_state.empty()) ? 1u : 0u;
     if (boot_skip) gba::bios_hle_boot_skip(0x08000000u);
     if (!args.quiet && args.load_state.empty())
         std::printf("bios_boot=%s (%s)\n",
