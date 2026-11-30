@@ -1649,7 +1649,9 @@ bool swi_enter(uint32_t swi_imm) {
     // remains the correctness oracle; HLE is purely additive. The SWI number is
     // decoded the way the real BIOS reads it: THUMB from the low byte, ARM from
     // bits 23..16 (arm_decode stores the full 24-bit comment in swi_imm).
-    if (g_bios_hle_hook) {
+    // The firmware's own SWIs (the boot intro waiting on VBlank, for example)
+    // run the firmware: native services are for cartridge callers.
+    if (g_bios_hle_hook && return_address >= 0x00004000u) {
         bool thumb = (saved_cpsr & CPSR_T_BIT) != 0;
         uint32_t swi_num = thumb ? (swi_imm & 0xFFu) : ((swi_imm >> 16) & 0xFFu);
         // The hook ticks the service's cost; the SWI instruction itself

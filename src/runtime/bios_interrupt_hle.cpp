@@ -210,7 +210,9 @@ int dispatch_firmware(uint32_t pc, int thumb) {
     const uint32_t mode = g_cpu.cpsr & 0x1fu;
     auto* bus = gbarecomp::active_bus();
     if (!bus) return 0;
-    if (pc == kSwiVector && mode == kSvcMode) return enter_interrupt_service(*bus);
+    // SWIs issued by the firmware itself (the boot intro) keep the firmware path.
+    if (pc == kSwiVector && mode == kSvcMode)
+        return g_cpu.R[14] >= 0x4000u ? enter_interrupt_service(*bus) : 0;
     if (pc == kHaltResume && mode == kSystemMode && g_cpu.R[14] == 0x170u &&
         g_cpu.R[12] == kIoBase) {
         return_from_swi(*bus, 3);
