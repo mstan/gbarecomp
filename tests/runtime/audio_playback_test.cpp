@@ -1,4 +1,5 @@
 #include "gba_audio.h"
+#include "host_audio_pump.h"
 #include "snapshot.h"
 
 #include <array>
@@ -318,6 +319,50 @@ void test_stereo_routes() {
     restored->reset();
     check(restored->drain_stereo_samples(y.data(),256)==0,"reset removes both channels");
 }
+
+// Every SOUNDBIAS rate must deliver a whole video frame to the host. At
+// 262144 Hz one 59.7 Hz frame produces ~4389 frames, more than twice the
+// 2048-frame drain runtime.cpp used to perform; the remainder stranded in the
+// 16384-frame mixer ring and overran it within four frames.
+void test_high_rate_frame_pump() {
+    std::array<int16_t, 2048 * 2> pcm{};
+    for (unsigned rate_index = 0; rate_index < 4; ++rate_index) {
+        auto audio = fresh_audio();
+        audio->write_io16(0x088, static_cast<uint16_t>(0x0200 | (rate_index << 14)));
+        audio->discard_playback();
+        const auto before = audio->samples_generated();
+        audio->tick(280896);  // one GBA video frame
+        const uint64_t generated = audio->samples_generated() - before;
+        const uint32_t expected_rate = 32768u << rate_index;
+        check(generated > 0, "video frame produced audio");
+
+        uint32_t rate = 0;
+        const std::size_t single = audio->drain_stereo_sample_block(pcm.data(), 2048, rate);
+        check(single == std::min<std::size_t>(2048, generated),
+              "first drain is bounded by the 2048-frame block");
+        check(rate == expected_rate, "first drain carries the SOUNDBIAS rate");
+
+        uint64_t drained = single;
+        bool tags_ok = rate == expected_rate;
+        gbarecomp::pump_host_audio_blocks(
+            [&](int16_t* out, std::size_t max, uint32_t& r) {
+                return audio->drain_stereo_sample_block(out, max, r);
+            },
+            pcm.data(), 2048, 16,
+            [&](int16_t*, std::size_t, uint32_t r) {
+                tags_ok = tags_ok && r == expected_rate;
+            },
+            [&](int16_t*, std::size_t n, uint32_t) { drained += n; });
+        check(tags_ok, "each pumped block carries its production rate");
+        check(drained == generated,
+              "pump drains the whole video frame at every SOUNDBIAS rate");
+        check(audio->drain_stereo_sample_block(pcm.data(), 2048, rate) == 0,
+              "pump leaves no audio queued");
+        std::printf("frame pump %u Hz: generated=%llu first_block=%zu drained=%llu\n",
+                    expected_rate, static_cast<unsigned long long>(generated),
+                    single, static_cast<unsigned long long>(drained));
+    }
+}
 }  // namespace
 
 int main() {
@@ -328,6 +373,7 @@ int main() {
     test_hardware_owned_windows();
     test_shared_event_observability();
     test_stereo_routes();
+    test_high_rate_frame_pump();
     if (failures) return 1;
     std::puts("audio playback: rate boundaries, restore and discard passed");
     return 0;

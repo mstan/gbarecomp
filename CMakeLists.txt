@@ -1186,7 +1186,7 @@ endif()
 add_executable(audio_playback_tests tests/runtime/audio_playback_test.cpp)
 target_compile_definitions(audio_playback_tests PRIVATE
     GBARECOMP_TEST_DEVICE_AUDIO_WINDOWS=1)
-target_include_directories(audio_playback_tests PRIVATE src/debug)
+target_include_directories(audio_playback_tests PRIVATE src/debug src/runtime)
 target_link_libraries(audio_playback_tests PRIVATE gbarecomp_gba)
 add_test(NAME audio_playback_tests COMMAND audio_playback_tests)
 
