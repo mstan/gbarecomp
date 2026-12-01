@@ -136,6 +136,23 @@ public:
     }
     uint16_t debug_soundbias() const { return soundbias_; }
 
+    // SOUNDCNT_X (0x084) live read composition. Bit 7 is the master
+    // enable the CPU wrote; bits 0-3 are READ-ONLY hardware status
+    // (GBATEK: "Sound 1-4 ON flag") reflecting whether each channel is
+    // CURRENTLY playing — they are not backed by whatever byte the CPU
+    // last wrote (a game/BIOS write to those bits has no hardware
+    // effect). gba_io.cpp's generic register read is a raw shadow-array
+    // passthrough, so this composes the live value the same way it
+    // already does for DISPSTAT/VCOUNT.
+    uint8_t soundcnt_x() const {
+        uint8_t v = master_enable_ ? 0x80u : 0x00u;
+        if (ch1_.active) v |= 0x01u;
+        if (ch2_.active) v |= 0x02u;
+        if (ch3_.active) v |= 0x04u;
+        if (ch4_.active) v |= 0x08u;
+        return v;
+    }
+
     struct FifoTrace {
         uint64_t sample_base = 0;
         uint8_t fifo_id = 0;
