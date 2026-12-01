@@ -35,6 +35,7 @@
 #include "gba_rom_header.h"
 #include "host_platform.h"
 #include "host_window.h"
+#include "host_audio_pump.h"
 #include "host_capture.h"
 #include "color_lut.h"
 #include "touch_input.h"
@@ -4534,25 +4535,23 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             win.reset_audio();
             host_audio_state_epoch = g_runtime_state_epoch;
         }
-#if defined(GBARECOMP_WEB_HOST)
-        // Bounded work, including 262144 Hz source frames and rate transitions.
-        for (int budget = 0; budget < 16; ++budget) {
-            uint32_t rate = 0;
-            const auto n = bus.audio().drain_stereo_sample_block(audio_buf, 2048, rate);
-            if (!n) break;
-            if (!fast_forward_active) {
-                gba_mod_audio_mix_stereo_at_rate(audio_buf, n, rate);
-                win.push_audio_stereo_block(audio_buf, n, rate);
-            }
-        }
-#else
-        uint32_t rate = 0;
-        const auto n = bus.audio().drain_stereo_sample_block(audio_buf, 2048, rate);
-        if (n && !fast_forward_active) {
-            gba_mod_audio_mix_stereo_at_rate(audio_buf, n, rate);
-            win.push_audio_stereo_block(audio_buf, n, rate);
-        }
-#endif
+        // Drain every rate-tagged block, not just one. A 262144 Hz source
+        // frame produces ~4389 frames and leaves the 2048-frame single drain
+        // 2341 frames behind per frame; the 16384-frame mixer ring then
+        // overruns and drops over half the audio (continuous crackle).
+        pump_host_audio_blocks(
+            [&](int16_t* out, std::size_t max, uint32_t& rate) {
+                return bus.audio().drain_stereo_sample_block(out, max, rate);
+            },
+            audio_buf, 2048, 16,
+            [&](int16_t* pcm, std::size_t n, uint32_t rate) {
+                if (!fast_forward_active)
+                    gba_mod_audio_mix_stereo_at_rate(pcm, n, rate);
+            },
+            [&](int16_t* pcm, std::size_t n, uint32_t rate) {
+                if (!fast_forward_active)
+                    win.push_audio_stereo_block(pcm, n, rate);
+            });
     };
     auto service_host_pause = [&]() {
         bool waited = false;

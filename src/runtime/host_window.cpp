@@ -2,6 +2,7 @@
 // host_window.cpp — SDL2-backed window. Stubs out when SDL2 isn't found.
 
 #include "host_window.h"
+#include "host_audio_config.h"
 #include "host_capture.h"
 #if defined(GBARECOMP_ENABLE_HQ2X)
 #include "hq2x_filter.h"
@@ -2163,9 +2164,10 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
             cfg.channels    = 2;
             cfg.source_rate = 65536.0;                 // re-tuned on the first rate-tagged block
             cfg.host_rate   = static_cast<double>(got.freq);
-            cfg.target_ms   = 60.0;                     // steady cushion (matches NES)
-            cfg.preroll_ms  = 250.0;                    // boot pre-roll: hide the cold-start
-                                                        // recomp warm-up hitch (drains to target)
+            const HostAudioSizing sizing =
+                host_audio_sizing(static_cast<int>(got.samples), got.freq);
+            cfg.target_ms   = sizing.target_ms;         // 4 device callbacks (>= 60 ms)
+            cfg.preroll_ms  = sizing.preroll_ms;        // 16 device callbacks (>= 250 ms)
             if (rab_init(&b->bridge, &cfg) == 0) b->bridge_ready = true;
             SDL_PauseAudioDevice(b->audio_dev, 0);      // start the callback
         }
