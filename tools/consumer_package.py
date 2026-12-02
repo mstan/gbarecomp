@@ -259,6 +259,12 @@ def main():
         pins={mod:subprocess.check_output(['git','ls-tree','HEAD',mod],cwd=ROOT,text=True).split()[2] for mod in ('gbarecomp','recomp-ui')},
         executable_sha256=sha(stage/exe))
     (stage/'build-info.json').write_text(json.dumps(provenance,indent=2)+'\n')
+    inspection=[sys.executable,Path(__file__).with_name('check_release_artifact.py'),
+        '--build-dir',build,'--generated-dir',build/'generated'/target,
+        '--stage-dir',stage,'--owned',stage/exe,'--json',build/'release-artifact-check.json']
+    hqx=stage/('gbarecomp-hqx'+('.dll' if windows else '.dylib' if sys.platform=='darwin' else '.so'))
+    if hqx.is_file(): inspection+=['--owned',hqx]
+    run(*inspection)
     if windows:
         archive=out/(name+'.zip')
         with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
