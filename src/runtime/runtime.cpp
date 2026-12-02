@@ -1858,7 +1858,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         }
     }
 #endif
-    if (bus.native_bios() && args.bios_skip_intro == 0) {
+    if (bus.native_bios() && (args.bios_skip_intro == 0 || args.bios_hle_keep_intro)) {
         std::fprintf(stderr, "[gbarecomp:runtime] The GBA BIOS intro requires a firmware image and linked BIOS code.\n");
         return 1;
     }
@@ -2365,7 +2365,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     const bool skip_requested = args.bios_skip_intro < 0
                                     ? skip_default
                                     : (args.bios_skip_intro != 0);
-    const bool boot_skip = skip_requested && args.load_state.empty();
+    const bool boot_skip = (bus.native_bios() || skip_requested) && args.load_state.empty();
     // Native BIOS services wait for the firmware's cartridge handoff when the
     // intro plays (the intro keeps running the firmware's own services).
     g_bios_cart_started = (boot_skip || !args.load_state.empty()) ? 1u : 0u;

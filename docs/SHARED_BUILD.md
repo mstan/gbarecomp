@@ -21,7 +21,8 @@ The launcher selects runtime images; neither original image is packaged.
 Windows builds use MinGW GCC/G++ and Ninja (`--mingw-root` chooses the
 installed toolchain). Put builds and caches on a non-system drive.
 
-`--cache-dir` shares the host recompiler and compiler cache between titles.
+`--cache-dir` shares the compiler cache between titles. Host-tool build trees
+are keyed by engine checkout path because CMake binds each tree to its sources.
 `--jobs` limits compilation parallelism. Incremental builds retain native
 generation when the compiler, original image and declared inputs are unchanged.
 Cross builds supply `GBARECOMP_RECOMPILER` naming a runnable host compiler.

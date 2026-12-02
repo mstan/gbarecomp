@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a recursive title checkout from its original cartridge image."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -54,6 +55,9 @@ def main():
         run(['git', 'clone', '--recursive', '--filter=blob:none', a.repo, root])
     engine = (a.engine or root / 'gbarecomp').resolve()
     ui = (a.ui or root / 'recomp-ui').resolve()
+    # CMake binds a build tree to its source directory. Recursive title clones
+    # have distinct engine paths even when they pin the same engine commit.
+    engine_key = hashlib.sha256(os.path.normcase(str(engine)).encode()).hexdigest()[:12]
     cmake = a.cmake
     flags = []
     if a.mingw_root:
@@ -69,7 +73,7 @@ def main():
               f'-DGBARECOMP_ROM={a.rom.resolve().as_posix()}',
               f'-DGBARECOMP_BUILD_PROFILE={a.profile}',
               f'-DGBARECOMP_EXECUTION_PROFILE={a.execution_profile}',
-              f'-DGBARECOMP_HOST_BUILD_DIR={(cache / "host-tools" / a.execution_profile).as_posix()}',
+              f'-DGBARECOMP_HOST_BUILD_DIR={(cache / "host-tools" / a.execution_profile / engine_key).as_posix()}',
               f'-DGBARECOMP_BUILD_JOBS={a.jobs}', f'-DPython3_EXECUTABLE={sys.executable}', '-DGBARECOMP_BUILD_ORACLE=OFF']
     if a.bios:
         flags += [f'-DGBARECOMP_BIOS={a.bios.resolve().as_posix()}']
