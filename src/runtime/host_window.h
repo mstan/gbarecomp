@@ -65,6 +65,7 @@ public:
     void close();
     void set_title(const char* title);
     bool is_open() const { return open_; }
+    void set_direct_audio(bool enabled) { direct_audio_ = enabled; }
 
     // Resize the logical streaming surface without changing the host window.
     // Used only by the explicit resize-driven view policy; fixed-width callers
@@ -268,6 +269,7 @@ private:
     bool open_ = false;
     void* impl_ = nullptr;  // backend-specific opaque
     int orientation_policy_ = 0;
+    bool direct_audio_ = false;
     bool prefer_gpu_hd_ = false;
 };
 

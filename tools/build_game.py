@@ -31,6 +31,8 @@ def main():
     p.add_argument('--jobs', type=int, default=2)
     p.add_argument('--mingw-root', type=Path, default=Path('C:/msys64/mingw64') if os.name == 'nt' else None)
     p.add_argument('--cmake', default='cmake')
+    p.add_argument('--cmake-arg', action='append', default=[],
+                   help='Additional configure argument; repeat as --cmake-arg=-DNAME=VALUE')
     a = p.parse_args()
     if a.jobs < 1:
         p.error('--jobs must be positive')
@@ -77,7 +79,7 @@ def main():
               f'-DGBARECOMP_BUILD_JOBS={a.jobs}', f'-DPython3_EXECUTABLE={sys.executable}', '-DGBARECOMP_BUILD_ORACLE=OFF']
     if a.bios:
         flags += [f'-DGBARECOMP_BIOS={a.bios.resolve().as_posix()}']
-    run([cmake, '-S', root, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *flags])
+    run([cmake, '-S', root, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *flags, *a.cmake_arg])
     run([cmake, '--build', build, '--target', a.target, '--parallel', a.jobs])
 
 

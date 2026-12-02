@@ -11,20 +11,8 @@
 #include <cstring>
 
 namespace gba {
-namespace {
-
-bool is_warioware_twisted(const uint8_t* rom, std::size_t len) {
-    if (!rom || len < 0xB0) return false;
-    const char* code = reinterpret_cast<const char*>(rom + 0xAC);
-    return std::memcmp(code, "RZWE", 4) == 0 ||
-           std::memcmp(code, "RZWJ", 4) == 0 ||
-           std::memcmp(code, "RZWP", 4) == 0;
-}
-
-}  // namespace
-
-void GbaGyro::configure(const uint8_t* rom, std::size_t len) {
-    active_ = is_warioware_twisted(rom, len);
+void GbaGyro::configure(bool enabled) {
+    active_ = enabled;
     clock_high_ = false;
     output_valid_ = false;
     output_level_ = false;

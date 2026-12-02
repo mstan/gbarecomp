@@ -2117,7 +2117,7 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
     want.samples  = 1024;  // ~15 ms callback quantum at 65 kHz
     const char* direct_audio_env = std::getenv("GBARECOMP_AUDIO_DIRECT");
     b->audio_direct =
-        direct_audio_env && *direct_audio_env && *direct_audio_env != '0';
+        direct_audio_env ? (*direct_audio_env && *direct_audio_env != '0') : direct_audio_;
     want.callback = b->audio_direct ? nullptr : gba_audio_callback;
     want.userdata = b->audio_direct ? nullptr : b;
     SDL_AudioSpec got{};
@@ -2604,7 +2604,7 @@ bool HostWindow::drawable_size(int* width, int* height) const {
 }
 
 bool HostWindow::hd_jobs_available() {
-#if defined(GBARECOMP_ENABLE_HQ2X)
+#if defined(GBARECOMP_ENABLE_HQ2X) && !defined(GBARECOMP_NATIVE_DRAW_JOBS)
     if (hqx_scale()) return false; // The optional filter needs the CPU picture.
 #endif
 #if defined(GBARECOMP_GPU_HD_EXPERIMENT)
@@ -2645,10 +2645,10 @@ bool HostWindow::readback_native(const std::shared_ptr<const gba::GbaNativeDrawF
                                 std::vector<uint8_t>& rgb) {
     if(!frame || !hd_jobs_available())return false;
     auto* b=static_cast<Backend*>(impl_);
-    if(b->native_frame!=frame) {
-        if(!b->hd_gpu->render_native(*frame,nullptr))return false;
-        b->native_frame=frame;
-    }
+    // Observers see exact unfiltered native sample positions, even when the
+    // visible surface uses an elective internal-resolution filter.
+    b->native_frame.reset();
+    if(!b->hd_gpu->render_native(*frame,nullptr,1))return false;
     return b->hd_gpu->readback_native(rgb);
 }
 bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>& frame) {
@@ -2658,13 +2658,23 @@ bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFr
         if(!b->hd_gpu->render_native(*frame,nullptr))return false;
         b->native_frame=frame;
     }
+#if defined(GBARECOMP_ENABLE_HQ2X)
+    if(hqx_scale()) {
+        std::vector<uint8_t> pixels;
+        if(!b->hd_gpu->readback_native(pixels))return false;
+        // HQx is a host post-filter over GPU-rendered hardware primitives.
+        // The normal presentation service retains color grading/filter order.
+        present(pixels.data(),frame->sampled_width(),frame->sampled_height());
+        return true;
+    }
+#endif
     auto* texture=b->hd_gpu->native_display(b->color_lut.get());
     if(!texture)return false;
 #if SDL_VERSION_ATLEAST(2,0,12)
     SDL_SetTextureScaleMode(texture,b->linear_filter && !b->integer_scale ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
 #endif
     b->resident_frame=texture;
-    present(nullptr,240,160);
+    present(nullptr,frame->sampled_width(),frame->sampled_height());
     return true;
 }
 #endif

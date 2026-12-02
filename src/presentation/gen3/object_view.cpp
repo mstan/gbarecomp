@@ -107,7 +107,7 @@ void ObjectView::dormant(const ViewMemory& m, const FieldView& field) {
                 foot_x = cached->second.x; foot_y = cached->second.y;
                 graphics = cached->second.graphics; direction = cached->second.direction;
             }
-            if (graphics >= m.profile->graphics_count || (!m.profile->frlg && graphics >= 60 && graphics <= 62) || direction > 8) continue;
+            if (graphics >= m.profile->graphics_count || (std::find(m.profile->excluded_graphics.begin(), m.profile->excluded_graphics.end(), graphics) != m.profile->excluded_graphics.end()) || direction > 8) continue;
             const auto info = m.u32(m.profile->graphics + graphics*4);
             const auto* gfx = m.bytes(info, 36);
             if (!gfx) continue;
@@ -116,7 +116,8 @@ void ObjectView::dormant(const ViewMemory& m, const FieldView& field) {
             const unsigned slot = gfx[12] & 15, tag = u16(gfx+2);
             const auto* reflection = m.bytes(m.profile->reflection_type, 1);
             const unsigned palette_set = reflection ? *reflection : 255;
-            const auto tags = palette_set < 4 ? m.u32(m.profile->palette_sets + palette_set * 4) : 0;
+            const auto tags = !m.profile->reflection_type ? m.profile->palette_sets :
+                palette_set < 4 ? m.u32(m.profile->palette_sets + palette_set * 4) : 0;
             const unsigned resident_tag = slot < 10 && tags ? m.u16(tags + slot*2) :
                                           slot == 10 ? m.u16(m.profile->special_palette) : 0xFFFF;
             if (resident_tag != tag) continue;
@@ -153,6 +154,53 @@ void ObjectView::dormant(const ViewMemory& m, const FieldView& field) {
                 }
             dormant_objects_ += drawn;
         }
+    }
+}
+
+void ObjectView::weather(const ViewMemory& m) {
+    const auto& weather = m.profile->weather;
+    if (!weather.address || !weather.sprite_count) return;
+    const auto* current = m.bytes(weather.address + weather.current_offset, 1);
+    const auto* loaded = m.bytes(weather.address + weather.loaded_offset, 1);
+    if (!current || !loaded || *current != weather.kind || !*loaded) return;
+    const auto sprite = m.u32(weather.address + weather.sprite_offset);
+    const auto sprites = m.profile->sprites;
+    if (sprite < sprites || sprite >= sprites + 64*68 || (sprite-sprites)%68) return;
+    const auto* s = m.bytes(sprite,68);
+    if (!s || !(s[62]&1) || (u16(s)&0xff00)!=0x0400 ||
+        (u16(s+2)&0xc000)!=0xc000) return;
+    const unsigned a2 = u16(s+4), priority = (a2>>10)&3;
+    int count=0, order=-1, origin_x=0, origin_y=0;
+    unsigned flip=0;
+    for (int i=0;i<128;++i) {
+        const auto* hw=m.oam+i*8;
+        const unsigned a0=u16(hw),a1=u16(hw+2);
+        if ((a0&0xff00)!=0x0400 || (a1&0xc000)!=0xc000 || u16(hw+4)!=a2) continue;
+        int x=a1&511,y=a0&255;
+        if (x>=256) x-=512;
+        if (y>=160) y-=256;
+        if (!count) { order=i;origin_x=x;origin_y=y;flip=a1&0x3000; }
+        else if (((x-origin_x)&63) || ((y-origin_y)&63) || (a1&0x3000)!=flip) return;
+        ++count;
+    }
+    // Extend only the declared complete grid of identical 64px sprites.
+    // The original tile pattern and guest blend state remain authoritative.
+    if (count != static_cast<int>(weather.sprite_count)) return;
+    const bool mapping_1d=(u16(m.io)&0x40)!=0;
+    for (int y=top_;y<top_+height_;++y) for (int x=left_;x<left_+width_;++x) {
+        if (x>=0 && x<240 && y>=0 && y<160) continue;
+        auto& dest=pixels_[(y-top_)*width_+x-left_];
+        if (!(dest.color&0x8000) && dest.priority*256+dest.order<=priority*256+unsigned(order)) continue;
+        int tx=(x-origin_x)&63,ty=(y-origin_y)&63;
+        if (flip&0x1000) tx=63-tx;
+        if (flip&0x2000) ty=63-ty;
+        const unsigned tile=(a2&1023)+(ty/8)*(mapping_1d?8:32)+tx/8;
+        const unsigned offset=0x10000+tile*32+(ty&7)*4+(tx&7)/2;
+        if (offset>=0x18000) return;
+        const unsigned index=(m.vram[offset]>>((tx&1)*4))&15;
+        if (!index) continue;
+        dest={static_cast<std::uint16_t>(u16(m.pal+0x200+(a2>>12)*32+index*2)&0x7fff),
+              static_cast<std::uint8_t>(priority),static_cast<std::uint8_t>(order),true};
     }
 }
 
@@ -207,15 +255,14 @@ bool ObjectView::prepare(const ViewMemory& m, const FieldView& field, int width,
             const auto* table = m.bytes(tables + (s[66] & 63) * 8, 8);
             if (!table || table[0] > parts.size()) return false;
             count = table[0];
-            const int stride = m.profile->frlg ? 4 : 6;
+            const int stride = m.profile->subsprite_stride;
             const auto* data = m.bytes(m.u32(tables + (s[66] & 63) * 8 + 4), count * stride);
             if (!data && count) return false;
             for (int n = 0; n < count; ++n) {
                 const auto* p = data + n * stride;
                 const unsigned bits = u16(p + stride - 2), shape = bits & 3, size = (bits >> 2) & 3;
                 if (shape >= 3) return false;
-                // R/S retained u16 coordinates in its six-byte Subsprite;
-                // FRLG/Emerald pack signed bytes into a four-byte record.
+                // Declared records use signed bytes or 16-bit coordinates.
                 const int part_x = stride == 4 ? s8(p[0]) : s16(p);
                 const int part_y = stride == 4 ? s8(p[1]) : s16(p+2);
                 const int dx = hflip ? -part_x - widths[shape][size] : part_x;
@@ -299,6 +346,7 @@ bool ObjectView::prepare(const ViewMemory& m, const FieldView& field, int width,
         }
     }
     dormant(m, field);
+    weather(m);
     ready_ = true;
     return true;
 }

@@ -79,6 +79,7 @@ extern "C" RuntimeThumbAluImmediateOverride
     g_runtime_thumb_alu_imm_override = nullptr;
 extern "C" RuntimeBusReadOverride g_runtime_bus_read_override = nullptr;
 extern "C" RuntimeRamDispatchHook g_runtime_ram_dispatch_hook = nullptr;
+extern "C" RuntimeMp2kDispatchHook g_runtime_mp2k_dispatch_hook = nullptr;
 extern "C" RuntimeRamCodeView g_runtime_ram_code_view = nullptr;
 extern "C" RuntimeNativeRamCodeSource g_runtime_native_ram_code_source = {};
 extern "C" RuntimeDispatchObserver g_runtime_dispatch_observer = nullptr;
@@ -1137,6 +1138,8 @@ const DispatchEntry* dispatch_resolve(uint32_t target_pc) {
         runtime_bridge_interpret(pc, thumb, 0u, 0u);
         return nullptr;
     }
+    if (g_runtime_mp2k_dispatch_hook && g_runtime_mp2k_dispatch_hook(pc, thumb ? 1 : 0))
+        return nullptr;
     uint32_t ram_base = 0;
     if (const auto* ram = lookup_native_ram(pc, thumb, &ram_base)) {
         const auto& t = g_native_ram_templates[ram->template_index];
@@ -1281,7 +1284,10 @@ extern "C" void runtime_register_native_ram_templates(
     const RuntimeNativeRamTemplate* templates, uint32_t template_count,
     const RuntimeNativeRamEntry* entries, uint32_t entry_count) {
     // Only the unprefixed original image auto-registers during static startup.
-    g_original_ram_program = {nullptr, 0, templates, template_count, entries, entry_count};
+    g_original_ram_program.ram_templates = templates;
+    g_original_ram_program.ram_template_count = template_count;
+    g_original_ram_program.ram_entries = entries;
+    g_original_ram_program.ram_entry_count = entry_count;
     runtime_select_native_program(g_selected_native_program);
 }
 
@@ -1295,6 +1301,18 @@ extern "C" void runtime_select_native_program(const RuntimeNativeProgram* progra
     g_native_ram_entries = ram.ram_entries;
     g_native_ram_entry_count = ram.ram_entry_count;
     for (auto& cached : g_native_ram_cache) cached = {};
+}
+
+extern "C" void runtime_register_native_mp2k_bindings(
+    const gba::Mp2kNativeBinding* bindings, uint32_t count) {
+    g_original_ram_program.mp2k_bindings = bindings;
+    g_original_ram_program.mp2k_binding_count = count;
+}
+
+extern "C" const gba::Mp2kNativeBinding* runtime_native_mp2k_bindings(uint32_t* count) {
+    const auto& program = g_selected_native_program ? *g_selected_native_program : g_original_ram_program;
+    if (count) *count = program.mp2k_binding_count;
+    return program.mp2k_bindings;
 }
 
 extern "C" int runtime_native_ram_instruction_matches(uint32_t pc,

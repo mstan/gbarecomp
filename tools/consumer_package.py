@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Package a built title with UI, own artwork and catalog; never publishes."""
 from pathlib import Path
-import argparse, hashlib, json, os, shutil, subprocess, sys, tarfile, urllib.request, zipfile
+import argparse, hashlib, json, os, shlex, shutil, subprocess, sys, tarfile, urllib.request, zipfile
 import re
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from consumer_build import pinned_source, resolve_release_version, stage_runtime_files
+from consumer_build import pinned_source, resolve_release_version, stage_relative_files, stage_runtime_files
 from require_release import require_release
 
 ROOT = None
@@ -44,6 +44,129 @@ def stage_windows_dependencies(stage, mingw):
             if not local.exists() and source.is_file(): shutil.copy2(source, local)
             if local.is_file(): pending.append(local)
 
+def stage_build_runtime_files(build, stage, meta):
+    files = meta.get('build_runtime_files', {})
+    if not isinstance(files, dict):
+        raise ValueError('build_runtime_files must map build-relative paths to package-relative paths')
+    stage_relative_files(build, stage, files, 'build_runtime_files')
+
+def stage_hqx(build, stage, cache):
+    """The engine's dynamically loaded module is absent from executable imports."""
+    if cache.get('GBARECOMP_ENABLE_HQ2X', 'OFF').upper() not in ('ON', 'TRUE', 'YES', '1'):
+        return
+    suffix = '.dll' if os.name == 'nt' else '.dylib' if sys.platform == 'darwin' else '.so'
+    module = 'gbarecomp-hqx' + suffix
+    for name in ('COPYING', 'CMakeLists.txt'):
+        if not (build/'third-party/hqx'/name).is_file():
+            raise ValueError('Enabled HQx requires its complete staged corresponding source and notices')
+    stage_relative_files(build, stage, {module: module, 'third-party/hqx': 'third-party/hqx'}, 'HQx runtime')
+
+def stage_windows_overlay_toolchain(engine, build, stage):
+    """Use the existing pinned TinyCC recipe, including its complete headers/tree."""
+    shell = shutil.which('pwsh') or shutil.which('powershell')
+    if not shell:
+        raise ValueError('Windows packaging requires PowerShell for tools/fetch_tcc.ps1')
+    run(shell, '-NoProfile', '-NonInteractive', '-File', engine/'tools/fetch_tcc.ps1',
+        '-Toolchain', stage/'overlay_toolchain', '-EngineRoot', engine,
+        '-CacheDir', build/'release-toolchain-cache')
+
+def rasterize_android_icon(source, destination, size=256):
+    """Move the existing filled M/L/H/V/Z Android-vector icon recipe here."""
+    import struct
+    import xml.etree.ElementTree as ET
+    import zlib
+
+    android = '{http://schemas.android.com/apk/res/android}'
+
+    def parse_path(data):
+        tokens = re.findall(r'[A-Za-z]|-?\d*\.?\d+', data)
+        polygons, current, x, y, command, index = [], [], 0.0, 0.0, None, 0
+        while index < len(tokens):
+            token = tokens[index]
+            if token.isalpha():
+                if token not in 'MLHVZmlhvz':
+                    raise ValueError(f'Unsupported Android icon path command: {token}')
+                command = token
+                index += 1
+                if command in 'Zz':
+                    if current:
+                        polygons.append(current)
+                    current = []
+                continue
+            if command is None:
+                raise ValueError('Android icon path must start with a command')
+            relative = command.islower()
+            kind = command.upper()
+            if kind in 'ML':
+                nx, ny = float(tokens[index]), float(tokens[index + 1])
+                index += 2
+                x, y = (x + nx, y + ny) if relative else (nx, ny)
+                if kind == 'M' and current:
+                    polygons.append(current)
+                    current = []
+                current.append((x, y))
+                command = 'l' if relative else 'L'
+            elif kind == 'H':
+                value = float(tokens[index]); index += 1
+                x = x + value if relative else value
+                current.append((x, y))
+            elif kind == 'V':
+                value = float(tokens[index]); index += 1
+                y = y + value if relative else value
+                current.append((x, y))
+            else:
+                raise ValueError(f'Unsupported Android icon path command: {command}')
+        if current:
+            polygons.append(current)
+        return polygons
+
+    def inside(polygon, px, py):
+        hit = False
+        for index, (x1, y1) in enumerate(polygon):
+            x2, y2 = polygon[(index + 1) % len(polygon)]
+            if (y1 > py) != (y2 > py) and px < (x2 - x1) * (py - y1) / (y2 - y1) + x1:
+                hit = not hit
+        return hit
+
+    root = ET.parse(source).getroot()
+    if root.tag != 'vector':
+        raise ValueError('XML AppImage icons must be filled-path Android vectors')
+    width, height = float(root.get(android + 'viewportWidth')), float(root.get(android + 'viewportHeight'))
+    if width <= 0 or height <= 0:
+        raise ValueError('Android icon viewport dimensions must be positive')
+    layers = []
+    for path in root.iter('path'):
+        color = path.get(android + 'fillColor', '').lstrip('#')
+        if not re.fullmatch(r'[0-9A-Fa-f]{6}', color):
+            raise ValueError('Android icon paths require an RGB fill color')
+        layers.append((parse_path(path.get(android + 'pathData', '')),
+                       tuple(int(color[index:index + 2], 16) for index in (0, 2, 4))))
+    supersampling = 4
+    rows = []
+    for yy in range(size):
+        row = bytearray()
+        for xx in range(size):
+            accumulated = [0, 0, 0]
+            for sy in range(supersampling):
+                for sx in range(supersampling):
+                    px = (xx + (sx + 0.5) / supersampling) * width / size
+                    py = (yy + (sy + 0.5) / supersampling) * height / size
+                    rgb = (0, 0, 0)
+                    for polygons, color in layers:
+                        if any(inside(polygon, px, py) for polygon in polygons):
+                            rgb = color
+                    for channel in range(3):
+                        accumulated[channel] += rgb[channel]
+            row += bytes(value // (supersampling * supersampling) for value in accumulated) + b'\xff'
+        rows.append(b'\x00' + bytes(row))
+
+    def chunk(tag, payload):
+        return (struct.pack('>I', len(payload)) + tag + payload +
+                struct.pack('>I', zlib.crc32(tag + payload)))
+    destination.write_bytes(b'\x89PNG\r\n\x1a\n' +
+        chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 6, 0, 0, 0)) +
+        chunk(b'IDAT', zlib.compress(b''.join(rows), 9)) + chunk(b'IEND', b''))
+
 def main():
     global ROOT, META
     p=argparse.ArgumentParser(description=__doc__)
@@ -63,6 +186,8 @@ def main():
         mods=title_path('mods','mods/preloaded')
         artwork=title_path('artwork',META.get('boxart','recomp/launcher/boxart.tga'))
         icon=title_path('icon','recomp/launcher/boxart.png')
+        if icon and icon.suffix.lower() not in ('.png', '.svg', '.xml'):
+            raise ValueError('AppImage icon must be a title-owned PNG, SVG or Android vector XML')
     except ValueError as error:
         p.error(str(error))
     a.variant=a.variant or META['default_variant']
@@ -70,10 +195,11 @@ def main():
     META['target']=META['variants'][a.variant].get('target',META['target'])
     build=a.build_dir.resolve()
     try:
-        require_release(build)
+        cache=require_release(build)
     except (OSError, ValueError) as error:
         p.error(str(error))
-    for module, source in (('gbarecomp', a.engine or ROOT/'gbarecomp'),
+    engine=(a.engine or ROOT/'gbarecomp').resolve()
+    for module, source in (('gbarecomp', engine),
                            ('recomp-ui', a.ui or ROOT/'recomp-ui')):
         pinned_source(ROOT, module, source)
     target=META['target']; windows=os.name=='nt'
@@ -87,6 +213,12 @@ def main():
         shutil.copytree(build/'assets',stage/'assets')
     if (build/'overlay_toolchain').is_dir():
         shutil.copytree(build/'overlay_toolchain',stage/'overlay_toolchain')
+    try:
+        stage_hqx(build, stage, cache)
+        if windows:
+            stage_windows_overlay_toolchain(engine, build, stage)
+    except (OSError, ValueError) as error:
+        p.error(str(error))
     if mods:
         shutil.copytree(mods,stage/'mods',ignore=shutil.ignore_patterns('state.toml'))
     if docs:
@@ -97,6 +229,7 @@ def main():
         if (ROOT/file).is_file(): shutil.copy2(ROOT/file,stage/file)
     try:
         stage_runtime_files(ROOT,stage,META)
+        stage_build_runtime_files(build,stage,META)
     except (OSError, ValueError) as error:
         p.error(str(error))
     config=META['variants'][a.variant]['config']
@@ -111,7 +244,7 @@ def main():
         for dll in ('SDL2.dll','libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll','zlib1.dll','libEGL.dll','libGLESv2.dll'):
             shutil.copy2(a.mingw_root/'bin'/dll,stage/dll)
         stage_windows_dependencies(stage, a.mingw_root)
-    notices=[sys.executable,Path(__file__).with_name('collect_licenses.py'),a.engine or ROOT/'gbarecomp',a.ui or ROOT/'recomp-ui',stage/'licenses','--title-root',ROOT,'--build-dir',build,'--shipped-dir',stage]
+    notices=[sys.executable,Path(__file__).with_name('collect_licenses.py'),engine,a.ui or ROOT/'recomp-ui',stage/'licenses','--title-root',ROOT,'--build-dir',build,'--shipped-dir',stage,'--cache-dir',build/'release-license-cache']
     if windows: notices+=['--mingw',a.mingw_root]
     run(*notices)
     # Opt-in source catalog; the owner QA copy is pre-enabled separately.
@@ -137,12 +270,12 @@ def main():
         # Portable directory archive as well as the launchable AppImage.
         archive=out/(name+'.tar.gz')
         with tarfile.open(archive,'w:gz') as t: t.add(stage,arcname=name)
-        # An AppImage needs a committed PNG icon. A title without one still
+        # A title without a committed supported icon still
         # receives the portable directory archive, without inventing artwork.
         if icon:
-            appimage(stage,out/name,icon)
+            appimage(stage,out/name,icon,config)
         elif META.get('appimage'):
-            raise SystemExit('AppImage packaging requires release.json icon (a title-owned PNG)')
+            raise SystemExit('AppImage packaging requires release.json icon (PNG, SVG or Android vector XML)')
     (out/(name+'.sha256')).write_text(sha(archive)+'  '+archive.name+'\n')
     print('PACKAGED',archive,sha(archive),flush=True)
 
@@ -157,13 +290,16 @@ def tool(name,expected):
     if sha(dest)!=expected: raise SystemExit(f'Packaging tool hash mismatch: {dest}')
     dest.chmod(0o755); return dest
 
-def appimage(stage,prefix,icon_source):
+def appimage(stage,prefix,icon_source,config):
     target=META['target']; app=Path(str(prefix)+'.AppDir'); app.mkdir()
     usr=app/'usr/bin'; usr.mkdir(parents=True)
     for path in stage.iterdir():
         if path.is_dir(): shutil.copytree(path,usr/path.name)
         else: shutil.copy2(path,usr/path.name)
-    icon=app/(target+'.png'); shutil.copy2(icon_source,icon)
+    if icon_source.suffix.lower() == '.xml':
+        icon=app/(target+'.png'); rasterize_android_icon(icon_source,icon)
+    else:
+        icon=app/(target+icon_source.suffix.lower()); shutil.copy2(icon_source,icon)
     desktop=app/(target+'.desktop')
     desktop.write_text(f'[Desktop Entry]\nType=Application\nName={META["name"]} Recompiled\nExec={target}\nIcon={target}\nCategories=Game;\nTerminal=false\n')
     env=dict(os.environ,APPIMAGE_EXTRACT_AND_RUN='1',ARCH='x86_64',NO_STRIP='1')
@@ -174,15 +310,31 @@ def appimage(stage,prefix,icon_source):
     # in the read-only AppImage mount. User mods/settings are not overwritten.
     apprun=app/'AppRun'
     if apprun.is_symlink(): apprun.unlink()
+    runtime_links = []
+    for item in stage.iterdir():
+        if item.name not in (target, 'mods', Path(config).parts[0]):
+            name = shlex.quote(item.name)
+            runtime_links.append(f'if [ ! -e "$DATA"/{name} ] || [ -L "$DATA"/{name} ]; then\n'
+                                 f'  ln -sfn "$HERE/usr/bin"/{name} "$DATA"/{name}\nfi')
+    config_parent = shlex.quote(str(Path(config).parent))
+    config_name = shlex.quote(config)
+    if len(Path(config).parts) > 1:
+        config_root = shlex.quote(Path(config).parts[0])
+        config_stage = f'cp -Rn "$HERE/usr/bin"/{config_root}/. "$DATA"/{config_root}/'
+    else:
+        config_stage = f'cp -n "$HERE/usr/bin"/{config_name} "$DATA"/{config_name} 2>/dev/null || true'
     apprun.write_text('''#!/bin/sh
 set -eu
 HERE="$(dirname "$(readlink -f "$0")")"
 DATA="${'''+target.upper()+'''_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/'''+target+'''}"
 mkdir -p "$DATA/mods/packages"
 ln -sfn "$HERE/usr/bin/'''+target+'''" "$DATA/'''+target+'''"
-ln -sfn "$HERE/usr/bin/assets" "$DATA/assets"
-cp -R "$HERE/usr/bin/mods/packages/." "$DATA/mods/packages/"
-cp -n "$HERE/usr/bin/'''+META['variants'][next(variant for variant in META['variants'] if f'-{variant}-' in stage.name)]['config']+'''" "$DATA/" 2>/dev/null || true
+'''+"\n".join(runtime_links)+'''
+if [ -d "$HERE/usr/bin/mods/packages" ]; then
+  cp -R "$HERE/usr/bin/mods/packages/." "$DATA/mods/packages/"
+fi
+mkdir -p "$DATA"/'''+config_parent+'''
+'''+config_stage+'''
 export RECOMP_HOST_LD_LIBRARY_PATH="${LD_LIBRARY_PATH-}"
 export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 cd "$DATA"

@@ -63,6 +63,10 @@ private:
 
 void configure_view(gbarecomp::RunOptions& options, const Profile& profile);
 void install_extended_view(std::uint32_t left, std::uint32_t right);
+// Trusted render-only selection for a configured session.
+void install_netplay_view(std::uint32_t left, std::uint32_t right);
+int ui_view_source(int x, int y, int* source_x, int* source_y);
+bool extended_field_ready();
 void update_extended_view(const gbarecomp::ExtendedViewFrameInfo* frame);
 void reset_extended_view();
 

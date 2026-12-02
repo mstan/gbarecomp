@@ -15,9 +15,9 @@ option(GBARECOMP_NATIVE_REGIONS "Build bounded native CPU/RAM region experiment"
 if(DEFINED GBARECOMP_NATIVE_RAM_CODE_VIEWS)
     message(FATAL_ERROR "GBARECOMP_NATIVE_RAM_CODE_VIEWS was removed: RAM code always borrows its live view per activation")
 endif()
-option(GBARECOMP_NATIVE_DRAW_JOBS "Build native draw-memory ownership experiment" OFF)
+# GbaBuildProfile selects native frame ownership for HLE, with the old
+# scanline compositor confined to the named LLE execution profile.
 option(GBARECOMP_DEFERRED_HD_EXPERIMENT "Exercise immutable HD jobs with portable readback" OFF)
-option(GBARECOMP_GPU_HD_EXPERIMENT "Render supported immutable HD jobs through resident GPU presentation" OFF)
 if(GBARECOMP_GPU_HD_EXPERIMENT)
     set_property(SOURCE src/runtime/runtime.cpp src/runtime/host_window.cpp APPEND PROPERTY COMPILE_DEFINITIONS GBARECOMP_GPU_HD_EXPERIMENT=1)
 endif()
@@ -46,31 +46,14 @@ if(NOT GBARECOMP_BIOS_IMPLEMENTATION MATCHES "^(LLE|HLE)$")
     message(FATAL_ERROR "GBARECOMP_BIOS_IMPLEMENTATION must be LLE or HLE")
 endif()
 
-set(GBARECOMP_MP2K_IMPLEMENTATION "LLE" CACHE STRING
-    "MP2K mixer: guest driver (LLE) or a title-bound native service (HLE; requires a title binding)")
+set(GBARECOMP_MP2K_IMPLEMENTATION "HLE" CACHE STRING
+    "MP2K mixer: shared native SDK service with counted guest coverage, or named LLE reference")
 set_property(CACHE GBARECOMP_MP2K_IMPLEMENTATION PROPERTY STRINGS LLE HLE)
 if(NOT GBARECOMP_MP2K_IMPLEMENTATION MATCHES "^(LLE|HLE)$")
     message(FATAL_ERROR "GBARECOMP_MP2K_IMPLEMENTATION must be LLE or HLE")
 endif()
-# The engine has no MP2K runtime of its own: HLE only takes effect when a title
-# binds a native service (target property GBARECOMP_NATIVE_SERVICES naming an
-# mp2k service, e.g. MKSC's mksc-mp2k-mono-v1). Refuse a selection that would
-# silently do nothing.
-if(GBARECOMP_MP2K_IMPLEMENTATION STREQUAL "HLE")
-    function(_gbarecomp_require_mp2k_binding)
-        get_property(_targets DIRECTORY "${CMAKE_SOURCE_DIR}" PROPERTY BUILDSYSTEM_TARGETS)
-        foreach(_target IN LISTS _targets)
-            get_target_property(_services ${_target} GBARECOMP_NATIVE_SERVICES)
-            if(_services MATCHES "mp2k")
-                return()
-            endif()
-        endforeach()
-        message(FATAL_ERROR "GBARECOMP_MP2K_IMPLEMENTATION=HLE selects nothing: no target in "
-            "${CMAKE_SOURCE_DIR} binds a native MP2K service (GBARECOMP_NATIVE_SERVICES). "
-            "Use LLE, or add the title's MP2K binding.")
-    endfunction()
-    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _gbarecomp_require_mp2k_binding)
-endif()
+# Supported SDK bindings are derived from the original image by the producer.
+# Unknown code or mutable RAM never masquerades as a successful native call.
 
 set(GBARECOMP_SCANLINE_IMPLEMENTATION "HLE" CACHE STRING
     "Shared native scanline renderer implementation (LLE or HLE)")
@@ -426,6 +409,8 @@ add_library(gbarecomp_gba STATIC
     src/gba/gba_dma.cpp
     src/gba/gba_timers.cpp
     src/gba/gba_ppu.cpp
+    src/gba/gba_native_cpu.cpp
+    src/gba/gba_native_raster.cpp
     src/gba/gba_high_resolution.cpp
     src/gba/gba_audio.cpp
     src/gba/mod_audio.cpp
@@ -489,6 +474,7 @@ add_library(gbarecomp_runtime STATIC
     src/runtime/multiplayer_session.cpp
     src/runtime/multiplayer_slice.cpp
     src/runtime/runtime.cpp
+    src/runtime/mp2k_runtime.cpp
     src/runtime/host_capture.cpp
     src/runtime/mod_rom_data.cpp
     src/runtime/cartridge_mod_state.cpp

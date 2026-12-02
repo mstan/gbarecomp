@@ -272,7 +272,8 @@ private:
     uint32_t extra_top_    = 0;
     uint32_t extra_bottom_ = 0;
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-    bool native_draw_enabled_ = false;
+    bool native_draw_enabled_ = true;
+    GbaDrawMemory native_local_memory_;
     GbaNativeDrawBuilder native_builder_;
     std::shared_ptr<const GbaNativeDrawFrame> native_latched_, native_work_base_;
     NativePixelReader native_pixel_reader_;

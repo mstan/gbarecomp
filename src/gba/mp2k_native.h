@@ -1,4 +1,4 @@
-// Native MusicPlayer2000 mono PCM service. This is a replacement for the
+// Native MusicPlayer2000 PCM service. This is a replacement for the
 // reviewed SoundMainRAM operation, not a presentation shadow mixer.
 #pragma once
 
@@ -7,6 +7,28 @@
 #include <span>
 
 namespace gba {
+
+enum class Mp2kNativeFamily : uint8_t { Unknown, Mono, Stereo };
+
+// SDK operation/ABI facts only. Placement is generated from the original image
+// and its declared code copies; no title addresses belong to the engine.
+struct Mp2kNativeBinding {
+    uint32_t entry_pc = 0;
+    uint32_t rom_offset = 0;
+    uint32_t guard_size = 0;
+    Mp2kNativeFamily family = Mp2kNativeFamily::Unknown;
+    uint8_t info_register = 0, output_register = 5, samples_register = 8, dma_register = 4;
+    uint8_t stack_info = 24, stack_deadline = 20, stack_saved = 28, stack_bytes = 64;
+};
+
+struct Mp2kNativeAudit {
+    uint64_t calls = 0, native = 0;
+    uint64_t guest_family = 0, guest_bytes = 0, guest_window = 0, guest_input = 0;
+};
+
+bool mp2k_native_entry_signature(std::span<const uint8_t> code);
+Mp2kNativeFamily mp2k_native_classify(std::span<const uint8_t> code);
+uint32_t mp2k_native_code_size(Mp2kNativeFamily family);
 
 struct Mp2kNativeMemory {
     std::span<const uint8_t> rom;
@@ -22,6 +44,7 @@ struct Mp2kNativeCall {
     uint32_t samples = 0;
     uint32_t dma_counter = 0;
     uint32_t max_guest_cycles = 0xffffffffu;
+    Mp2kNativeFamily family = Mp2kNativeFamily::Mono;
 };
 
 struct Mp2kNativeStats {
@@ -40,14 +63,13 @@ enum class Mp2kNativeResult {
     UnsupportedInput,
 };
 
-// Reviewed mono driver with 0x40-byte channels at +0x50 and the 0x630-byte
-// PCM ring at +0x350 (MKSC USA SoundMainRAM). Integer arithmetic reproduces
+// Stock drivers with 0x40-byte channels at +0x50 and 0x630-byte PCM rings at
+// +0x350 (mono), or +0x350/+0x980 (stereo). Integer arithmetic reproduces
 // the driver's PCM bytes and persistent channel/envelope state. All inputs
 // are validated before mutation; unsupported inputs leave memory unchanged.
 //
 // This memory-only operation does not advance devices or restore the guest
-// call ABI. Runtime selection/timing/continuation belong to its adapter and
-// must be qualified before selecting this service in a game build. Borrowed
+// call ABI. Runtime selection/timing/continuation belong to its adapter. Borrowed
 // views last for this invocation only; no pointers or state survive restore.
 Mp2kNativeResult mp2k_native_mix(const Mp2kNativeMemory& memory,
                                const Mp2kNativeCall& call,

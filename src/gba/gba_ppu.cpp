@@ -7,6 +7,7 @@
 #include "foreign_presentation_internal.h"
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
 #include "gba_native_draw_frame.h"
+#include "gba_native_raster.h"
 #endif
 
 #include <algorithm>
@@ -2711,6 +2712,9 @@ void render_scanline_wide(uint8_t* rgb, int y, uint16_t dispcnt,
 }  // namespace
 
 bool render_ui_layers(const GbaUiLayerJob& job, const GbaUiLayerOutput& output) {
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    return render_native_ui_layers(job, output);
+#else
     constexpr unsigned width = 240, height = 160, pixels = width * height;
     if (job.io.size() < 0x60 || job.vram.size() != 0x18000 ||
         job.oam.size() != 1024 || job.palette.size() != 1024 ||
@@ -2749,7 +2753,145 @@ bool render_ui_layers(const GbaUiLayerJob& job, const GbaUiLayerOutput& output) 
             job.oam.data(), job.palette.data(), width, height, &job, &output, &needed);
     }
     return true;
+#endif
 }
+
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+namespace {
+// Capture presentation policy, never decoded guest texels or composition.
+GbaNativeDrawFrame::RowPolicy capture_native_policy(
+    const GbaNativeDrawFrame::Geometry& geometry, int y, uint16_t dispcnt,
+    const uint8_t* io, const uint8_t* oam, HighResolutionAffineProvider hd_provider,
+    const GbaNativeDrawFrame::Line* previous = nullptr) {
+    using Frame=GbaNativeDrawFrame;
+    Frame::RowPolicy row;
+    const bool wide=geometry.expanded(),native_row=y>=0 && y<160;
+    row.native_left=geometry.left;
+    if(wide && g_ws_native_view_left>=0)row.native_left=std::min(unsigned(g_ws_native_view_left),geometry.width-240);
+    row.authoritative_windows=wide && g_ws_window_x_provider && geometry.width!=240;
+    row.has_tilemap_provider=wide && g_ws_tilemap_provider;
+    row.authored_margin_layers=wide && g_ws_authored_margin_layers;
+    row.native_obj_clip=wide && g_ws_obj_native_clip;
+    row.pillarbox=wide && g_ws_pillarbox;
+    row.pillarbox_left=wide && g_ws_pillarbox_left;
+    row.pillarbox_right=wide && g_ws_pillarbox_right;
+    row.black_row=!native_row && (!row.authored_margin_layers || !row.has_tilemap_provider || row.pillarbox);
+    if(row.black_row || (dispcnt&0x80))return row;
+    const unsigned mode=dispcnt&7;
+    const auto* foreign=foreign_presentation_internal::background();
+    const auto* focus=foreign_presentation_internal::obj_focus();
+    const auto* overlay=foreign_presentation_internal::screen_overlay();
+    row.foreign_background=foreign!=nullptr;
+    if(foreign && native_row) {
+        row.foreign_pixels.resize(geometry.width);
+        for(unsigned x=0;x<geometry.width;++x) {
+            const int hx=int(x)-int(row.native_left);
+            if(hx>=0 && hx<240)row.foreign_pixels[x]=foreign[y*240+hx];
+        }
+    }
+    if(row.authoritative_windows) {
+        row.windows.resize(geometry.width);
+        for(unsigned x=0;x<geometry.width;++x) {
+            const int hx=int(x)-int(row.native_left);
+            auto& w=row.windows[x];w.rectangle_x=w.object_x=hx;
+            int mapped=hx;
+            if(g_ws_window_x_provider(hx,y,&mapped)==1)w.rectangle_x=mapped;
+            mapped=hx;
+            if(g_ws_obj_window_x_provider && g_ws_obj_window_x_provider(hx,y,&mapped)==1)w.object_x=mapped;
+        }
+    }
+    for(unsigned bg=0;bg<4;++bg) {
+        const bool text=mode==0 || (mode==1 && bg<2);
+        if(!text || !(dispcnt&(0x100u<<bg)) || (!wide && !foreign))continue;
+        auto& samples=row.backgrounds[bg];samples.resize(geometry.width);
+        const unsigned cnt=load_u16_le(io+8+bg*2),map_w=(cnt&0x4000)?512:256,map_h=(cnt&0x8000)?512:256;
+        const unsigned hofs=load_u16_le(io+0x10+bg*4)&511,vofs=load_u16_le(io+0x12+bg*4)&511;
+        for(unsigned x=0;x<geometry.width;++x) {
+            auto& b=samples[x];const int hx=int(x)-int(row.native_left);b.x=hx;b.y=y;
+            if(row.authored_margin_layers && !row.authoritative_windows && (!native_row || hx<0 || hx>=240))b.flags|=Frame::BgAuthoredMargin;
+            if(wide && g_ws_bg_xy_provider && (g_ws_bg_xy_provider_layers&(1u<<bg))) {
+                int sx=hx,sy=y;const int action=g_ws_bg_xy_provider(bg,hx,y,&sx,&sy);
+                if(action<0){b.flags|=Frame::BgSuppress;continue;}
+                if(action>0){b.x=sx;b.y=sy;b.flags|=Frame::BgRemapped|Frame::BgXYRemapped;}
+            }
+            if(wide && !(b.flags&Frame::BgRemapped) && g_ws_bg_x_provider && (g_ws_bg_x_provider_layers&(1u<<bg))) {
+                int sx=hx;const int action=g_ws_bg_x_provider(bg,int(x),y,&sx);
+                if(action<0){b.flags|=Frame::BgSuppress;continue;}
+                if(action>0){b.x=sx;b.flags|=Frame::BgRemapped;}
+            }
+            if(row.has_tilemap_provider && (b.x<0 || b.x>=240 || b.y<0 || b.y>=160)) {
+                uint16_t entry=0;const int action=g_ws_tilemap_provider(bg,b.x,b.y,&entry);
+                if(action==kWsTilemapReplace){b.tile_entry=entry;b.flags|=Frame::BgTileOverride;}
+                else if(action!=kWsTilemapKeepWrapped)b.flags|=Frame::BgSuppress;
+            }
+            if(foreign && hx>=0 && hx<240 && native_row && foreign_hud_bg_map_contains(focus,bg,
+                ((unsigned(b.x)+hofs)&(map_w-1))/8,((unsigned(b.y)+vofs)&(map_h-1))/8,unsigned(hx),unsigned(y)))b.flags|=Frame::BgForeignHud;
+        }
+    }
+    for(unsigned index=0;index<128;++index) {
+        const auto* e=oam+index*8;const unsigned a0=load_u16_le(e),a1=load_u16_le(e+2),a2=load_u16_le(e+4);
+        const bool affine=a0&0x100;const unsigned shape=a0>>14,size=a1>>14;
+        if(shape>=3 || (!affine && (a0&0x200)) || ((a0>>10)&3)>=2)continue;
+        auto& object=row.objects[index];object.captured=true;
+        const int raw_x=a1&511;int sx=(raw_x&256)?raw_x-512:raw_x,sy=a0&255;
+        if(sy>=160)sy-=256;
+        object.authored_y=wide && g_ws_obj_attr_y_provider && g_ws_obj_attr_y_provider(index,a0,a1,a2,&sy);
+        if(!native_row && !object.authored_y){object.enabled=false;continue;}
+        if(wide) {
+            int mapped=raw_x;
+            if((g_ws_obj_attr_x_provider && g_ws_obj_attr_x_provider(index,a0,a1,a2,&mapped)) ||
+                (g_ws_obj_x_provider && g_ws_obj_x_provider(raw_x,&mapped)))sx=mapped;
+            object.repeat_native_x=g_ws_obj_x_period_provider && g_ws_obj_x_period_provider(index,a0,a1,a2)==240;
+        }
+        const int w=kSpriteWH[shape][size][0],h=kSpriteWH[shape][size][1];
+        const auto transform=apply_foreign_obj_focus(&sx,&sy,w*(affine && (a0&0x200)?2:1),h*(affine && (a0&0x200)?2:1),a2&1023,!affine,index);
+        object.enabled=transform.action!=ForeignObjFocusAction::kSuppress;
+        object.x=sx;object.y=sy;object.scale_q8=uint16_t(transform.scale_q8_8);
+    }
+    if(wide && (dispcnt&0x1000) && g_ws_obj_margin_provider && !row.pillarbox) {
+        int left=0,count=0;const auto* pixels=g_ws_obj_margin_provider(y,&left,&count);
+        if(pixels && count>0 && count<=int(GbaPpu::kMaxRenderWidth)) {
+            row.margin_objects.resize(geometry.width);const unsigned bld=load_u16_le(io+0x50);
+            for(int i=0;i<count;++i) {
+                const int x=int(row.native_left)+left+i,hx=x-int(row.native_left);
+                if(x<0 || x>=int(geometry.width) || (native_row && hx>=0 && hx<240) || (pixels[i].color&0x8000))continue;
+                row.margin_objects[x]={pixels[i].color,int(pixels[i].priority)*256+(pixels[i].order&127),4,true,
+                    pixels[i].semi_transparent!=0,(bld&0x1000)!=0,row.authored_margin_layers&&!row.authoritative_windows};
+            }
+        }
+    }
+    if(wide && g_ws_ui_pixel_provider) {
+        row.ui.resize(geometry.width);
+        for(unsigned x=0;x<geometry.width;++x) {
+            uint16_t color=0;
+            if(g_ws_ui_pixel_provider(int(x)-int(row.native_left),y,&color))row.ui[x]={uint16_t(color&0x7fff),-1,0,true,false,false,true};
+        }
+    }
+    if(!foreign && valid_foreign_screen_overlay(overlay) && y>=overlay->y && y<int(overlay->y)+overlay->height) {
+        row.overlay.resize(geometry.width);
+        for(unsigned ix=0;ix<overlay->width;++ix) {
+            const int x=int(row.native_left)+overlay->x+int(ix);const auto source=size_t(y-overlay->y)*overlay->stride+ix;
+            if(x>=0 && x<int(geometry.width) && overlay->alpha_q4[source]<=16)row.overlay[x]={overlay->pixels[source],overlay->alpha_q4[source]};
+        }
+    }
+    if(native_row && !foreign && !valid_foreign_screen_overlay(overlay))for(unsigned i=0;i<2;++i) {
+        const unsigned bg=i+2,param=0x20+i*0x10;
+        if(!(dispcnt&(0x100u<<bg)) || !(mode==2 || (mode==1 && bg==2)))continue;
+        auto& a=row.affine[i];a.high_resolution=geometry.scale>1 && hd_provider && hd_provider(bg,y);
+        a.filter=g_ws_affine_filter_enabled && wide && g_ws_affine_filter_provider && g_ws_affine_filter_provider(bg,y);
+        a.high_resolution_filter=a.high_resolution && g_ws_affine_filter_enabled;
+        a.pa=read_s16(io,param);a.pc=read_s16(io,param+4);a.dx=read_s16(io,param+2);a.dv=read_s16(io,param+6);
+        a.x=read_s28_ref(io,param+8)+y*a.dx;a.v=read_s28_ref(io,param+12)+y*a.dv;
+        if(a.high_resolution && previous && previous->native_y+1==y && previous->policy.affine[i].high_resolution &&
+            load_u16_le(previous->io.data()+8+bg*2)==load_u16_le(io+8+bg*2)) {
+            const auto& old=previous->policy.affine[i];a.dx=int32_t(uint32_t(a.x-old.x)<<4)>>4;a.dv=int32_t(uint32_t(a.v-old.v)<<4)>>4;
+            a.dpa=a.pa-old.pa;a.dpc=a.pc-old.pc;
+        }
+    }
+    return row;
+}
+}
+#endif
 
 void GbaPpu::render(uint8_t* rgb,
                     uint16_t dispcnt,
@@ -2757,6 +2899,24 @@ void GbaPpu::render(uint8_t* rgb,
                     const uint8_t* vram,
                     const uint8_t* oam,
                     const uint8_t* pal) const {
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    GbaNativeDrawBuilder builder;
+    const GbaNativeDrawFrame::Geometry geometry{render_width(),render_height(),extra_left_,extra_top_,internal_resolution()};
+    builder.configure(geometry);
+    GbaDrawMemory memory;
+    for(int y=-int(extra_top_);y<int(kScreenHeight+extra_bottom_);++y) {
+        const auto* previous=builder.lines().empty()?nullptr:&builder.lines().back();
+        auto policy=capture_native_policy(geometry,y,dispcnt,io,oam,high_resolution_provider_,previous);
+        if(!builder.capture_row(y,dispcnt,{io,0x60},{oam,1024},{pal,1024},
+            {vram,GbaDrawMemory::kVramBytes},memory,std::move(policy)))
+            throw std::logic_error("native snapshot capture failed");
+    }
+    const auto frame=builder.finish();
+    if(!frame)throw std::logic_error("native snapshot incomplete");
+    const auto pixels=render_native_cpu(*frame);
+    std::copy(pixels.begin(),pixels.end(),rgb);
+    return;
+#else
     if (!view_expanded()) {
         // Faithful path â€” literally unchanged from before view expansion existed.
         for (uint32_t y = 0; y < kScreenHeight; ++y) {
@@ -2769,6 +2929,7 @@ void GbaPpu::render(uint8_t* rgb,
     for (int y = -static_cast<int>(extra_top_); y < static_cast<int>(kScreenHeight + extra_bottom_); ++y) {
         render_scanline_wide(rgb, y, dispcnt, io, vram, oam, pal, ow, extra_left_, extra_top_);
     }
+#endif
 }
 
 #if 0
@@ -3075,30 +3236,31 @@ void GbaPpu::render_scanline(uint32_t y,
 
     if (!rasterization_enabled_) return;
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-    // Capture at the existing post-affine, pre-HBlank-DMA boundary. Foreign
-    // content is not hardware input and must execute its original callback path.
-    const bool owned = native_draw_enabled_ && draw_memory && !presentation_ &&
-        !view_expanded() && !high_resolution_ &&
-        !foreign_presentation_internal::background() &&
-        !foreign_presentation_internal::obj_focus() &&
-        !foreign_presentation_internal::screen_overlay();
-    if (owned && (y == 0 || native_builder_.lines().size() == y) &&
-        native_builder_.capture(y, dispcnt, affine_io, {oam,1024}, {pal,1024},
-                                {vram,GbaDrawMemory::kVramBytes}, *draw_memory)) {
-        if (y == 0) native_work_base_ = native_latched_;
-        native_work_dirty_ = true;
-        ++native_draw_rows_;
-        return;
+    if (!native_draw_enabled_) throw std::logic_error("native renderer disabled in native build");
+    const GbaNativeDrawFrame::Geometry geometry{render_width(),render_height(),extra_left_,extra_top_,internal_resolution()};
+    if(y==0 || native_builder_.lines().empty()) {
+        native_builder_.configure(geometry);
+        native_work_base_=native_latched_;
     }
-    // A new observer/raw alias/mod may revoke admission midway through a
-    // frame. Reconstruct only the already-captured history before continuing
-    // the original compositor; never redraw those rows from current memory.
-    if (native_work_base_ || !native_builder_.lines().empty()) {
-        materialize_native_work();
-        native_builder_.reset();
-        native_work_base_.reset();
-    }
-#endif
+    // Mirrors and direct snapshot callers have no bus journal. Compare their
+    // owned local journal instead; this is still capture, never LLE rendering.
+    auto& memory=draw_memory?*draw_memory:native_local_memory_;
+    if(!draw_memory)memory.mark(0,GbaDrawMemory::kVramBytes);
+    auto capture=[&](int sy,const uint8_t* registers) {
+        const auto* previous=native_builder_.lines().empty()?nullptr:&native_builder_.lines().back();
+        auto policy=capture_native_policy(geometry,sy,dispcnt,registers,oam,high_resolution_provider_,previous);
+        if(!native_builder_.capture_row(sy,dispcnt,{registers,0x60},{oam,1024},{pal,1024},
+            {vram,GbaDrawMemory::kVramBytes},memory,std::move(policy)))
+            throw std::logic_error("native raster publication failed");
+    };
+    if(y==0)for(int sy=-int(extra_top_);sy<int(kScreenHeight+extra_bottom_);++sy)
+        if(sy<0 || sy>=int(kScreenHeight))capture(sy,io);
+    capture(int(y),affine_io.data());
+    native_work_dirty_=true;
+    ++native_draw_rows_;
+    return;
+#else
+
     // The enhanced surface consumes only published raster inputs. Its tile
     // stack and history never replace native pixels or advance device time.
     GbaHighResolutionFrame* hd = high_resolution_.get();
@@ -3148,6 +3310,7 @@ void GbaPpu::render_scanline(uint32_t y,
                          vram, oam, pal, render_width(), extra_left_, extra_top_, hd_line ? hd : nullptr);
     if (hd && !hd_line) hd->upscale_line(y + extra_top_,
         work_fb_.data() + size_t(y + extra_top_) * render_width() * 3);
+#endif
 }
 
 void GbaPpu::note_affine_reference_write(unsigned bg, bool y_axis) {
@@ -3172,8 +3335,19 @@ void GbaPpu::latch_framebuffer(uint16_t dispcnt,
                                const uint8_t* pal) {
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
     invalidate_native_draw();
-#endif
+    const GbaNativeDrawFrame::Geometry geometry{render_width(),render_height(),extra_left_,extra_top_,internal_resolution()};
+    native_builder_.configure(geometry);
+    for(int y=-int(extra_top_);y<int(kScreenHeight+extra_bottom_);++y) {
+        const auto* previous=native_builder_.lines().empty()?nullptr:&native_builder_.lines().back();
+        auto policy=capture_native_policy(geometry,y,dispcnt,io,oam,high_resolution_provider_,previous);
+        if(!native_builder_.capture_row(y,dispcnt,{io,0x60},{oam,1024},{pal,1024},
+            {vram,GbaDrawMemory::kVramBytes},native_local_memory_,std::move(policy)))
+            throw std::logic_error("native latch snapshot failed");
+    }
+    native_work_dirty_=true;
+#else
     render(work_fb_.data(), dispcnt, io, vram, oam, pal);
+#endif
     mark_framebuffer_latched();
 }
 
@@ -3197,39 +3371,27 @@ void GbaPpu::mark_framebuffer_latched() {
         native_latched_materialized_ = true;
     }
 #endif
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    // A restore or live resize may begin capture midway through a frame.
+    // Ask the caller for an owned complete snapshot instead of declaring a
+    // partial raster (or a framebuffer with an obsolete stride) complete.
+    has_latched_fb_ = native_latched_ != nullptr || !rasterization_enabled_;
+#else
     has_latched_fb_ = true;
+#endif
     if (high_resolution_) high_resolution_->latch();
     if (presentation_) presentation_->frame_ready();
 }
 
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-namespace {
-void replay_native_rows(std::span<const GbaNativeDrawFrame::Line> lines, uint8_t* rgb) {
-    if (lines.empty()) return;
-    if (!lines.front().memory.reset) throw std::invalid_argument("missing owned native base");
-    std::array<uint8_t,GbaDrawMemory::kVramBytes> vram{};
-    uint64_t sequence = 0;
-    for (unsigned y=0; y<lines.size(); ++y) {
-        const auto& line = lines[y];
-        if (!GbaDrawMemory::apply(line.memory,vram,sequence))
-            throw std::invalid_argument("invalid owned native memory transaction");
-        render_scanline_impl<false,true>(rgb,y,line.dispcnt,line.io.data(),
-            vram.data(),line.oam.data(),line.palette.data(),GbaPpu::kScreenWidth,GbaPpu::kScreenHeight);
-    }
-}
-}
 std::vector<uint8_t> GbaPpu::render_native_draw_frame(const GbaNativeDrawFrame& frame) {
-    if(frame.lines().size()!=kLinesVisible || !frame.lines().front().memory.reset)
-        throw std::invalid_argument("incomplete owned native frame");
-    std::vector<uint8_t> rgb(kFramebufferBytes);
-    replay_native_rows(frame.lines(),rgb.data());
-    return rgb;
+    return render_native_cpu(frame);
 }
 void GbaPpu::materialize_native_latch() const {
     if (!native_latched_ || native_latched_materialized_) return;
     std::vector<uint8_t> pixels;
     if (!native_pixel_reader_ || !native_pixel_reader_(native_latched_, pixels) ||
-        pixels.size() != kFramebufferBytes)
+        pixels.size() != size_t(native_latched_->width())*native_latched_->height()*3)
         pixels = render_native_draw_frame(*native_latched_);
     auto& self = const_cast<GbaPpu&>(*this); // Logical cache, no simulation mutation.
     std::copy(pixels.begin(),pixels.end(),self.latched_fb_.begin());
@@ -3244,9 +3406,16 @@ void GbaPpu::materialize_native_work() const {
         if (native_work_base_ != native_latched_)
             throw std::logic_error("native work base outlived its frame");
         materialize_native_latch();
-        std::copy_n(latched_fb_.begin(),kFramebufferBytes,self.work_fb_.begin());
+        std::copy_n(latched_fb_.begin(),render_bytes(),self.work_fb_.begin());
     }
-    replay_native_rows(native_builder_.lines(),self.work_fb_.data());
+    if(!native_builder_.lines().empty()) {
+        const auto frame=native_builder_.snapshot();
+        const auto pixels=render_native_cpu(*frame);
+        for(const auto& line:frame->lines()) {
+            const auto offset=size_t(line.native_y+int(frame->geometry().top))*frame->width()*3;
+            std::copy_n(pixels.data()+offset,size_t(frame->width())*3,self.work_fb_.data()+offset);
+        }
+    }
     native_work_dirty_ = false;
 }
 void GbaPpu::materialize_native_pixels() const {
@@ -3294,6 +3463,11 @@ void GbaPpu::set_internal_resolution(unsigned scale, HighResolutionAffineProvide
         throw std::invalid_argument("internal resolution must be from 1 through 64");
     high_resolution_provider_ = provider;
     if (scale == internal_resolution()) return;
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    materialize_native_pixels();
+    invalidate_native_draw();
+    has_latched_fb_=false;
+#endif
     if (scale == 1) high_resolution_.reset();
     else {
         high_resolution_ = std::make_unique<GbaHighResolutionFrame>(scale);

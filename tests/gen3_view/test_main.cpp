@@ -51,14 +51,14 @@ struct Fixture {
         dword(0x08000110,0x08000300);dword(0x08000114,0x08000320);
         word(0x08000118,0x0304); // FRLG 4x3 authored border
         for(int i=0;i<12;++i)word(0x08000200+i*2,i+1);
-        const unsigned primary=p.frlg?640:512;
+        const unsigned primary=p.map_layout.primary_metatiles;
         for(unsigned n=0;n<1024;++n) {
             const unsigned set=n>=primary, index=set?n-primary:n;
             const unsigned tiles=0x08001000+set*0x3000, attrs=0x08008000+set*0x1000;
             dword(0x0800030C+set*32,tiles);
-            dword(0x08000300+set*32+(p.frlg?20:16),attrs);
+            dword(0x08000300+set*32+p.map_layout.attributes,attrs);
             for(unsigned q=0;q<8;++q)word(tiles+index*16+q*2,(n*8+q)%1000+1);
-            if(p.frlg)dword(attrs+index*4,(n%3)<<29);else word(attrs+index*2,(n%3)<<12);
+            if(p.map_layout.attribute_bytes==4)dword(attrs+index*4,(n%3)<<p.map_layout.layer_shift);else word(attrs+index*2,(n%3)<<p.map_layout.layer_shift);
         }
         dword(p.backup_map,64);dword(p.backup_map+4,64);dword(p.backup_map+8,0x02000000);
         for(int y=0;y<64;++y)for(int x=0;x<64;++x)word(0x02000000+(y*64+x)*2,id(x,y));
@@ -142,7 +142,7 @@ int main() {
     check(row && row[-4-left].color==31,"live margin NPC missing");
     f.dword(f.p.sprites+24,0x08000C00);spr[66]=0x40;
     f.word(0x08000C00,1);f.dword(0x08000C04,0x08000C20);
-    if(f.p.frlg) { f.word(0x08000C20,0xFC00);f.word(0x08000C22,0x8000); }
+    if(f.p.subsprite_stride==4) { f.word(0x08000C20,0xFC00);f.word(0x08000C22,0x8000); }
     else { f.word(0x08000C20,0);f.word(0x08000C22,0xFFFC);f.word(0x08000C24,0x8000); }
     f.oa[0]=16;f.oa[5]=0x28;
     check(objects.prepare(f.memory(),field,569) && objects.verified_parts()==1,"family subsprite coordinate layout failed");
@@ -173,7 +173,7 @@ int main() {
 
     // Move the live Start menu and dialogue frames using each family's UI.
     obj[0]=0;gen3::UiView ui;
-    if(f.p.frlg) {
+    if(f.p.windows) {
         auto* w=const_cast<std::uint8_t*>(f.memory().bytes(f.p.windows,12));
         w[0]=0;w[1]=22;w[2]=1;w[3]=7;w[4]=12;w[5]=14;
         f.word(f.p.windows+6,200);f.dword(f.p.windows+8,0x02010000);
@@ -189,7 +189,7 @@ int main() {
     int sx=0,sy=0;
     check(ui.sample(0,180+165,16,&sx,&sy)==1 && sx==180 && sy==16,"Start menu not anchored at right edge");
     check(ui.sample(0,180,16,&sx,&sy)==-1,"original UI rectangle not removed");
-    if(!f.p.frlg) {
+    if(!f.p.windows) {
         std::fill(f.vr.begin(),f.vr.begin()+0x800,0);
         f.word(f.p.dialogue_frame,300);
         f.tile(0,0,14,301);f.tile(0,29,14,306);f.tile(0,0,19,0x800|301);f.tile(0,29,19,0x800|306);

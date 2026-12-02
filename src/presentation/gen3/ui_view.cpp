@@ -1,4 +1,5 @@
 #include "ui_view.h"
+#include <stdexcept>
 #include <algorithm>
 #include "gba_ppu.h"
 #include "gba_ui_layers.h"
@@ -22,8 +23,8 @@ void UiView::prepare(const ViewMemory& m, const FieldView& field, int width, int
     const int scroll_x = signed_scroll(u16(m.io + 0x10));
     const int scroll_y = signed_scroll(u16(m.io + 0x12));
     const unsigned screen = ((cnt >> 8) & 31) * 0x800;
-    if (!m.profile->frlg) {
-        // Ruby/Sapphire draw directly into BG0. Recognize complete published
+    if (!m.profile->windows) {
+        // Direct tile-frame layouts draw into BG0. Recognize complete published
         // frame borders, then move their live pixels (text and cursors included).
         const auto tile = [&](int x, int y) { return u16(m.vram + screen + (y*32+x)*2); };
         const auto add = [&](int x, int y, int w, int h) {
@@ -158,9 +159,10 @@ void UiView::compose(const ViewMemory& m, unsigned cnt) {
         composed_ = true;
         return;
     }
+    throw std::runtime_error("Native UI snapshot was rejected");
     }
-#endif
-    // R/S uses normal and OBJ-window sprites for the outline cursor. Sample
+#else
+    // Normal and OBJ-window sprites form the outline cursor. Sample
     // the faithful native compositor so both sprites and their stencil move
     // with the live window, including in portrait. Only host buffers change.
     auto ppu = std::make_unique<gba::GbaPpu>();
@@ -194,6 +196,7 @@ void UiView::compose(const ViewMemory& m, unsigned cnt) {
         opaque_[y*240+x]=offset<0x10000 && ((m.vram[offset]>>((px&1)*4))&15)!=0;
     }
     composed_=true;
+#endif
 }
 
 int UiView::pixel(int x,int y,std::uint16_t* color) const {

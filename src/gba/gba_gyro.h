@@ -16,7 +16,8 @@ namespace gba {
 
 class GbaGyro final : public GpioDevice {
 public:
-    void configure(const uint8_t* rom, std::size_t len);
+    // Cartridge capability is declared by title data, never inferred here.
+    void configure(bool enabled);
 
     bool gpio_active() const override { return active_; }
     void gpio_write(uint8_t pins) override;

@@ -227,6 +227,10 @@ extern GBARECOMP_TAIL_ARG_TLS uint32_t g_runtime_tail_arg;
 // The byte view is observational: no bus read, open-bus update or cycle charge.
 typedef const uint8_t* (*RuntimeRamCodeView)(uint32_t address, uint32_t size);
 extern RuntimeRamCodeView g_runtime_ram_code_view;
+// Shared SDK service interception precedes generic byte-verified RAM bodies.
+// A declined service continues through compiled guest coverage unchanged.
+typedef int (*RuntimeMp2kDispatchHook)(uint32_t pc, int thumb);
+extern RuntimeMp2kDispatchHook g_runtime_mp2k_dispatch_hook;
 // A runtime owner may publish stable ordinary-RAM backing under its exact
 // observational callback. A generated activation borrows these pointers, but
 // checks the current binding and live instruction bytes on every use. Custom

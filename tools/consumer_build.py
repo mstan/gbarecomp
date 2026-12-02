@@ -5,7 +5,7 @@ import hashlib
 import json
 import os
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shutil
 import subprocess
 import sys
@@ -30,23 +30,44 @@ def verify(path, expected):
         raise ValueError(f"Input SHA-1 mismatch: {path}")
 
 
-def stage_runtime_files(root, destination, meta):
-    """Stage explicitly declared, title-owned runtime data without a private pipeline."""
-    files = meta.get("runtime_files", [])
-    if not isinstance(files, list):
-        raise ValueError("runtime_files must be a list of title-relative paths")
-    for value in files:
-        if not isinstance(value, str) or Path(value).is_absolute() or ".." in Path(value).parts:
-            raise ValueError("runtime_files entries must stay inside the title repository")
-        source = (root / value).resolve()
-        if not source.is_relative_to(root) or not source.exists():
-            raise ValueError(f"Missing title runtime input: {value}")
-        target = destination / value
+def stage_relative_files(root, destination, files, label):
+    """Copy declared files/directories while keeping both ends within their roots."""
+    root, destination = root.resolve(), destination.resolve()
+    for source_value, target_value in files.items():
+        relative = []
+        for value in (source_value, target_value):
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"{label} paths must be nonempty relative paths")
+            path = Path(value.replace("\\", "/"))
+            if path.is_absolute() or PureWindowsPath(value).drive or path == Path(".") or ".." in path.parts:
+                raise ValueError(f"{label} paths must stay within their source and destination roots")
+            relative.append(path)
+        source = root / relative[0]
+        target = destination / relative[1]
+        def linked(path):
+            return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+        if (linked(source) or not source.resolve().is_relative_to(root) or
+                not target.resolve().is_relative_to(destination)):
+            raise ValueError(f"{label} paths must stay within their source and destination roots")
+        if not source.exists():
+            raise ValueError(f"Missing {label} input: {source_value}")
         if source.is_dir():
+            if target.resolve().is_relative_to(source.resolve()):
+                raise ValueError(f"{label} cannot copy a directory into itself: {source_value}")
+            if any(linked(path) for path in source.rglob("*")):
+                raise ValueError(f"{label} directories must not contain symbolic links: {source_value}")
             shutil.copytree(source, target, dirs_exist_ok=True)
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
+
+
+def stage_runtime_files(root, destination, meta):
+    """Stage explicitly declared, title-owned runtime data without a private pipeline."""
+    files = meta.get("runtime_files", [])
+    if not isinstance(files, list) or any(not isinstance(value, str) for value in files):
+        raise ValueError("runtime_files must be a list of title-relative paths")
+    stage_relative_files(root, destination, {value: value for value in files}, "runtime_files")
 
 
 def pinned_source(root, module, path, staged=False):
@@ -74,21 +95,21 @@ def pinned_source(root, module, path, staged=False):
 def generation_inputs(variant, supplied):
     wanted = variant.get("generation_inputs", {})
     if not isinstance(wanted, dict):
-        raise ValueError("generation_inputs must map script argument names to input keys")
-    if any(not isinstance(key, str) or not key for key in wanted.values()):
-        raise ValueError("generation_inputs values must be nonempty input keys")
-    if supplied.keys() - set(wanted.values()):
-        raise ValueError("Unknown generation input: " + ", ".join(sorted(supplied.keys() - set(wanted.values()))))
+        raise ValueError("generation_inputs must map input keys to CMake cache variable names")
+    if supplied.keys() - wanted.keys():
+        raise ValueError("Unknown generation input: " + ", ".join(sorted(supplied.keys() - wanted.keys())))
     result = []
-    for flag, key in wanted.items():
-        if not isinstance(flag, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", flag):
-            raise ValueError("Invalid generation input argument name")
+    for key, variable in wanted.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", key):
+            raise ValueError("Invalid generation input key")
+        if not isinstance(variable, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable):
+            raise ValueError("Invalid generation input CMake cache variable")
         if key not in supplied:
             raise ValueError(f"Missing required generation input: --generation-input {key}=<path>")
         path = Path(supplied[key]).resolve()
         if not path.is_file():
             raise ValueError(f"Missing generation input {key}: {path}")
-        result += ["--" + flag, path]
+        result.append(f"-D{variable}:FILEPATH={path.as_posix()}")
     return result
 
 
@@ -96,12 +117,10 @@ def commands(root, meta, args):
     variant = meta["variants"][args.variant]
     target = variant.get("target", meta["target"])
     build = args.build_dir.resolve()
-    generated_relative = Path(variant.get("generated", "generated"))
-    if not args.generated_dir and (generated_relative.is_absolute() or ".." in generated_relative.parts):
-        raise ValueError("Variant generated directory must be relative to the build directory")
-    generated = (args.generated_dir or build / generated_relative).resolve()
+    generated = build / "generated" / target
+    if args.generated_dir and args.generated_dir.resolve() != generated:
+        raise ValueError(f"CMake now owns generation in {generated}; remove --generated-dir or use that exact path")
     engine, ui = args.engine.resolve(), args.ui.resolve()
-    producer = args.producer or build / "tools" / ("gba_recompile.exe" if os.name == "nt" else "gba_recompile")
     extra_inputs = generation_inputs(variant, args.generation_inputs)
     script = variant.get("generation_script")
     if script:
@@ -113,8 +132,6 @@ def commands(root, meta, args):
         tracked = subprocess.run(tracking, cwd=root, capture_output=True, text=True)
         if tracked.returncode or not tracked.stdout.strip():
             raise ValueError("generation_script must be tracked in the selected title source: " + relative)
-    elif extra_inputs:
-        raise ValueError("generation_inputs require a title generation_script")
     common = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DGBARECOMP_BUILD_ORACLE=OFF",
               f"-DGBARECOMP_BUILD_PROFILE={args.profile}",
               "-DGBARECOMP_EXECUTION_PROFILE=hle", *HLE_FLAGS]
@@ -125,31 +142,17 @@ def commands(root, meta, args):
                    f"-DCMAKE_MAKE_PROGRAM={(prefix/'bin/ninja.exe').as_posix()}",
                    f"-DSDL2_INCLUDE_DIR={(prefix/'include/SDL2').as_posix()}",
                    f"-DSDL2_LIBRARY={(prefix/'lib/libSDL2.dll.a').as_posix()}"]
-    plan = []
-    if not args.producer:
-        plan += [[args.cmake, "-S", engine, "-B", build / "tools", *common],
-                 [args.cmake, "--build", build / "tools", "--target", "gba_recompile", "--parallel", args.jobs]]
-    if not args.skip_regen or not (generated / "dispatch_table.cpp").is_file():
-        if script:
-            plan.append([sys.executable, script, "--compiler", producer,
-                         "--rom", args.rom.resolve(), "--out", generated, *extra_inputs])
-        else:
-            command = [producer, "--rom", args.rom.resolve(), "--config", root / variant["config"]]
-            for overlay in variant.get("config_overlays", []):
-                command += ["--config", root / overlay]
-            for key, flag in (("symbols", "--symbols"), ("data_symbols", "--data-symbols")):
-                if variant.get(key):
-                    command += [flag, root / variant[key]]
-            plan.append([*command, "--out", generated, "--max-functions", "65536"])
-    plan.append([producer, "--bios", args.bios.resolve(), "--config", engine / "bios/gba_bios.toml",
-                 "--out", build / "generated-bios", "--max-functions", "4096"])
     flags = [f"-DGBARECOMP_ROOT={engine.as_posix()}", f"-DRECOMP_UI_ROOT={ui.as_posix()}",
-             f"-DGBARECOMP_RUNTIME_UI_ROOT={ui.as_posix()}", f"-DGBA_GAME_GENERATED_ROOT={generated.as_posix()}",
-             f"-DGBARECOMP_GENERATED_BIOS_DIR={(build/'generated-bios').as_posix()}",
-             "-DRECOMP_UI_ENABLE_MODS=ON"]
+             f"-DGBARECOMP_RUNTIME_UI_ROOT={ui.as_posix()}",
+             f"-DGBARECOMP_ROM={args.rom.resolve().as_posix()}",
+             f"-DGBARECOMP_BIOS={args.bios.resolve().as_posix()}",
+             f"-DGBA_GAME_VARIANT={args.variant}", f"-DGBARECOMP_BUILD_JOBS={args.jobs}",
+             f"-DPython3_EXECUTABLE={sys.executable}", "-DRECOMP_UI_ENABLE_MODS=ON", *extra_inputs]
+    if args.producer:
+        if not args.producer.is_file():
+            raise ValueError(f"Missing recompiler: {args.producer}")
+        flags.append(f"-DGBARECOMP_RECOMPILER={args.producer.resolve().as_posix()}")
     flags += [f"-D{key}={value}" for key, value in variant.get("cmake", {}).items()]
-    if variant.get("target"):
-        flags.append(f"-DGBA_GAME_VARIANT={args.variant}")
     if args.version:
         flags.append(f"-DGBARECOMP_GAME_VERSION={args.version}")
     flags += args.cmake_arg
@@ -166,7 +169,7 @@ def commands(root, meta, args):
                 raise ValueError("--staged-pins cannot override the quick build profile")
             if separator and key in source_paths and Path(value).resolve() != source_paths[key]:
                 raise ValueError(f"--staged-pins cannot override the verified {key}")
-    plan.append([args.cmake, "-S", root, "-B", build, *common, *flags])
+    plan = [[args.cmake, "-S", root, "-B", build, *common, *flags]]
     if args.package:
         plan.append([sys.executable, Path(__file__).with_name("require_release.py"),
                      "--build-dir", build])
@@ -186,12 +189,14 @@ def main(argv=None):
     parser.add_argument("--ui", type=Path)
     parser.add_argument("--producer", type=Path, help="Reuse a recompiler built from the pinned engine")
     parser.add_argument("--build-dir", type=Path)
-    parser.add_argument("--generated-dir", type=Path)
+    parser.add_argument("--generated-dir", type=Path,
+                        help="Compatibility option: only <build>/generated/<target> is supported")
     parser.add_argument("--variant")
     parser.add_argument("--usa", action="store_true", help="Compatibility alias for --variant usa")
-    parser.add_argument("--skip-regen", action="store_true")
+    parser.add_argument("--skip-regen", action="store_true",
+                        help="Compatibility no-op: CMake's content cache reuses unchanged generation")
     parser.add_argument("--generation-input", action="append", default=[], metavar="KEY=PATH",
-                        help="Explicit input for the variant's title-owned derivation script")
+                        help="Explicit input mapped to a CMake cache variable by title metadata")
     parser.add_argument("--staged-pins", action="store_true",
                         help="Quick preview only: validate clean engine/UI sources against index gitlinks")
     parser.add_argument("--package", action="store_true")

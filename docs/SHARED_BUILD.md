@@ -6,6 +6,21 @@ The engine owns native generation, launcher linkage, runtime dependencies,
 mod catalog staging and compiler policy. Generated code stays in the build
 tree. The original cartridge image is read and hash-checked, never modified.
 
+Each title supplies `gbarecomp::game_entry()` from `game_entry.h`. Its
+`configure(RunOptions&, bool mobile)` callback declares identity, capabilities
+and title hook bodies. An optional `prepare_arguments` adapter handles only
+title-specific arguments, returning -1 to continue or an exit code. Shared
+`game_main.cpp` owns process/mobile setup, config selection, netplay arguments,
+launcher preboot, runtime lifetime, `main` and `SDL_main`. Titles do not supply
+their own launcher or process entry point. `--version` uses the shared version;
+an explicit `GBARECOMP_GAME_VERSION` overrides the project's version.
+
+`CONFIG` names the original-input generation configuration. Optional
+`RUNTIME_CONFIG` selects a different staged runtime path, including existing
+mobile layouts. `GBARECOMP_GENERATED_DIR` is a target property naming generated
+sources; custom data recipes may declare `GENERATOR_SCRIPT`, `GENERATOR_ARGS`,
+`GENERATOR_DEPENDS` and relative `EXTRA_GENERATED_DIRS`.
+
 From a recursive title checkout, with Python 3.11 or newer and CMake/Ninja:
 
 ```sh
@@ -26,6 +41,7 @@ are keyed by engine checkout path because CMake binds each tree to its sources.
 `--jobs` limits compilation parallelism. Incremental builds retain native
 generation when the compiler, original image and declared inputs are unchanged.
 Cross builds supply `GBARECOMP_RECOMPILER` naming a runnable host compiler.
+Repeat `--cmake-arg=-DNAME=VALUE` to pass title-declared CMake settings.
 The shared Android Gradle shell forwards `-PgbaRom=<original-image>`,
 `-PgbaBios=<optional-bios>` and `-PgbaRecompiler=<host-gba_recompile>` to
 the same CMake generator. The corresponding `GBARECOMP_ROM`,
@@ -46,23 +62,41 @@ link the counted interpreter fallback; a dispatch miss continues through it.
 Startup and exit logs name the selected profiles; the exit path audit reports
 the paths and fallback work that actually ran.
 
-The existing scanline compositor remains identified in the path audit.
-The three picture backends, including native draw jobs with HD and widescreen,
-are separate renderer work; this build change does not claim to provide them.
+The default picture backend is `native-gpu`, with portable native CPU fallback
+when the GPU cannot consume a frame. `GBARECOMP_PICTURE_BACKEND=native-cpu`
+selects the same owned frames on the CPU. Both consume captured geometry,
+hardware primitives and title presentation policy, including supported HD and
+widescreen. The old scanline compositor belongs only to the named `lle`
+execution profile. Logs report actual GPU/CPU presentations and fallback.
+
+The producer derives supported native sound-driver bindings from original
+cartridge code and declared relocations. The shared SDK adapter handles the
+supported mono and stereo PCM families. Changed/unknown code, unsupported
+channel formats and unsafe device windows remain explicitly counted guest
+coverage, never reported as successful native synthesis. Per-machine exit
+reports distinguish native calls and each guest reason.
 
 During engine integration, `--engine` and `--ui` explicitly select preview
 checkouts. Final title pins must name merged default-branch commits.
 
-## Existing title declarations
+## Title metadata
 
-Titles retaining their existing CMake declaration use the same engine's
-`tools/consumer_build.py` with a data-only `release.json`. Each variant names
-its original ROM hash, config and generated directory; `target` may override
-the manifest's default target. The generated directory is relative to the build
-tree; `--generated-dir` explicitly selects another output directory. The selected target variant is passed as
-`GBA_GAME_VARIANT`, and `GBA_GAME_GENERATED_ROOT` selects build-tree output.
+`tools/consumer_build.py` validates committed engine/UI pins and the original
+image hashes using a data-only `release.json`, then configures and builds the
+title through `gbarecomp_add_game`. Each variant names its original ROM hash
+and runtime config; `target` may override the manifest's default target.
+The selected variant is passed as `GBA_GAME_VARIANT`. CMake owns generation
+under `<build>/generated/<target>` and the host compiler bootstrap. A supplied
+`--producer` becomes `GBARECOMP_RECOMPILER`. The compatibility `--generated-dir`
+option accepts only that canonical directory; remove older custom paths.
+`--skip-regen` is a compatibility no-op: CMake's content cache reuses unchanged
+generation without bypassing changed inputs.
 An optional `runtime_files` list stages declared title-relative files or
 directories into the build and package with their paths preserved.
+For generated runtime data, `build_runtime_files` maps build-relative sources
+to package-relative destinations, for example
+`{"licenses/restoration":"licenses/restoration"}`. Both files and directories
+are supported; paths cannot escape either root or contain symbolic links.
 
 For a quick pre-commit check, stage the engine/UI gitlinks and use
 `--staged-pins --engine <checkout> --ui <checkout>`. Both sources must be clean
@@ -71,12 +105,15 @@ the release profile, and rechecks the configured quick profile before building.
 Normal builds and packaging use the committed HEAD pins.
 
 An optional variant `generation_script` names a tracked title-owned Python
-derivation script. The engine invokes it with `--compiler`, `--rom` (the
-unmodified original) and `--out`. `generation_inputs` maps script flags to
-explicit input keys; for example `{"ips":"definitive14_ips"}` requires
-`--generation-input definitive14_ips=<path>` and supplies `--ips <path>`.
-The script owns only the title-specific derivation; the build pipeline remains
-in the engine. Missing or unknown inputs fail before compilation.
+derivation script for source validation. The title declares that same script
+with CMake's `GENERATOR_SCRIPT`, plus `GENERATOR_ARGS` and `GENERATOR_DEPENDS`.
+CMake invokes it with `--compiler`, `--rom` (the unmodified original) and
+`--out`. `generation_inputs` maps explicit input keys to CMake cache variables;
+for example `{"definitive14_ips":"MINISH_DEFINITIVE14_IPS"}` requires
+`--generation-input definitive14_ips=<path>` and supplies that absolute path
+as `MINISH_DEFINITIVE14_IPS:FILEPATH`. This mapping also supports other
+title-owned input recipes declared in CMake. Missing or unknown inputs fail
+before configuration. The script owns only title-specific derivation.
 
 `--package` selects the release profile unless a profile was explicitly given;
 an explicit quick profile is refused. `--version` overrides the manifest's
@@ -85,3 +122,10 @@ Packagers call `tools/require_release.py --build-dir <build>` before copying
 artifacts. This validates release/HLE/rings-off/Release from CMake's cache.
 The same tool's `--qa-stop` and `--lle` modes validate named qualification and
 interpreter-reference builds; legacy strict environment switches do nothing.
+
+The shared packager stages an enabled HQx runtime module with its complete
+corresponding source and notices. Windows packages use the existing pinned
+TinyCC 0.9.27 recipe for the complete overlay compiler and headers. Packaging
+caches remain in the build tree. Linux AppImages accept committed PNG or SVG
+icons, or the supported filled-path Android vector XML used by an existing
+title; the shared packager performs that existing XML-to-PNG conversion.

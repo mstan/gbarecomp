@@ -217,14 +217,11 @@ void test_in_range() {
     check_true(T, "0xCA out of range", !gba::GpioPort::in_range(0xCA));
 }
 
-void test_warioware_gyro() {
-    const char* T = "warioware_gyro";
-    uint8_t rom[0xC0] = {};
-    std::memcpy(rom + 0xAC, "RZWE", 4);
-
+void test_cartridge_gyro() {
+    const char* T = "cartridge_gyro";
     gba::GbaGyro gyro;
-    gyro.configure(rom, sizeof(rom));
-    check_true(T, "RZWE activates the cartridge gyro", gyro.active());
+    gyro.configure(true);
+    check_true(T, "declared cartridge capability activates gyro", gyro.active());
 
     gba::GpioPort port;
     port.attach(&gyro);
@@ -250,9 +247,8 @@ void test_warioware_gyro() {
     port.write(gba::GpioPort::kData, 0x00);
     check_true(T, "clearing pin 3 disables rumble", !gyro.rumble_on());
 
-    std::memcpy(rom + 0xAC, "BPEE", 4);
-    gyro.configure(rom, sizeof(rom));
-    check_true(T, "unrelated cartridge leaves gyro inactive", !gyro.active());
+    gyro.configure(false);
+    check_true(T, "absent cartridge capability leaves gyro inactive", !gyro.active());
 }
 
 }  // namespace
@@ -265,7 +261,7 @@ int main() {
     test_driven_levels_are_latched();
     test_attach_is_idempotent();
     test_in_range();
-    test_warioware_gyro();
+    test_cartridge_gyro();
 
     if (failures) {
         std::printf("gpio_tests: %d failure(s)\n", failures);

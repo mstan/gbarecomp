@@ -73,6 +73,7 @@
 #include "thumb_decode.h"
 #include "arm_ir.h"
 #include "sha1.h"
+#include "mp2k_native.h"
 
 using gbarecomp::Config;
 using gbarecomp::CpuMode;
@@ -666,7 +667,8 @@ void write_header(const std::string& dir,
 void write_dispatch_table(const std::string& dir,
                            const std::vector<Function>& funcs,
                            const std::vector<gbarecomp::RamCodeTemplate>& ram_templates,
-    const OutputNames& names, uint32_t image_base, std::size_t image_size) {
+    const OutputNames& names, uint32_t image_base, std::size_t image_size,
+    const uint8_t* image) {
     std::string path = dir + "/" + names.dispatch;
     std::string temp = path + ".tmp";
     std::FILE* f = std::fopen(temp.c_str(), "wb");
@@ -697,6 +699,34 @@ void write_dispatch_table(const std::string& dir,
         "extern \"C\" const unsigned %s = %zu;\n",
         names.table_len_symbol.c_str(), entries.size());
     const bool cartridge = names.table_symbol.find("kBiosDispatchTable") == std::string::npos;
+    std::vector<gba::Mp2kNativeBinding> mp2k;
+    if (cartridge) {
+        for (const auto& fn : funcs) {
+            const uint32_t source = fn.source_addr ? fn.source_addr : fn.addr;
+            if (fn.mode != CpuMode::Thumb || source < image_base ||
+                    uint64_t(source - image_base) >= image_size) continue;
+            const uint32_t offset = source - image_base;
+            const std::span<const uint8_t> code(image + offset, image_size - offset);
+            if (!gba::mp2k_native_entry_signature(code)) continue;
+            const auto family = gba::mp2k_native_classify(code);
+            mp2k.push_back({fn.addr, offset, gba::mp2k_native_code_size(family), family});
+        }
+        std::fprintf(f, "\n#include \"mp2k_native.h\"\nnamespace {\nconst gba::Mp2kNativeBinding mp2k_bindings[] = {\n");
+        for (const auto& binding : mp2k)
+            std::fprintf(f, "{0x%08Xu, %uu, %uu, gba::Mp2kNativeFamily::%s, 0,5,8,4,24,20,28,64},\n",
+                binding.entry_pc, binding.rom_offset, binding.guard_size,
+                binding.family == gba::Mp2kNativeFamily::Mono ? "Mono" :
+                binding.family == gba::Mp2kNativeFamily::Stereo ? "Stereo" : "Unknown");
+        if (mp2k.empty()) std::fprintf(f, "{},\n");
+        std::fprintf(f, "};\n");
+        if (names.table_symbol == "kDispatchTable")
+            std::fprintf(f, "struct RegisterMp2k { RegisterMp2k() { runtime_register_native_mp2k_bindings(mp2k_bindings, %zuu); } } register_mp2k;\n", mp2k.size());
+        std::fprintf(f, "} // namespace\n");
+        std::printf("==> MP2K service bindings: %zu (%zu supported PCM, remainder counted guest coverage)\n",
+            mp2k.size(), static_cast<std::size_t>(std::count_if(mp2k.begin(), mp2k.end(), [](const auto& b) {
+                return b.family != gba::Mp2kNativeFamily::Unknown;
+            })));
+    }
     if (cartridge) {
         // Mirror every source span scanned by the emitter, including the
         // predecessor used to recognize split epilogues. Separately owned
@@ -734,6 +764,9 @@ void write_dispatch_table(const std::string& dir,
             ranges.emplace_back(source - image_base,
                                 uint32_t(source - image_base + t.bytes.size()));
         }
+        for (const auto& binding : mp2k)
+            if (binding.guard_size)
+                ranges.emplace_back(binding.rom_offset, binding.rom_offset + binding.guard_size);
         std::sort(ranges.begin(), ranges.end());
         std::vector<std::pair<uint32_t, uint32_t>> merged;
         for (auto range : ranges) {
@@ -809,9 +842,9 @@ void write_dispatch_table(const std::string& dir,
             std::fprintf(f,
                 "};\n} // namespace\n"
                 "extern \"C\" const RuntimeNativeProgram %skNativeProgram = {\n"
-                "%s, %s, ram_templates, %zuu, ram_entries, %zuu, &image_dependencies};\n",
+                "%s, %s, ram_templates, %zuu, ram_entries, %zuu, &image_dependencies, mp2k_bindings, %zuu};\n",
                 prefix.c_str(), names.table_symbol.c_str(),
-                names.table_len_symbol.c_str(), ram_templates.size(), ram_entries.size());
+                names.table_len_symbol.c_str(), ram_templates.size(), ram_entries.size(), mp2k.size());
         }
     }
     if (ram_templates.empty() && names.table_symbol != "kDispatchTable" &&
@@ -819,8 +852,8 @@ void write_dispatch_table(const std::string& dir,
         const auto prefix = names.table_symbol.substr(0,
             names.table_symbol.size() - std::string("kDispatchTable").size());
         std::fprintf(f, "extern \"C\" const RuntimeNativeProgram %skNativeProgram = {"
-            "%s, %s, nullptr, 0, nullptr, 0, &image_dependencies};\n", prefix.c_str(),
-            names.table_symbol.c_str(), names.table_len_symbol.c_str());
+            "%s, %s, nullptr, 0, nullptr, 0, &image_dependencies, mp2k_bindings, %zuu};\n", prefix.c_str(),
+            names.table_symbol.c_str(), names.table_len_symbol.c_str(), mp2k.size());
     }
     std::fclose(f);
     commit_generated_file(temp, path);
@@ -1779,7 +1812,7 @@ int main(int argc, char** argv) {
                    ? nullptr : &alu_immediate_override_pcs,
                mod_function_hook_keys.empty()
                    ? nullptr : &mod_function_hook_keys,cli.native_regions,cli.block_cpu_timing);
-    write_dispatch_table(cli.out_dir, emit_funcs, ram_templates, names, effective_rom_base, rom.size());
+    write_dispatch_table(cli.out_dir, emit_funcs, ram_templates, names, effective_rom_base, rom.size(), rom.data());
     std::printf("==> wrote %s/{%s, %s%s, %s}\n",
                 cli.out_dir.c_str(),
                 names.header.c_str(),

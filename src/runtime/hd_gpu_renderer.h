@@ -21,7 +21,7 @@ public:
                         const runtime::ColorLut*);
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
     SDL_Texture* render_native(const gba::GbaNativeDrawFrame&,
-                               const runtime::ColorLut*);
+                               const runtime::ColorLut*, unsigned scale_override = 0);
     SDL_Texture* native_display(const runtime::ColorLut*);
     bool readback_native(std::vector<uint8_t>& rgb);
 #endif

@@ -29,7 +29,7 @@ struct Map {
     bool layout_at(std::uint32_t header, ConnectedLayout& out) const {
         if (!m.bytes(header, 16)) return false;
         const auto layout = m.u32(header);
-        if (!m.bytes(layout, m.profile->frlg ? 28 : 24)) return false;
+        if (!m.bytes(layout, m.profile->map_layout.bytes)) return false;
         const int w = static_cast<int>(m.u32(layout));
         const int h = static_cast<int>(m.u32(layout + 4));
         const auto data = m.u32(layout + 12);
@@ -93,13 +93,13 @@ struct Map {
 
     bool load() {
         const auto layout = m.u32(m.profile->map_header);
-        if (!m.bytes(layout, m.profile->frlg ? 28 : 24)) return false;
+        if (!m.bytes(layout, m.profile->map_layout.bytes)) return false;
         width = static_cast<int>(m.u32(m.profile->backup_map));
         height = static_cast<int>(m.u32(m.profile->backup_map + 4));
         data = m.u32(m.profile->backup_map + 8);
         border = m.u32(layout + 8);
-        if (m.profile->frlg) {
-            const auto* dims = m.bytes(layout + 24, 2);
+        if (m.profile->map_layout.border_dimensions) {
+            const auto* dims = m.bytes(layout + m.profile->map_layout.border_dimensions, 2);
             if (!dims || !dims[0] || !dims[1] || dims[0] > 32 || dims[1] > 32) return false;
             border_width = dims[0]; border_height = dims[1];
         }
@@ -110,7 +110,7 @@ struct Map {
             const auto tileset = m.u32(layout + 16 + i * 4);
             if (!m.bytes(tileset, 24)) return false;
             metatiles[i] = m.u32(tileset + 12);
-            attributes[i] = m.u32(tileset + (m.profile->frlg ? 20 : 16));
+            attributes[i] = m.u32(tileset + m.profile->map_layout.attributes);
             if (!m.bytes(metatiles[i], 16) || !m.bytes(attributes[i], 2))
                 return false;
         }
@@ -144,13 +144,13 @@ struct Map {
 
     bool entries(int tile_x, int tile_y, std::uint16_t out[3], bool extended = false) const {
         const unsigned id = metatile(floor2(tile_x), floor2(tile_y), extended);
-        const unsigned primary = m.profile->frlg ? 640 : 512;
+        const unsigned primary = m.profile->map_layout.primary_metatiles;
         const unsigned set = id >= primary, index = set ? id - primary : id;
         const auto tiles = metatiles[set] + index * 16;
-        const unsigned attr_size = m.profile->frlg ? 4 : 2;
+        const unsigned attr_size = m.profile->map_layout.attribute_bytes;
         const auto attr = attributes[set] + index * attr_size;
         if (!m.bytes(tiles, 16) || !m.bytes(attr, attr_size)) return false;
-        const unsigned layer = m.profile->frlg ? ((m.u32(attr) >> 29) & 3) : m.u16(attr) >> 12;
+        const unsigned layer = ((attr_size == 4 ? m.u32(attr) : m.u16(attr)) >> m.profile->map_layout.layer_shift) & m.profile->map_layout.layer_mask;
         const int quadrant = wrap(tile_x, 2) + 2 * wrap(tile_y, 2);
         const auto bottom = m.u16(tiles + quadrant * 2);
         const auto top = m.u16(tiles + 8 + quadrant * 2);
@@ -168,26 +168,29 @@ struct Map {
     // described by this ROM's door graphics table and palette assignments.
     bool door_entries(int tile_x, int tile_y, const std::uint16_t actual[3]) const {
         const auto& p = *m.profile;
-        // FRLG's buffer names are reversed, but their physical bindings are
-        // BG1=top, BG2=middle, BG3=bottom, just like Ruby/Sapphire/Emerald.
-        const int top_bg = 0, middle_bg = 1;
-        if (actual[top_bg] != 0 || (actual[middle_bg] & 0xFFF) != 0 ||
-            (actual[2] & 1023) < 1016 || !m.bytes(p.doors, p.door_count * 12)) return false;
+        // Physical background bindings are top, middle, bottom.
+        const unsigned first_tile = p.door_wide_type == 0xFF ? p.door_first_tile :
+            std::min(p.door_first_tile, p.door_wide_first_tile);
+        if (actual[0] != 0 || (actual[1] & 0xFFF) != 0 ||
+            (actual[2] & 1023) < first_tile || !m.bytes(p.doors, p.door_count * 12)) return false;
         const int mx = floor2(tile_x), my = floor2(tile_y);
-        for (int down = 0; down <= 1; ++down) {
-            const auto id = metatile(mx, my + down);
+        for (int down = 0; down <= 1; ++down) for (int across = 0; across <= 1; ++across) {
+            const auto id = metatile(mx - across, my + down);
             for (unsigned i = 0; i < p.door_count; ++i) {
                 const auto* gfx = m.bytes(p.doors + i * 12, 12);
                 if (!gfx || read16(gfx) != id) continue;
-                const bool tall = !p.frlg || gfx[3] == 1;
-                if (down && !tall) continue;
-                const int part = tall ? (1 - down) * 4 : 0;
+                const bool tall = p.door_tall_type == 0xFF || gfx[3] == p.door_tall_type;
+                const bool wide = p.door_wide_type != 0xFF && gfx[3] == p.door_wide_type;
+                if ((down && !tall) || (across && !wide)) continue;
+                const int palette_part = tall ? (1 - down) * 4 : 0;
+                const int part = palette_part + (wide ? across * 8 : 0);
                 const int q = wrap(tile_x, 2) + wrap(tile_y, 2) * 2;
                 const auto* palettes = m.bytes(m.u32(p.doors + i * 12 + 8), 12);
                 if (!palettes) continue;
-                std::uint16_t expected[3]{};
-                expected[middle_bg] = palettes[part + 4 + q] << 12;
-                expected[2] = (palettes[part + q] << 12) | (1016 + part + q);
+                const unsigned tile_base = wide ? p.door_wide_first_tile : p.door_first_tile;
+                const std::uint16_t expected[] = {0,
+                    static_cast<std::uint16_t>(palettes[palette_part + 4 + q] << 12),
+                    static_cast<std::uint16_t>((palettes[palette_part + q] << 12) | (tile_base + part + q))};
                 if (std::equal(expected, expected + 3, actual)) return true;
             }
         }
@@ -238,6 +241,11 @@ ViewStatus FieldView::prepare(const ViewMemory& m, int width, int height) {
     top_ = (height_ - 160) / 2;
     if (width_ == 240 && height_ == 160) return status_;
     if (!m.profile) return status_ = ViewStatus::Unsupported;
+    const auto& layout = m.profile->map_layout;
+    if ((layout.attribute_bytes != 2 && layout.attribute_bytes != 4) ||
+        layout.layer_shift >= layout.attribute_bytes * 8 ||
+        !layout.primary_metatiles || layout.primary_metatiles > 1024)
+        return status_ = ViewStatus::Unsupported;
     status_ = ViewStatus::NonField;
     if ((m.u32(m.profile->main + 4) & ~1u) != m.profile->overworld) return status_;
     status_ = ViewStatus::Unsupported;

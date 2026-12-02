@@ -66,6 +66,7 @@ struct RunOptions {
     // Title data: false while this title needs firmware services outside the
     // native catalog. HLE remains selected; a supplied image services the gaps.
     bool bios_free_supported = false;
+    bool cartridge_gyro = false;
     // Optional adapter installed by games that link gbarecomp_netplay.
     std::shared_ptr<GbaNetplayLaunch> netplay;
     const char*   builtin_game_name = nullptr;
@@ -154,6 +155,11 @@ struct RunOptions {
     // When true the player may freely reshape a window while SDL keeps the
     // native game image aspect-correct with letter/pillar boxing.
     bool freely_resizable_window = false;
+
+    // Presentation/audio requirements declared by the title, without modifying
+    // process environment shared with other launches.
+    bool present_in_place = true;
+    bool direct_audio = false;
 
     // Player-facing diagnostics. The counter reports actual presents per
     // second in the native window title; games may ship it enabled while
