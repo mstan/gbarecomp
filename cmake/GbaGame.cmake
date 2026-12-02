@@ -154,11 +154,5 @@ function(gbarecomp_add_game target)
             add_custom_command(TARGET ${target} POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_directory
                 "${CMAKE_CURRENT_SOURCE_DIR}/mods/preloaded" "$<TARGET_FILE_DIR:${target}>/mods" VERBATIM)
         endif()
-        # Self-healing uses a relocatable ABI header bundle, never a source path.
-        file(GLOB _abi_headers "${GBARECOMP_ROOT}/src/armv4t/*.h")
-        list(APPEND _abi_headers "${GBARECOMP_ROOT}/src/runtime/overlay_runtime_arm.h")
-        add_custom_command(TARGET ${target} POST_BUILD COMMAND "${CMAKE_COMMAND}" -E make_directory
-            "$<TARGET_FILE_DIR:${target}>/overlay_toolchain/include"
-            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_abi_headers} "$<TARGET_FILE_DIR:${target}>/overlay_toolchain/include" VERBATIM)
     endif()
 endfunction()

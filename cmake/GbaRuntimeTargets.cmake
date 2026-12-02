@@ -98,4 +98,14 @@ function(gbarecomp_target_runtime target_name)
         "${_core}/src/armv4t" "${_core}/src/gba"
         "${_core}/src/runtime" "${_core}/src/debug")
     target_link_gbarecomp_runtime_stack(${target_name} ${ARGN})
+    if(NOT ANDROID)
+        # Every consumer gets the relocatable self-heal ABI, including titles
+        # that have not moved to the new game declaration yet.
+        file(GLOB _abi_headers "${_core}/src/armv4t/*.h")
+        list(APPEND _abi_headers "${_core}/src/runtime/overlay_runtime_arm.h")
+        add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${target_name}>/overlay_toolchain/include"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_abi_headers} "$<TARGET_FILE_DIR:${target_name}>/overlay_toolchain/include"
+            VERBATIM)
+    endif()
 endfunction()
