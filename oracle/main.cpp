@@ -474,6 +474,52 @@ void dispatch(Oracle& o, std::string_view req, std::string& out) {
         out = body;
         return;
     }
+    if (starts("\"emu_step_inst_n\"")) {
+        if (!o.core) { emit_error(out, "no core"); return; }
+        uint64_t count = 1;
+        extract_uint(req, "\"count\"", count);
+        uint64_t before_cycles =
+            o.core->timing ? mTimingCurrentTime(o.core->timing) : 0;
+        for (uint64_t i = 0; i < count; ++i) {
+            o.core->step(o.core);
+            ++o.inst_count;
+        }
+        uint64_t after_cycles =
+            o.core->timing ? mTimingCurrentTime(o.core->timing) : 0;
+        uint64_t step_cycles = after_cycles - before_cycles;
+        int32_t pc = 0, cpsr = 0;
+        o.core->readRegister(o.core, "r15",  &pc);
+        o.core->readRegister(o.core, "cpsr", &cpsr);
+        bool thumb = (cpsr & (1u << 5)) != 0;
+        std::string body;
+        body.reserve(512);
+        char hdr[192];
+        std::snprintf(hdr, sizeof(hdr),
+            "{\"ok\":true,\"executed\":%llu,\"pc\":%u,\"thumb\":%s,"
+            "\"frame\":%llu,\"cycles\":%llu,\"cycles_elapsed\":%llu",
+            static_cast<unsigned long long>(count),
+            static_cast<unsigned>(pc),
+            thumb ? "true" : "false",
+            static_cast<unsigned long long>(o.frame),
+            static_cast<unsigned long long>(step_cycles),
+            static_cast<unsigned long long>(after_cycles));
+        body = hdr;
+        for (int i = 0; i < 15; ++i) {
+            char name[8]; std::snprintf(name, sizeof(name), "r%d", i);
+            int32_t v = 0;
+            o.core->readRegister(o.core, name, &v);
+            char f[48];
+            std::snprintf(f, sizeof(f), ",\"r%d\":%u",
+                          i, static_cast<unsigned>(v));
+            body += f;
+        }
+        char cf[48];
+        std::snprintf(cf, sizeof(cf), ",\"cpsr\":%u}",
+                      static_cast<unsigned>(cpsr));
+        body += cf;
+        out = body;
+        return;
+    }
     if (starts("\"emu_run_until_pc\"")) {
         if (!o.core) { emit_error(out, "no core"); return; }
         uint64_t target = 0;

@@ -617,6 +617,69 @@ void cmd_state_hash(const TcpDebugServer::Context& ctx, std::string& out) {
     out = buf;
 }
 
+// One step_inst callback can return without retiring any guest work. Under
+// the force-interpreter backend (GBARECOMP_FORCE_INTERP, the co-sim "interp"
+// side) runtime_force_interp_step() runs its per-instruction
+// runtime_should_yield() prologue first and returns without executing when
+// the runner is asked to unwind, which happens once per VBlank start in
+// User/System mode on a host with no present hook (headless/TCP). A client
+// pairing step_inst with mGBA's emu_step_inst (always exactly one
+// instruction) then drifts one call per VBlank: every register matches at
+// the reported "divergence" except PC. cycles_elapsed only moves when guest
+// work runs, so retry (bounded) until it does. In the static backend one
+// callback is one dispatch rather than one instruction; the retry likewise
+// only skips a dispatch that unwound before running anything. Without a
+// cycles_elapsed counter there is nothing to compare, so call exactly once.
+bool step_retiring_guest_work(const TcpDebugServer::Context& ctx) {
+    if (!ctx.cycles_elapsed) return ctx.step_inst();
+    constexpr int kMaxYieldRetries = 64;
+    const uint64_t before = *ctx.cycles_elapsed;
+    bool ok = ctx.step_inst();
+    for (int retry = 0;
+         ok && retry < kMaxYieldRetries && *ctx.cycles_elapsed == before;
+         ++retry) {
+        ok = ctx.step_inst();
+    }
+    return ok;
+}
+
+// ,"r0":..,"r14":..,"cpsr":.. for the step_inst replies.
+void append_step_registers(const TcpDebugServer::Context& ctx,
+                           std::string& body) {
+    if (ctx.recomp_cpu) {
+        for (int i = 0; i < 15; ++i) {
+            char f[48];
+            std::snprintf(f, sizeof(f), ",\"r%d\":%u",
+                          i, static_cast<unsigned>(ctx.recomp_cpu->R[i]));
+            body += f;
+        }
+        char cpsr_field[48];
+        std::snprintf(cpsr_field, sizeof(cpsr_field), ",\"cpsr\":%u",
+                      static_cast<unsigned>(ctx.recomp_cpu->cpsr));
+        body += cpsr_field;
+    } else if (ctx.cpu) {
+        for (int i = 0; i < 15; ++i) {
+            char f[48];
+            std::snprintf(f, sizeof(f), ",\"r%d\":%u",
+                          i, static_cast<unsigned>(ctx.cpu->R[i]));
+            body += f;
+        }
+        uint32_t cpsr = 0;
+        if (ctx.cpu->cpsr.n) cpsr |= 1u << 31;
+        if (ctx.cpu->cpsr.z) cpsr |= 1u << 30;
+        if (ctx.cpu->cpsr.c) cpsr |= 1u << 29;
+        if (ctx.cpu->cpsr.v) cpsr |= 1u << 28;
+        if (ctx.cpu->cpsr.i) cpsr |= 1u << 7;
+        if (ctx.cpu->cpsr.f) cpsr |= 1u << 6;
+        if (ctx.cpu->cpsr.t) cpsr |= 1u << 5;
+        cpsr |= ctx.cpu->cpsr.mode & 0x1Fu;
+        char cpsr_field[48];
+        std::snprintf(cpsr_field, sizeof(cpsr_field), ",\"cpsr\":%u",
+                      static_cast<unsigned>(cpsr));
+        body += cpsr_field;
+    }
+}
+
 void dispatch(const TcpDebugServer::Context& ctx, std::string_view req,
               std::string& out, bool& want_quit, bool& step_failed) {
     out.clear();
@@ -679,12 +742,26 @@ void dispatch(const TcpDebugServer::Context& ctx, std::string_view req,
         emit_ok_int(out, "frame", frame_counter(ctx));
         return;
     }
-    if (contains("\"step_inst\"")) {
+    if (contains("\"step_inst\"") || contains("\"step_inst_n\"")) {
         if (!ctx.step_inst) {
             emit_error(out, "step_inst callback not wired");
             return;
         }
-        bool ok = ctx.step_inst();
+        // step_inst runs one step_inst callback; step_inst_n runs `count` of
+        // them server-side and replies once, so a bisecting client skips a
+        // network round trip per step. Each step goes through
+        // step_retiring_guest_work(), so a callback that returned on a yield
+        // without running anything does not count as a step.
+        const bool bulk = contains("\"step_inst_n\"");
+        uint64_t count = 1;
+        if (bulk) extract_uint(req, "\"count\"", count);
+        bool ok = true;
+        uint64_t executed = 0;
+        while (executed < count) {
+            ok = step_retiring_guest_work(ctx);
+            if (!ok) break;
+            ++executed;
+        }
         if (!ok) step_failed = true;
         // Return PC + CPSR + R0..R14 so the lockstep harness can
         // catch register-level divergence at its true origin (not
@@ -694,11 +771,18 @@ void dispatch(const TcpDebugServer::Context& ctx, std::string_view req,
         uint64_t f  = frame_counter(ctx);
         std::string body;
         body.reserve(512);
-        char hdr[160];
+        char hdr[192];
+        char executed_field[40] = "";
+        if (bulk) {
+            std::snprintf(executed_field, sizeof(executed_field),
+                          "\"executed\":%llu,",
+                          static_cast<unsigned long long>(executed));
+        }
         std::snprintf(hdr, sizeof(hdr),
-                      "{\"ok\":%s,\"pc\":%u,\"frame\":%llu,"
+                      "{\"ok\":%s,%s\"pc\":%u,\"frame\":%llu,"
                       "\"cycles\":%u,\"cycles_elapsed\":%llu",
                       ok ? "true" : "false",
+                      executed_field,
                       static_cast<unsigned>(pc),
                       static_cast<unsigned long long>(f),
                       static_cast<unsigned>(ctx.last_step_cycles ?
@@ -706,38 +790,7 @@ void dispatch(const TcpDebugServer::Context& ctx, std::string_view req,
                       static_cast<unsigned long long>(ctx.cycles_elapsed ?
                           *ctx.cycles_elapsed : 0u));
         body = hdr;
-        if (ctx.recomp_cpu) {
-            for (int i = 0; i < 15; ++i) {
-                char f[48];
-                std::snprintf(f, sizeof(f), ",\"r%d\":%u",
-                              i, static_cast<unsigned>(ctx.recomp_cpu->R[i]));
-                body += f;
-            }
-            char cpsr_field[48];
-            std::snprintf(cpsr_field, sizeof(cpsr_field), ",\"cpsr\":%u",
-                          static_cast<unsigned>(ctx.recomp_cpu->cpsr));
-            body += cpsr_field;
-        } else if (ctx.cpu) {
-            for (int i = 0; i < 15; ++i) {
-                char f[48];
-                std::snprintf(f, sizeof(f), ",\"r%d\":%u",
-                              i, static_cast<unsigned>(ctx.cpu->R[i]));
-                body += f;
-            }
-            uint32_t cpsr = 0;
-            if (ctx.cpu->cpsr.n) cpsr |= 1u << 31;
-            if (ctx.cpu->cpsr.z) cpsr |= 1u << 30;
-            if (ctx.cpu->cpsr.c) cpsr |= 1u << 29;
-            if (ctx.cpu->cpsr.v) cpsr |= 1u << 28;
-            if (ctx.cpu->cpsr.i) cpsr |= 1u << 7;
-            if (ctx.cpu->cpsr.f) cpsr |= 1u << 6;
-            if (ctx.cpu->cpsr.t) cpsr |= 1u << 5;
-            cpsr |= ctx.cpu->cpsr.mode & 0x1Fu;
-            char cpsr_field[48];
-            std::snprintf(cpsr_field, sizeof(cpsr_field), ",\"cpsr\":%u",
-                          static_cast<unsigned>(cpsr));
-            body += cpsr_field;
-        }
+        append_step_registers(ctx, body);
         body += "}";
         out = body;
         return;
