@@ -2,6 +2,9 @@
 // host_window.cpp — SDL2-backed window. Stubs out when SDL2 isn't found.
 
 #include "host_window.h"
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+#include "gba_native_draw_frame.h"
+#endif
 #include "host_capture.h"
 #if defined(GBARECOMP_ENABLE_HQ2X)
 #include "hq2x_filter.h"
