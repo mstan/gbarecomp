@@ -136,9 +136,15 @@ android {
                     args += "-DRECOMP_UI_ROOT=${cmakePath(file(g.recompUiRoot))}"
                     args += "-DGBARECOMP_RUNTIME_UI_ROOT=${cmakePath(file(g.recompUiRoot))}"
                 }
+                // The same build-tree generator as desktop uses a runnable
+                // host recompiler while the NDK compiles the emitted sources.
+                [gbaRom: "GBARECOMP_ROM", gbaBios: "GBARECOMP_BIOS",
+                 gbaRecompiler: "GBARECOMP_RECOMPILER"].each { prop, key ->
+                    def value = providers.gradleProperty(prop).orNull ?: System.getenv(key)
+                    if (value) args += "-D${key}=${cmakePath(file(value))}"
+                }
                 args += (g.cmakeArguments ?: [])
                 arguments(*args)
-                cppFlags "-O2"
                 targets "main"
             }
         }
@@ -157,6 +163,7 @@ android {
 
     buildTypes {
         debug {
+            externalNativeBuild { cmake { arguments "-DGBARECOMP_BUILD_PROFILE=quick" } }
             debuggable true
             // Same key as release when one is configured, so a device can move
             // between private/debug builds and published releases without an
@@ -166,6 +173,7 @@ android {
             ndk { abiFilters(*debugAbis) }
         }
         release {
+            externalNativeBuild { cmake { arguments "-DGBARECOMP_BUILD_PROFILE=release" } }
             minifyEnabled false
             ndk { abiFilters(*releaseAbis) }
             // Release key when configured (see above); otherwise the local

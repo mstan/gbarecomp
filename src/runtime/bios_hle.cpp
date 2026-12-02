@@ -565,8 +565,61 @@ int dispatch(uint32_t swi) {
     return 1;
 }
 
+void do_register_ram_reset() {
+    const uint32_t flags = R(0);
+    // GBATEK RegisterRamReset; mGBA src/gba/bios.c. Keep the BIOS stack
+    // area intact, and use bus writes so device state and observers see reset.
+    auto clear = [](uint32_t begin, uint32_t end) {
+        for (uint32_t address = begin; address < end; address += 4)
+            wr32(address, 0);
+    };
+    wr16(0x04000000u, 0x0080u); // forced blank, even with no reset flags
+    wr16(0x04000120u, 0);       // BIOS also clears SIODATA32's low half
+    if (flags & 0x01u) clear(0x02000000u, 0x02040000u);
+    if (flags & 0x02u) clear(0x03000000u, 0x03007e00u);
+    if (flags & 0x04u) clear(0x05000000u, 0x05000400u);
+    if (flags & 0x08u) clear(0x06000000u, 0x06018000u);
+    if (flags & 0x10u) clear(0x07000000u, 0x07000400u);
+    if (flags & 0x20u) {
+        wr16(0x04000128u, 0);
+        wr16(0x04000134u, 0x8000u);
+        wr16(0x0400012au, 0);
+        wr16(0x04000140u, 0);
+        wr32(0x04000150u, 0);
+        wr32(0x04000154u, 0);
+    }
+    if (flags & 0x40u) {
+        for (uint32_t address = 0x04000060u; address <= 0x04000084u; address += 2)
+            wr16(address, 0);
+        wr16(REG_SOUNDBIAS, 0x0200u);
+        // Wave RAM has two banks; select each while clearing it.
+        wr16(0x04000070u, 0x0040u);
+        clear(0x04000090u, 0x040000a0u);
+        wr16(0x04000070u, 0);
+        clear(0x04000090u, 0x040000a0u);
+    }
+    if (flags & 0x80u) {
+        for (uint32_t address = 0x04000004u; address < 0x04000060u; address += 2)
+            wr16(address, 0);
+        wr16(0x04000020u, 0x0100u);
+        wr16(0x04000026u, 0x0100u);
+        wr16(0x04000030u, 0x0100u);
+        wr16(0x04000036u, 0x0100u);
+        clear(0x040000b0u, 0x040000e0u);
+        clear(0x04000100u, 0x04000110u);
+        wr16(0x04000200u, 0);
+        wr16(0x04000202u, 0xffffu);
+        wr16(0x04000204u, 0);
+        wr16(0x04000208u, 0);
+    }
+    runtime_tick(45);
+}
+
 int dispatch_native(uint32_t swi) {
-    if (!dispatch(swi)) return 0;
+    // A BIOS-free bus cannot execute the recompiled retail reset routine:
+    // its service table is image data, not protected/open-bus instructions.
+    if (swi == SWI_REGISTER_RAM_RESET) do_register_ram_reset();
+    else if (!dispatch(swi)) return 0;
     gbarecomp::active_bus()->latch_bios_prefetch(0x188u, false);
     return 1;
 }

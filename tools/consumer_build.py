@@ -32,7 +32,8 @@ def commands(root, meta, args):
     build = args.build_dir.resolve()
     engine, ui = args.engine.resolve(), args.ui.resolve()
     producer = args.producer or build / "tools" / ("gba_recompile.exe" if os.name == "nt" else "gba_recompile")
-    common = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DGBARECOMP_BUILD_ORACLE=OFF", *HLE_FLAGS]
+    common = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DGBARECOMP_BUILD_ORACLE=OFF",
+              f"-DGBARECOMP_BUILD_PROFILE={args.profile}", *HLE_FLAGS]
     if args.mingw_root:
         prefix = args.mingw_root.resolve()
         common += [f"-DCMAKE_C_COMPILER={(prefix/'bin/cc.exe').as_posix()}",
@@ -79,6 +80,7 @@ def main(argv=None):
     parser.add_argument("--usa", action="store_true", help="Compatibility alias for --variant usa")
     parser.add_argument("--skip-regen", action="store_true")
     parser.add_argument("--package", action="store_true")
+    parser.add_argument("--profile", choices=("quick", "release"), default="quick")
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=2)
     parser.add_argument("--cmake", default="cmake")
     parser.add_argument("--mingw-root", type=Path,
@@ -86,6 +88,8 @@ def main(argv=None):
     parser.add_argument("--cmake-arg", action="append", default=[])
     parser.add_argument("--plan", action="store_true", help="Validate inputs and print commands without running them")
     args = parser.parse_args(argv)
+    if args.package and args.profile != "release":
+        parser.error("Packaging requires --profile release; quick builds are for iteration and review")
     root = args.project_root.resolve()
     meta = json.loads((root / "release.json").read_text())
     args.variant = "usa" if args.usa else args.variant or meta["default_variant"]

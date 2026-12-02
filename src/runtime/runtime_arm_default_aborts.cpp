@@ -155,8 +155,7 @@ bool self_heal_verbose() {
 }
 
 void reject_strict_interpreter(uint32_t pc,const char* path) {
-    const char* value=std::getenv("GBARECOMP_STRICT_STATIC");
-    if (!value || !value[0] || value[0]=='0') return;
+    if (!GBARECOMP_QA_STOP) return;
     std::fprintf(stderr,"runtime_arm: STRICT_STATIC %s interpreter execution for "
         "pc=0x%08X is forbidden; use verified AOT coverage.\n",path,pc);
     runtime_trace_dump_recent(96);
@@ -1270,9 +1269,7 @@ extern "C" void runtime_dispatch_miss(uint32_t target_pc) {
             }
         }
     }
-    const char* strict_env = std::getenv("GBARECOMP_STRICT_STATIC");
-    const bool strict_static =
-        strict_env && strict_env[0] != '\0' && strict_env[0] != '0';
+    const bool strict_static = GBARECOMP_QA_STOP != 0;
     if (strict_static) {
         fatal_abort("runtime_arm: STRICT_STATIC dispatch miss for pc=0x%08X (%s) — "
             "interpreter and overlay fallback are disabled. Add reviewed "

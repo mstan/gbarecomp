@@ -41,6 +41,14 @@ def main():
     a.variant=a.variant or META['default_variant']
     if a.variant not in META['variants']: p.error('Unknown title variant: '+a.variant)
     build=a.build_dir.resolve()
+    cache=(build/'CMakeCache.txt').read_text()
+    for key, expected in (('GBARECOMP_BUILD_PROFILE','release'),
+                          ('GBARECOMP_EXECUTION_PROFILE','hle'),
+                          ('GBARECOMP_DEBUG_RINGS','OFF'),
+                          ('CMAKE_BUILD_TYPE','Release')):
+        match=re.search(r'^'+key+r':[^=]+=(.*)$', cache, re.M)
+        if not match or match.group(1).strip()!=expected:
+            p.error(f'Refusing to package: {key} must be {expected}. Build with --profile release.')
     for module, source in (('gbarecomp', a.engine or ROOT/'gbarecomp'),
                            ('recomp-ui', a.ui or ROOT/'recomp-ui')):
         pinned_source(ROOT, module, source)

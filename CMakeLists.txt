@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(gbarecomp C CXX)
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/GbaBuildProfile.cmake")
 
 option(GBARECOMP_DETAILED_PHASE_PROFILE "Build additional opt-in device phase timers" OFF)
 # Hardware audio owns its internal sample-event windows and the scanline
@@ -656,7 +657,7 @@ endif()
 # worktree root even
 # when a game project (MinishCapRecomp) pulls us in via add_subdirectory.
 target_compile_definitions(gbarecomp_runtime PRIVATE
-    GBARECOMP_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    GBARECOMP_SRC_DIR="."
     GBARECOMP_SELFHEAL_RECOMPILE_DEFAULT=$<BOOL:${GBARECOMP_SELFHEAL_RECOMPILE_DEFAULT}>)
 target_link_libraries(gbarecomp_runtime PUBLIC
     gbarecomp_gba gbarecomp_debug gbarecomp_recompile_core
