@@ -238,15 +238,15 @@ void main() {
     if((row_flags&16)!=0){output_color(0u);return;}
     if((dispcnt&128)!=0){output_color(32767u);return;}
     bool horizontal_margin=hx<0 || hx>=240,margin=horizontal_margin || native_y<0 || native_y>=160;
-    bool uniform=true;int uniform_control=int(floor(texelFetch(window_plane,ivec2(0,row_id),0).r*255.0+0.5));
+    bool window_controls_uniform=true;int uniform_control=int(floor(texelFetch(window_plane,ivec2(0,row_id),0).r*255.0+0.5));
     if((row_flags&1)==0 && (row_flags&2)!=0 && (dispcnt&57344)!=0 && horizontal_margin)
-        for(int x=1;x<240;++x)if(int(floor(texelFetch(window_plane,ivec2(x,row_id),0).r*255.0+0.5))!=uniform_control){uniform=false;break;}
-    bool black_nonuniform=(row_flags&1)==0 && (row_flags&2)!=0 && (row_flags&4)==0 && !uniform;
+        for(int x=1;x<240;++x)if(int(floor(texelFetch(window_plane,ivec2(x,row_id),0).r*255.0+0.5))!=uniform_control){window_controls_uniform=false;break;}
+    bool black_nonuniform=(row_flags&1)==0 && (row_flags&2)!=0 && (row_flags&4)==0 && !window_controls_uniform;
     if((black_nonuniform && horizontal_margin) || ((dispcnt&3840)!=0 &&
         (((row_flags&32)!=0 && horizontal_margin) || ((row_flags&64)!=0 && hx<0) || ((row_flags&128)!=0 && hx>=240)))){output_color(0u);return;}
     ivec4 w=policy(4,physical_x);
     int control=raw_window(w.x,native_y,w.y,dispcnt);
-    if((row_flags&1)==0 && (row_flags&2)!=0 && (row_flags&4)==0 && horizontal_margin)control=uniform?uniform_control:0;
+    if((row_flags&1)==0 && (row_flags&2)!=0 && (row_flags&4)==0 && horizontal_margin)control=window_controls_uniform?uniform_control:0;
     int bldcnt=half_at(80),alpha=half_at(82),effect=(bldcnt>>6)&3;
     Pixel top=Pixel(palette(0),1879048192,5,(control&32)!=0 && (bldcnt&32)!=0,(bldcnt&8192)!=0,true),second=empty_pixel();
     ivec4 authored=policy(6,physical_x);

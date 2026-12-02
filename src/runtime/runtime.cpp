@@ -1918,7 +1918,9 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                      "generated native backend\n");
         return 1;
     }
-#if defined(GBARECOMP_SCANLINE_HLE)
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    std::printf("scanline_backend=native-owned-frame\n");
+#elif defined(GBARECOMP_SCANLINE_HLE)
     std::printf("scanline_backend=tile-span compositor (selection HLE; exact pixels)\n");
 #else
     std::printf("scanline_backend=LLE (per-pixel composition)\n");
