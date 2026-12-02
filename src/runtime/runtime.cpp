@@ -1444,6 +1444,10 @@ bool has_recompiled_bios() {
 #endif
 }
 
+bool requires_bios_image() {
+    return !gba::bios_hle_build_default();
+}
+
 int run_game(int argc, char** argv, const RunOptions& opts) {
     std::fprintf(stderr, "[GBA-PATH-AUDIT] phase=startup build=%s execution=%s debug_rings=%d fallback=linked stop_on_miss=%d\n",
         GBARECOMP_BUILD_PROFILE, GBARECOMP_EXECUTION_PROFILE, GBARECOMP_DEBUG_RINGS, GBARECOMP_QA_STOP);
@@ -1574,11 +1578,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     // Keep each validated byte snapshot through machine construction. Reopening
     // the path would repeat I/O and hashing, and could load different bytes.
     gba::GbaBios bios;
-    const bool require_bios_image = has_recompiled_bios() || netplay;
+    const bool require_bios_image = requires_bios_image() || netplay;
     std::vector<uint8_t> resolved_rom_bytes;
     std::string resolved_rom_sha1;
 
-    // Netplay and builds with linked firmware still require the dump.
+    // Netplay and the named LLE build require the dump; linked code alone does not.
     // On a standalone native build, prefer the player's configured image
     // when available. An explicit empty path selects the native mode.
     {

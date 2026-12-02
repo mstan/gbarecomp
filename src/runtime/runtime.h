@@ -391,5 +391,6 @@ int run_game(int argc, char** argv, const RunOptions& opts = {});
 
 // The launcher uses this to decide whether an empty BIOS selection can Play.
 bool has_recompiled_bios();
+bool requires_bios_image();
 
 }  // namespace gbarecomp
