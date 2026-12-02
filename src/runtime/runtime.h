@@ -385,6 +385,8 @@ struct RunOptions {
     const char* const*   launcher_aspect_labels = nullptr;
     const std::uint16_t* launcher_aspect_view_widths = nullptr;
     int                  launcher_num_aspects = 0;
+    // Initial vocabulary index only; a saved player choice always wins.
+    int                  launcher_default_aspect_index = 0;
     // Box-art image path relative to the assets dir staged next to the exe;
     // null => the launcher's default "assets/img/boxart.tga". Multi-variant
     // repos stage one file per variant (e.g. "assets/img/boxart_firered.tga").

@@ -843,6 +843,10 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
 #endif
 
     SeamConfig cfg;
+    if (opts.launcher_num_aspects > 0 &&
+        opts.launcher_default_aspect_index >= 0 &&
+        opts.launcher_default_aspect_index < opts.launcher_num_aspects)
+        cfg.aspect_index = opts.launcher_default_aspect_index;
     seam_config_load(config_path, &cfg);
     if (cfg.sharp_filter < 0)
         cfg.sharp_filter = opts.launcher_default_sharp_filter ? 1 : 0;
