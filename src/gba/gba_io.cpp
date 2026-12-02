@@ -29,6 +29,7 @@ const char* dma_ram_implementation() {
     return "LLE (per-unit DMA bus service)";
 #endif
 }
+#if GBARECOMP_DEBUG_RINGS
 namespace {
 MmioCapEntry* g_mmio_ring  = nullptr;
 uint64_t      g_mmio_write = 0;      // total committed writes (monotonic)
@@ -82,6 +83,17 @@ std::size_t gba_mmio_cap_query(uint64_t start, std::size_t count,
     }
     return count;
 }
+
+#else
+namespace { inline void mmio_cap_record(uint32_t, uint32_t, uint32_t) {} }
+bool gba_mmio_cap_enabled() { return false; }
+uint64_t gba_mmio_cap_total() { return 0; }
+uint64_t gba_mmio_cap_oldest() { return 0; }
+std::size_t gba_mmio_cap_query(uint64_t start, std::size_t, MmioCapEntry*, uint64_t& out_first) {
+    out_first = start;
+    return 0;
+}
+#endif
 
 void GbaIo::serialize(gbarecomp::debug::SnapshotWriter& w) const {
     w.bytes(io_.data(), io_.size());

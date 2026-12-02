@@ -29,11 +29,16 @@ $env:PATH = "$MingwBin;$env:PATH"
 if (-not (Test-Path (Join-Path $BuildPath "CMakeCache.txt"))) {
     cmake -S $Root -B $BuildPath -G Ninja `
         -DCMAKE_BUILD_TYPE=Release `
+        -DGBARECOMP_BUILD_PROFILE=release `
         -DGBARECOMP_STATIC_RELEASE=ON `
         "-DCMAKE_EXE_LINKER_FLAGS=-static -static-libgcc -static-libstdc++"
 }
 
 # Build only what we ship.
+$buildCache = Get-Content -LiteralPath (Join-Path $BuildPath 'CMakeCache.txt') -Raw
+if ($buildCache -notmatch '(?m)^GBARECOMP_BUILD_PROFILE:STRING=release\r?$') {
+    throw 'Refusing to package a quick or legacy build. Configure with GBARECOMP_BUILD_PROFILE=release.'
+}
 cmake --build $BuildPath --target bios_smoke
 
 # Strip debug symbols — knocks the static-linked binary from ~6 MB

@@ -1445,6 +1445,8 @@ bool has_recompiled_bios() {
 }
 
 int run_game(int argc, char** argv, const RunOptions& opts) {
+    std::fprintf(stderr, "[GBA-PATH-AUDIT] phase=startup build=%s execution=%s debug_rings=%d fallback=linked stop_on_miss=%d\n",
+        GBARECOMP_BUILD_PROFILE, GBARECOMP_EXECUTION_PROFILE, GBARECOMP_DEBUG_RINGS, GBARECOMP_QA_STOP);
     const auto player_dir = player_config_directory(
         opts, argc > 0 && argv ? argv[0] : nullptr);
     runtime_select_native_program(nullptr);
@@ -1889,15 +1891,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     // dispatching generated code (device/IRQ/BIOS/clock path unchanged). This is
     // the interp side of the recomp-vs-interp first-divergence oracle; the recomp
     // side is the same binary with the flag unset. See COSIM_ORACLE.md §1.
-    g_force_interp = 0;
-    if (const char* fi = std::getenv("GBARECOMP_FORCE_INTERP"))
-        g_force_interp = (fi[0] && fi[0] != '0') ? 1 : 0;
+    g_force_interp = std::strcmp(GBARECOMP_EXECUTION_PROFILE, "lle") == 0 ? 1 : 0;
     std::fprintf(stderr, "cpu_backend=%s\n",
-                 g_force_interp ? "interpreter (GBARECOMP_FORCE_INTERP)"
+                 g_force_interp ? "interpreter (LLE build)"
                                 : "static-recompiled");
-    const char* strict_env = std::getenv("GBARECOMP_STRICT_STATIC");
-    const bool strict_requested =
-        strict_env && strict_env[0] != '\0' && strict_env[0] != '0';
+    const bool strict_requested = GBARECOMP_QA_STOP != 0;
     if (g_force_interp && strict_requested) {
         std::fprintf(stderr,
                      "force_interp=REJECTED strict static mode requires the "
@@ -1941,6 +1939,10 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     if (const char* e = std::getenv("GBARECOMP_TCP_OBSERVE")) {
         const int port = std::atoi(e);
         if (port > 0 && port <= 65535) args.tcp_observe_port = port;
+    }
+    if (!GBARECOMP_DEBUG_RINGS && (args.tcp_port > 0 || args.tcp_observe_port > 0)) {
+        std::fprintf(stderr, "[gbarecomp:runtime] Debug TCP requires a development build.\n");
+        return 1;
     }
     if (const char* e = std::getenv("GBARECOMP_VIEW_ZOOM")) {
         const float z = static_cast<float>(std::atof(e));
@@ -3178,7 +3180,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     };
     struct FramePhaseRing {
         enum : int { kSize = 16384 };  // local class: no static data members
-        std::vector<FramePhaseSample> ring = std::vector<FramePhaseSample>(kSize);
+        std::vector<FramePhaseSample> ring = std::vector<FramePhaseSample>(GBARECOMP_DEBUG_RINGS ? kSize : 0);
         uint64_t total = 0;
         uint64_t prev_exit_ns = 0;
         unsigned long long prev_compile_ns = 0;
@@ -3190,9 +3192,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         double sum_us[11] = {};
         double sum_units[10] = {};
         FramePhaseRing() {
-            if (const char* p = std::getenv("GBARECOMP_FRAME_PHASE"); p && *p) dump_path = p;
+            if (GBARECOMP_DEBUG_RINGS) {
+                if (const char* p = std::getenv("GBARECOMP_FRAME_PHASE"); p && *p) dump_path = p;
+            }
         }
-        bool active() const { return true; }
+        bool active() const { return GBARECOMP_DEBUG_RINGS != 0; }
         static uint64_t now_ns() {
             return static_cast<uint64_t>(
                 std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -5383,6 +5387,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     runtime_set_frame_present_hook(nullptr);
     runtime_set_host_service_hook(nullptr);
     frame_phase.dump();  // HP-002: CSV of the always-on ring when requested
+    std::fprintf(stderr, "[GBA-PATH-AUDIT] phase=exit build=%s execution=%s debug_rings=%d fallback=linked\n",
+        GBARECOMP_BUILD_PROFILE, GBARECOMP_EXECUTION_PROFILE, GBARECOMP_DEBUG_RINGS);
     // Path audit: what this build and session actually ran (HLE-HEADROOM A2).
     std::fprintf(stderr,
         "[GBA-PATH-AUDIT] bios=%s firmware_irq_wait=%s bios_build=%s scanline=%s memory=%s "
