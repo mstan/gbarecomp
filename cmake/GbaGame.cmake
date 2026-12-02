@@ -157,6 +157,8 @@ function(gbarecomp_add_game target)
         set(_art BOXART "${CMAKE_CURRENT_SOURCE_DIR}/${GAME_BOXART}")
     endif()
     recomp_target_launcher_ui(${target}_launcher CONSOLE gba ${_art})
+    # The shared seam includes the native frame API, which requires C++20.
+    target_compile_features(${target}_launcher PRIVATE cxx_std_20)
     if(NOT TARGET SDL2::SDL2)
         find_package(SDL2 REQUIRED)
     endif()
