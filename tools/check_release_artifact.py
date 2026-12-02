@@ -23,6 +23,11 @@ import sys
 from require_release import read_cache
 
 WINDOW = 16
+# Independently derived masks used by ordinary bitstream/math algorithms.
+# Only exact 16-byte windows qualify, including unaligned partial words.
+_U32_BIT_MASK_SEQUENCE = b''.join(((1 << bits) - 1).to_bytes(4, 'little') for bits in range(33))
+_U32_BIT_MASK_WINDOWS = frozenset(_U32_BIT_MASK_SEQUENCE[index:index + WINDOW]
+    for index in range(len(_U32_BIT_MASK_SEQUENCE) - WINDOW + 1))
 
 def linear(run: bytes) -> bool:
     if len(run) < 3:
@@ -44,6 +49,8 @@ def bit_transitions(window: bytes) -> int:
 
 
 def trivial(window: bytes) -> bool:
+    if window in _U32_BIT_MASK_WINDOWS:
+        return True
     if len(set(window)) <= 3 or max(window.count(b) for b in set(window)) * 4 >= len(window) * 3:
         return True
     if two_pieces(window):
