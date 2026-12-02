@@ -72,6 +72,7 @@
 #include "arm_decode.h"
 #include "thumb_decode.h"
 #include "arm_ir.h"
+#include "sha1.h"
 
 using gbarecomp::Config;
 using gbarecomp::CpuMode;
@@ -83,6 +84,10 @@ namespace {
 
 struct Cli {
     std::string rom_path;       // --rom (cart mode)
+    std::string rom_ips_path;   // guarded overlay applied only after original identity validation
+    std::string rom_ips_sha1;
+    std::string overlay_sha1;
+    bool rom_ips_requested = false;
     std::string bios_path;      // --bios (BIOS mode); mutually exclusive
     std::string symbols_path;
     std::string data_symbols_path;  // --data-symbols <TSV> (debugger names)
@@ -98,6 +103,7 @@ struct Cli {
     std::size_t max_functions = 4096;
     uint32_t codegen_shards = 0; // 0 = config value or adaptive default
     bool ok = true;
+    bool help_requested = false;
     bool bios_mode = false;     // set when --bios is parsed
     bool emit_symbol_map = true; // --no-symbol-map opts out (debug aid)
     bool native_regions = false; // --native-regions: experimental static regions
@@ -113,12 +119,16 @@ void print_usage() {
         "              [--out DIR] [--rom-base HEX]\n"
         "              [--max-functions N] [--codegen-shards N]\n"
         "              [--output-prefix IDENTIFIER_PREFIX]\n"
+        "              [--rom-ips IPS --rom-ips-sha1 HASH --overlay-sha1 HASH]\n"
         "              [--native-regions] [--exact-cpu-timing]\n"
         "\n"
         "  Cart-recompile mode. Discovers functions reachable from\n"
         "  --entry + --symbols seeds and writes two or more deterministic\n"
         "  <out>/recompiled_NNN.cpp shards + recompiled.h +\n"
         "  dispatch_table.cpp. Monolithic cart output is prohibited.\n"
+        "  --rom-ips applies a hash-guarded IPS to the loaded image in memory.\n"
+        "  --rom remains the original file, verified by the base config.\n"
+        "  The patch and resulting image must match their supplied SHA-1s.\n"
         "\n"
         "gba_recompile --bios <path>\n"
         "              [--config TOML] [--out DIR] [--max-functions N]\n"
@@ -165,6 +175,13 @@ Cli parse_cli(int argc, char** argv) {
             return (i + 1 < argc) ? argv[++i] : nullptr;
         };
         if (a == "--rom")               c.rom_path     = next() ? argv[i] : "";
+        else if (a == "--rom-ips" || a == "--rom-ips-sha1" || a == "--overlay-sha1") {
+            c.rom_ips_requested = true;
+            const char* value = next();
+            if (a == "--rom-ips") c.rom_ips_path = value ? value : "";
+            else if (a == "--rom-ips-sha1") c.rom_ips_sha1 = value ? value : "";
+            else c.overlay_sha1 = value ? value : "";
+        }
         else if (a == "--bios") {
             c.bios_path = next() ? argv[i] : "";
             c.bios_mode = true;
@@ -203,8 +220,8 @@ Cli parse_cli(int argc, char** argv) {
             if (v) c.max_functions =
                 static_cast<std::size_t>(std::strtoul(v, nullptr, 10));
         } else if (a == "--help" || a == "-h") {
-            print_usage();
             c.ok = false;
+            c.help_requested = true;
             return c;
         } else {
             std::fprintf(stderr, "unknown arg: %s\n", a.c_str());
@@ -250,6 +267,19 @@ Cli parse_cli(int argc, char** argv) {
             c.ok = false;
         }
     }
+    const auto valid_sha1 = [](const std::string& value) {
+        return value.size() == 40 && std::all_of(value.begin(), value.end(), [](char ch) {
+            return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+        });
+    };
+    if (c.rom_ips_requested) {
+        if (c.bios_mode || c.rom_ips_path.empty() || c.config_paths.empty() ||
+            !valid_sha1(c.rom_ips_sha1) || !valid_sha1(c.overlay_sha1)) {
+            std::fprintf(stderr, "--rom-ips requires cart mode, the original identity config, "
+                                 "--rom-ips-sha1 and --overlay-sha1 (40 lowercase hex digits)\n");
+            c.ok = false;
+        }
+    }
     return c;
 }
 
@@ -270,6 +300,73 @@ std::vector<uint8_t> read_file(const std::string& path,
         out.clear();
     }
     return out;
+}
+
+// Developer-time overlays use the original file as input. Decode and validate
+// the complete patch into a private copy, then publish that copy transactionally.
+// No patched cartridge or rewritten identity config is written to disk.
+bool apply_ips_overlay(const Cli& cli, std::vector<uint8_t>& image,
+                       std::string& error) {
+    if (cli.rom_ips_path.empty()) return true;
+    const auto patch = read_file(cli.rom_ips_path, &error);
+    if (patch.size() < 8 || std::memcmp(patch.data(), "PATCH", 5) != 0) {
+        error = "IPS overlay has no PATCH header";
+        return false;
+    }
+    if (gba::sha1(patch.data(), patch.size()).hex() != cli.rom_ips_sha1) {
+        error = "IPS overlay SHA-1 mismatch";
+        return false;
+    }
+    auto prepared = image;
+    std::size_t pos = 5;
+    bool ended = false;
+    while (pos + 3 <= patch.size()) {
+        if (std::memcmp(patch.data() + pos, "EOF", 3) == 0) {
+            pos += 3;
+            ended = true;
+            break;
+        }
+        const std::size_t offset = (std::size_t(patch[pos]) << 16) |
+                                  (std::size_t(patch[pos + 1]) << 8) | patch[pos + 2];
+        pos += 3;
+        if (pos + 2 > patch.size()) { error = "truncated IPS record"; return false; }
+        std::size_t size = (std::size_t(patch[pos]) << 8) | patch[pos + 1];
+        pos += 2;
+        if (size == 0) {
+            if (pos + 3 > patch.size()) { error = "truncated IPS RLE record"; return false; }
+            size = (std::size_t(patch[pos]) << 8) | patch[pos + 1];
+            const uint8_t value = patch[pos + 2];
+            pos += 3;
+            if (!size || offset > prepared.size() || size > prepared.size() - offset) {
+                error = "IPS RLE record is outside the original image"; return false;
+            }
+            std::fill_n(prepared.data() + offset, size, value);
+        } else {
+            if (size > patch.size() - pos || offset > prepared.size() ||
+                size > prepared.size() - offset) {
+                error = "IPS record is truncated or outside the original image"; return false;
+            }
+            std::copy_n(patch.data() + pos, size, prepared.data() + offset);
+            pos += size;
+        }
+    }
+    // IPS may append a final image length. This overlay service preserves the
+    // original cartridge aperture; an equal-size footer is accepted.
+    if (ended && pos + 3 == patch.size()) {
+        const std::size_t size = (std::size_t(patch[pos]) << 16) |
+                                 (std::size_t(patch[pos + 1]) << 8) | patch[pos + 2];
+        if (size != prepared.size()) { error = "IPS overlay must preserve original image size"; return false; }
+        pos += 3;
+    }
+    if (!ended || pos != patch.size()) { error = "IPS overlay has no valid final EOF"; return false; }
+    if (gba::sha1(prepared.data(), prepared.size()).hex() != cli.overlay_sha1) {
+        error = "prepared image SHA-1 mismatch";
+        return false;
+    }
+    image.swap(prepared);
+    std::fprintf(stderr, "IPS overlay verified in memory: patch=%s program=%s original_file_read_only=1\n",
+                 cli.rom_ips_sha1.c_str(), cli.overlay_sha1.c_str());
+    return true;
 }
 
 // Parse the importer's TSV:
@@ -1219,7 +1316,7 @@ int main(int argc, char** argv) {
     Cli cli = parse_cli(argc, argv);
     if (!cli.ok) {
         print_usage();
-        return (cli.rom_path.empty() && cli.bios_path.empty()) ? 2 : 0;
+        return cli.help_requested ? 0 : 2;
     }
 
     std::string err;
@@ -1261,6 +1358,11 @@ int main(int argc, char** argv) {
             }
         }
         have_cfg = true;
+    }
+
+    if (!apply_ips_overlay(cli, rom, err)) {
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        return 1;
     }
 
     const uint32_t effective_rom_base =
