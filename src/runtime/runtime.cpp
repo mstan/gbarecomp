@@ -3130,7 +3130,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     const bool native_gpu_requested = false;
 #endif
     bool native_gpu_failed = false;
-    std::uint64_t native_gpu_presented = 0, native_cpu_presented = 0;
+    std::uint64_t native_gpu_presented = 0, native_cpu_presented = 0, native_gpu_readbacks = 0;
     auto sync_native_draw = [&]() {
         // Ownership is independent of the host GPU, view dimensions or mode.
         // Default PPU capture also serves TCP, headless and linked instances.
@@ -3539,6 +3539,24 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         }
         win.set_integer_scale(args.integer_scale);
         win.set_scanlines(args.scanlines, args.scanline_strength);
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+        // Bind once, on the SDL/observer thread. Canonical pixel observers
+        // read the active GPU's unfiltered base view; failed/unavailable GPU
+        // reads remain a visible native CPU fallback. No background raster is
+        // produced merely to keep an unused CPU copy current.
+        ppu.set_native_draw_enabled(true, [&](const auto& frame, auto& rgb) {
+            if (!native_gpu_requested || native_gpu_failed || !win.is_open()) return false;
+            const bool available = win.hd_jobs_available();
+            if (available && win.readback_native(frame, rgb)) {
+                ++native_gpu_readbacks;
+                return true;
+            }
+            native_gpu_failed = true;
+            std::fprintf(stderr, "[GBA-PATH-AUDIT] picture_fallback=native-cpu reason=%s\n",
+                available ? "native GPU readback unavailable" : "GPU backend unavailable");
+            return false;
+        });
+#endif
 #if defined(GBARECOMP_GPU_HD_EXPERIMENT)
         if (args.internal_resolution > 1)
             ppu.set_deferred_hd_rendering(win.hd_jobs_available());
@@ -5619,8 +5637,9 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     }
 
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-    std::fprintf(stderr, "[GBA-PATH-AUDIT] picture_gpu_frames=%llu picture_cpu_frames=%llu picture_gpu_fallback=%d\n",
-        (unsigned long long)native_gpu_presented, (unsigned long long)native_cpu_presented, native_gpu_failed ? 1 : 0);
+    std::fprintf(stderr, "[GBA-PATH-AUDIT] picture_gpu_frames=%llu picture_cpu_frames=%llu picture_gpu_readbacks=%llu picture_gpu_fallback=%d\n",
+        (unsigned long long)native_gpu_presented, (unsigned long long)native_cpu_presented,
+        (unsigned long long)native_gpu_readbacks, native_gpu_failed ? 1 : 0);
     std::printf("native_draw rows=%llu frames=%llu pixel_reads=%llu\n",
         (unsigned long long)ppu.native_draw_rows(),
         (unsigned long long)ppu.native_draw_frames(),
