@@ -323,7 +323,7 @@ can include null slots only after its entire span is checked as null or valid
 code pointers. The dispatcher entry supplies the end of that span. Thumb byte
 and halfword relative tables continue to require a dominating CMP range bound.
 
-`GBARECOMP_STRICT_STATIC=1` rejects explicit interpreter bridges and forced
+The named `GBARECOMP_EXECUTION_PROFILE=qa-stop` build rejects explicit interpreter bridges and forced
 interpreter hooks as well as dispatch misses. Coverage counts forced and direct
 bridge instructions; zero misses alone does not imply `FULLY_STATIC`.
 

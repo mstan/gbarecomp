@@ -113,8 +113,8 @@ Only the *dispatch* gate (miss → abort) is replaced by self-healing.
   miss, interprets the block to bridge, triggers an on-the-fly
   recompile into the code cache, and returns; subsequent hits run
   native.
-- Acceptance and coverage-regression runs set
-  `GBARECOMP_STRICT_STATIC=1`. This disables overlay cache loading,
+- Acceptance and coverage-regression runs use the named
+  `GBARECOMP_EXECUTION_PROFILE=qa-stop` build. This disables overlay cache loading,
   background healing, and interpreter bridging; any dispatch miss
   aborts immediately. A successful strict run proves the linked static
   corpus covered every executed PC rather than merely reporting that a

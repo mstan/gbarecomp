@@ -110,6 +110,7 @@ public:
 
     // Earliest absolute sample index still retained in the capture ring.
     uint64_t capture_oldest_index() const {
+        if (cap_ring_.empty()) return samples_generated_;
         return samples_generated_ > kCapRingSize
                    ? samples_generated_ - kCapRingSize
                    : 0;
@@ -335,8 +336,8 @@ private:
     std::size_t ring_tail_ = 0;
     uint64_t    samples_generated_ = 0;
 
-    // Always-on capture ring (see CapSample / query_capture above). Indexed
-    // by (absolute sample index % kCapRingSize). Allocated lazily on reset.
+    // Development capture ring. Kept empty in player builds; no allocation
+    // or capture writes are compiled there. Keep the class ABI profile-neutral.
     std::vector<CapSample> cap_ring_;
     void cap_push(const CapSample& s);
     StereoFrame current_samples_[kMaxSamplesPerEvent] = {};

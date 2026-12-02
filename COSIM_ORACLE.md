@@ -185,8 +185,8 @@ Gate 1 must pass"):
 ## Build plan (mirror the PSX `psx-cosim`; all engine code `#ifdef GBA_COSIM`)
 
 - [x] `COSIM_ORACLE.md` (this file).
-- [ ] **§1 Whole-program interpreter backend** (`GBARECOMP_FORCE_INTERP`, or a build-time
-      `GBA_COSIM` sub-mode). Make `runtime_dispatch` route EVERY target PC through the
+- [ ] **§1 Co-simulation interpreter side** (the named `GBARECOMP_EXECUTION_PROFILE=lle`
+      build, or a build-time `GBA_COSIM` sub-mode). Make `runtime_dispatch` route EVERY target PC through the
       interpreter instead of calling the generated function. MUST NOT touch generated C.
       **DE-RISKED 2026-07-01 — the driver already exists; this is a routing change, not a
       new interpreter:**

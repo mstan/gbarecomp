@@ -1144,11 +1144,14 @@ add_executable(runtime_coverage_tests tests/runtime/runtime_coverage_test.cpp)
 # one-pass archive linkers can find the runtime-owned BIOS dispatch table.
 target_link_libraries(runtime_coverage_tests PRIVATE
     gbarecomp_runtime gbarecomp_armv4t gbarecomp_runtime)
-add_test(NAME runtime_coverage_tests COMMAND runtime_coverage_tests)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME strict_interpreter_tests COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime/strict_interpreter_test.py"
-        "$<TARGET_FILE:runtime_coverage_tests>")
+if(GBARECOMP_EXECUTION_PROFILE STREQUAL qa-stop)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME qa_stop_interpreter_tests COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime/qa_stop_interpreter_test.py"
+            "$<TARGET_FILE:runtime_coverage_tests>")
+    endif()
+else()
+    add_test(NAME runtime_coverage_tests COMMAND runtime_coverage_tests)
 endif()
 
 add_executable(link_branch_tests tests/recompile/link_branch_test.cpp)

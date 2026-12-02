@@ -13,6 +13,8 @@
 
 namespace gbarecomp {
 
+#if GBARECOMP_DEBUG_RINGS
+
 namespace {
 
 // Owner ring: one entry per slot of the 32x32 field BG tilemap (256x256 px).
@@ -245,5 +247,11 @@ bool ws_provenance_dump(const char* path, int extra_cols_per_side) {
                  g_draws, n_alias);
     return true;
 }
+
+#else
+void ws_provenance_init_from_env() {}
+bool ws_provenance_armed() { return false; }
+bool ws_provenance_dump(const char*, int) { return false; }
+#endif
 
 }  // namespace gbarecomp

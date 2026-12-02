@@ -400,7 +400,7 @@ than editing generated files.
 
 For the design boundaries and accuracy rules, read
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). For strict static-coverage
-acceptance, set `GBARECOMP_STRICT_STATIC=1`; the first missing static PC then
+acceptance, build with `-DGBARECOMP_EXECUTION_PROFILE=qa-stop`; the first missing static PC then
 fails loudly instead of loading or creating a healing shard.
 
 ## Public game builds

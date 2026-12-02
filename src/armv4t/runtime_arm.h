@@ -287,7 +287,8 @@ void runtime_swi_tail(void);                     // runtime_swi(g_runtime_tail_a
 // per guest instruction instead of dispatching generated code — interpreting the
 // main thread while reusing runtime_tick / runtime_swi for the device/IRQ/BIOS
 // path (so both co-sim backends share everything but instruction execution). Set
-// from GBARECOMP_FORCE_INTERP at startup. See COSIM_ORACLE.md §1.
+// by the named GBARECOMP_EXECUTION_PROFILE=lle build at startup. Player builds
+// do not read a force-interpreter environment switch. See COSIM_ORACLE.md §1.
 extern int g_force_interp;
 void runtime_force_interp_step(void);
 
@@ -341,8 +342,8 @@ extern unsigned long long g_runtime_call_return_evictions;
 // Structured execution trace. The RUNTIME_TRACE_* kind macros
 // and RuntimeTraceEntry are defined in runtime_arm_types.h. This records
 // diagnostic state only; it never routes execution or substitutes for
-// missing codegen. It is disabled by default for normal gameplay; set
-// GBARECOMP_RUNTIME_TRACE=1 or one of the trace/watchpoint env vars to arm it.
+// missing codegen. GBARECOMP_DEBUG_RINGS enables it for development builds and
+// compiles capture out of player release builds; environment values do not arm it.
 extern unsigned g_runtime_trace_enabled;
 static inline int runtime_trace_enabled(void) {
     return g_runtime_trace_enabled != 0u;

@@ -1444,8 +1444,8 @@ bool has_recompiled_bios() {
 #endif
 }
 
-bool requires_bios_image() {
-    return !gba::bios_hle_build_default();
+bool requires_bios_image(const RunOptions* options) {
+    return !gba::bios_hle_build_default() || !options || !options->bios_free_supported;
 }
 
 int run_game(int argc, char** argv, const RunOptions& opts) {
@@ -1578,11 +1578,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     // Keep each validated byte snapshot through machine construction. Reopening
     // the path would repeat I/O and hashing, and could load different bytes.
     gba::GbaBios bios;
-    const bool require_bios_image = requires_bios_image() || netplay;
+    const bool require_bios_image = requires_bios_image(&opts) || netplay;
     std::vector<uint8_t> resolved_rom_bytes;
     std::string resolved_rom_sha1;
 
-    // Netplay and the named LLE build require the dump; linked code alone does not.
+    // Netplay, LLE and titles with uncovered native firmware services need an
+    // image. Linked code alone does not provide the firmware's runtime data.
     // On a standalone native build, prefer the player's configured image
     // when available. An explicit empty path selects the native mode.
     {

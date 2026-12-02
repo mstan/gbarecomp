@@ -38,6 +38,8 @@
 #include <cstdio>
 #include <cstdlib>  // div, abs
 
+extern "C" uint32_t g_bios_cart_started;
+
 namespace gba {
 namespace {
 
@@ -615,11 +617,50 @@ void do_register_ram_reset() {
     runtime_tick(45);
 }
 
+void do_soft_reset() {
+    // GBATEK SoftReset: read the boot flag before clearing the reserved stack
+    // area, initialize the three BIOS banks, and branch rather than returning
+    // to the SWI caller. Generated SWIs tail-dispatch; the changed PC unwinds
+    // callers through their existing guest-return checks.
+    const uint32_t entry = rd8(0x03007ffau) ? 0x02000000u : 0x08000000u;
+    runtime_msr_cpsr(0xdfu, 9); // System, IRQ/FIQ masked during reset
+    for (uint32_t address = 0x03007e00u; address < 0x03008000u; address += 4)
+        wr32(address, 0);
+    for (unsigned i = 0; i < 13; ++i) setR(i, 0);
+    for (unsigned i = 0; i < 5; ++i) g_cpu.r8_12_user[i] = 0;
+    g_cpu.banked_sp[ARM_BANK_SUPERVISOR] = 0x03007fe0u;
+    g_cpu.banked_sp[ARM_BANK_IRQ] = 0x03007fa0u;
+    g_cpu.banked_sp[ARM_BANK_USER] = 0x03007f00u;
+    g_cpu.banked_lr[ARM_BANK_SUPERVISOR] = g_cpu.banked_lr[ARM_BANK_IRQ] = 0;
+    g_cpu.banked_spsr[ARM_BANK_SUPERVISOR] = g_cpu.banked_spsr[ARM_BANK_IRQ] = 0;
+    g_cpu.banked_lr[ARM_BANK_USER] = entry;
+    setR(13, 0x03007f00u);
+    setR(14, entry);
+    runtime_tick(45);
+    g_cpu.cpsr = 0x1fu;
+    setR(15, entry);
+    g_runtime_resume_pc = 0;
+    g_bios_cart_started = 1;
+    gbarecomp::active_bus()->latch_bios_prefetch(0xdcu, false);
+    std::fprintf(stderr, "[GBA-PATH-AUDIT] phase=soft-reset service=native target=0x%08X\n", entry);
+}
+
 int dispatch_native(uint32_t swi) {
     // A BIOS-free bus cannot execute the recompiled retail reset routine:
     // its service table is image data, not protected/open-bus instructions.
+    if (swi == SWI_SOFT_RESET) {
+        do_soft_reset();
+        return 1;
+    }
     if (swi == SWI_REGISTER_RAM_RESET) do_register_ram_reset();
-    else if (!dispatch(swi)) return 0;
+    else if (!dispatch(swi)) {
+        // Never execute image-backed firmware against protected/open-bus data.
+        // Unsupported titles require an image before Play; report a dynamic
+        // request from modified code explicitly rather than inventing success.
+        std::fprintf(stderr, "Native BIOS service 0x%02X is unavailable without a BIOS image. "
+            "Select a BIOS in the launcher before using this feature.\n", swi);
+        std::abort();
+    }
     gbarecomp::active_bus()->latch_bios_prefetch(0x188u, false);
     return 1;
 }

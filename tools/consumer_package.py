@@ -4,13 +4,30 @@ from pathlib import Path
 import argparse, hashlib, json, os, shutil, subprocess, sys, tarfile, urllib.request, zipfile
 import re
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from consumer_build import pinned_source
+from consumer_build import pinned_source, resolve_release_version, stage_runtime_files
+from require_release import require_release
 
 ROOT = None
 META = None
 
 def run(*args,**kwargs): subprocess.run(list(map(str,args)),check=True,**kwargs)
 def sha(path): return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def title_path(key, default=None):
+    """Optional title-owned packaging data, never a build-machine side input."""
+    value = META.get(key, default)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f'release.json {key} must be a relative path or null')
+    source = (ROOT/value).resolve()
+    if not source.is_relative_to(ROOT):
+        raise ValueError(f'release.json {key} must stay inside the title repository')
+    if not source.exists():
+        if key in META:
+            raise ValueError(f'Missing declared packaging input: {source}')
+        return None
+    return source
 
 def stage_windows_dependencies(stage, mingw):
     """Follow imports so optional UI/rendering libraries are packaged completely."""
@@ -36,19 +53,26 @@ def main():
     p.add_argument('--mingw-root',type=Path,default=Path(os.environ.get('MINGW_PREFIX','C:/msys64/mingw64')))
     p.add_argument('--build-dir',type=Path,required=True)
     p.add_argument('--variant')
+    p.add_argument('--version',help='Release version override; otherwise use release.json')
     p.add_argument('--out-dir',type=Path,help='Fresh packaging destination (default: release-stage)')
     a=p.parse_args(); ROOT=a.project_root.resolve(); META=json.loads((ROOT/'release.json').read_text())
+    try:
+        META['version']=resolve_release_version(META,a.version,required=True)
+        docs=title_path('docs','docs')
+        launcher=title_path('launcher','recomp/launcher')
+        mods=title_path('mods','mods/preloaded')
+        artwork=title_path('artwork',META.get('boxart','recomp/launcher/boxart.tga'))
+        icon=title_path('icon','recomp/launcher/boxart.png')
+    except ValueError as error:
+        p.error(str(error))
     a.variant=a.variant or META['default_variant']
     if a.variant not in META['variants']: p.error('Unknown title variant: '+a.variant)
+    META['target']=META['variants'][a.variant].get('target',META['target'])
     build=a.build_dir.resolve()
-    cache=(build/'CMakeCache.txt').read_text()
-    for key, expected in (('GBARECOMP_BUILD_PROFILE','release'),
-                          ('GBARECOMP_EXECUTION_PROFILE','hle'),
-                          ('GBARECOMP_DEBUG_RINGS','OFF'),
-                          ('CMAKE_BUILD_TYPE','Release')):
-        match=re.search(r'^'+key+r':[^=]+=(.*)$', cache, re.M)
-        if not match or match.group(1).strip()!=expected:
-            p.error(f'Refusing to package: {key} must be {expected}. Build with --profile release.')
+    try:
+        require_release(build)
+    except (OSError, ValueError) as error:
+        p.error(str(error))
     for module, source in (('gbarecomp', a.engine or ROOT/'gbarecomp'),
                            ('recomp-ui', a.ui or ROOT/'recomp-ui')):
         pinned_source(ROOT, module, source)
@@ -59,17 +83,29 @@ def main():
     stage=out/name; stage.mkdir()
     exe=target+('.exe' if windows else '')
     shutil.copy2(build/exe,stage/exe)
-    shutil.copytree(build/'assets',stage/'assets')
-    shutil.copytree(ROOT/'mods/preloaded',stage/'mods')
-    shutil.copytree(ROOT/'docs',stage/'docs')
-    shutil.copytree(ROOT/'recomp/launcher',stage/'recomp/launcher')
+    if (build/'assets').is_dir():
+        shutil.copytree(build/'assets',stage/'assets')
+    if (build/'overlay_toolchain').is_dir():
+        shutil.copytree(build/'overlay_toolchain',stage/'overlay_toolchain')
+    if mods:
+        shutil.copytree(mods,stage/'mods',ignore=shutil.ignore_patterns('state.toml'))
+    if docs:
+        shutil.copytree(docs,stage/'docs')
+    if launcher:
+        shutil.copytree(launcher,stage/'recomp/launcher')
     for file in ('README.md','LICENSE', 'PERMISSIONS.md','baserom.md'):
-        shutil.copy2(ROOT/file,stage/file)
+        if (ROOT/file).is_file(): shutil.copy2(ROOT/file,stage/file)
+    try:
+        stage_runtime_files(ROOT,stage,META)
+    except (OSError, ValueError) as error:
+        p.error(str(error))
     config=META['variants'][a.variant]['config']
+    (stage/config).parent.mkdir(parents=True,exist_ok=True)
     shutil.copy2(ROOT/config,stage/config)
-    required=stage/'mods/packages'/META['package']/'1.0.0/manifest.toml'
-    if not required.is_file(): raise SystemExit('Missing game-owned mod catalog')
-    if (stage/'assets/img/boxart.tga').read_bytes()!=(ROOT/'recomp/launcher/boxart.tga').read_bytes():
+    if META.get('package'):
+        required=stage/'mods/packages'/META['package']/'1.0.0/manifest.toml'
+        if not required.is_file(): raise SystemExit('Missing game-owned mod catalog')
+    if artwork and (stage/'assets/img/boxart.tga').read_bytes()!=artwork.read_bytes():
         raise SystemExit('Wrong title boxart staged')
     if windows:
         for dll in ('SDL2.dll','libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll','zlib1.dll','libEGL.dll','libGLESv2.dll'):
@@ -101,7 +137,12 @@ def main():
         # Portable directory archive as well as the launchable AppImage.
         archive=out/(name+'.tar.gz')
         with tarfile.open(archive,'w:gz') as t: t.add(stage,arcname=name)
-        appimage(stage,out/name)
+        # An AppImage needs a committed PNG icon. A title without one still
+        # receives the portable directory archive, without inventing artwork.
+        if icon:
+            appimage(stage,out/name,icon)
+        elif META.get('appimage'):
+            raise SystemExit('AppImage packaging requires release.json icon (a title-owned PNG)')
     (out/(name+'.sha256')).write_text(sha(archive)+'  '+archive.name+'\n')
     print('PACKAGED',archive,sha(archive),flush=True)
 
@@ -116,13 +157,13 @@ def tool(name,expected):
     if sha(dest)!=expected: raise SystemExit(f'Packaging tool hash mismatch: {dest}')
     dest.chmod(0o755); return dest
 
-def appimage(stage,prefix):
+def appimage(stage,prefix,icon_source):
     target=META['target']; app=Path(str(prefix)+'.AppDir'); app.mkdir()
     usr=app/'usr/bin'; usr.mkdir(parents=True)
     for path in stage.iterdir():
         if path.is_dir(): shutil.copytree(path,usr/path.name)
         else: shutil.copy2(path,usr/path.name)
-    icon=app/(target+'.png'); shutil.copy2(ROOT/'recomp/launcher/boxart.png',icon)
+    icon=app/(target+'.png'); shutil.copy2(icon_source,icon)
     desktop=app/(target+'.desktop')
     desktop.write_text(f'[Desktop Entry]\nType=Application\nName={META["name"]} Recompiled\nExec={target}\nIcon={target}\nCategories=Game;\nTerminal=false\n')
     env=dict(os.environ,APPIMAGE_EXTRACT_AND_RUN='1',ARCH='x86_64',NO_STRIP='1')

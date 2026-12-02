@@ -5,7 +5,7 @@
 # tree's `build/` keeps using the dynamic link; this script always
 # uses a separate `build-release/` so the two don't fight.
 #
-# Output: F:\Projects\gbarecomp\gbarecomp\gba.exe (or path of choice).
+# Output: gba.exe in the engine checkout.
 #
 # Usage:
 #   .\tools\package_release.ps1
@@ -13,7 +13,8 @@
 
 param(
     [string]$Version  = "v0.1.0",
-    [string]$BuildDir = "build-release"
+    [string]$BuildDir = "build-release",
+    [string]$Python = "python"
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,19 +28,20 @@ $env:PATH = "$MingwBin;$env:PATH"
 
 # Configure (idempotent — only runs if the build dir is fresh).
 if (-not (Test-Path (Join-Path $BuildPath "CMakeCache.txt"))) {
-    cmake -S $Root -B $BuildPath -G Ninja `
+    & "$MingwBin\cmake.exe" -S $Root -B $BuildPath -G Ninja `
         -DCMAKE_BUILD_TYPE=Release `
         -DGBARECOMP_BUILD_PROFILE=release `
+        -DGBARECOMP_EXECUTION_PROFILE=hle `
         -DGBARECOMP_STATIC_RELEASE=ON `
         "-DCMAKE_EXE_LINKER_FLAGS=-static -static-libgcc -static-libstdc++"
+    if ($LASTEXITCODE -ne 0) { throw "Release configure failed ($LASTEXITCODE)." }
 }
 
 # Build only what we ship.
-$buildCache = Get-Content -LiteralPath (Join-Path $BuildPath 'CMakeCache.txt') -Raw
-if ($buildCache -notmatch '(?m)^GBARECOMP_BUILD_PROFILE:STRING=release\r?$') {
-    throw 'Refusing to package a quick or legacy build. Configure with GBARECOMP_BUILD_PROFILE=release.'
-}
-cmake --build $BuildPath --target bios_smoke
+& $Python (Join-Path $PSScriptRoot 'require_release.py') --build-dir $BuildPath
+if ($LASTEXITCODE -ne 0) { throw 'Release profile validation failed.' }
+& "$MingwBin\cmake.exe" --build $BuildPath --target bios_smoke
+if ($LASTEXITCODE -ne 0) { throw "Release build failed ($LASTEXITCODE)." }
 
 # Strip debug symbols — knocks the static-linked binary from ~6 MB
 # down to ~2 MB without affecting behavior.

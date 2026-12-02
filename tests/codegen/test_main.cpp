@@ -263,76 +263,78 @@ bool run_runtime_trace_gate_cases() {
     EnvSnapshot env(kTraceEnvVars,
                     sizeof(kTraceEnvVars) / sizeof(kTraceEnvVars[0]));
     clear_trace_env();
+    constexpr bool expected_enabled = GBARECOMP_DEBUG_RINGS != 0;
 
     runtime_trace_reset();
-    if (!expect_trace_state("default env", false)) return false;
+    if (!expect_trace_state("build profile", expected_enabled)) return false;
     seed_trace_state();
-    if (!trace_event_preserves_guest_state("disabled trace")) return false;
-    if (!expect_empty_trace("disabled trace")) return false;
+    if (!trace_event_preserves_guest_state("build-selected trace")) return false;
+    if (!expected_enabled && !expect_empty_trace("player trace")) return false;
 
     set_env_var("GBARECOMP_RUNTIME_TRACE", "");
     runtime_trace_reset();
-    if (!expect_trace_state("empty runtime trace env", false)) return false;
+    if (!expect_trace_state("empty legacy trace env", expected_enabled)) return false;
 
     set_env_var("GBARECOMP_RUNTIME_TRACE", "0");
     runtime_trace_reset();
-    if (!expect_trace_state("runtime trace env 0", false)) return false;
+    if (!expect_trace_state("legacy trace env 0", expected_enabled)) return false;
 
     set_env_var("GBARECOMP_RUNTIME_TRACE", "1");
     runtime_trace_reset();
-    if (!expect_trace_state("runtime trace env 1", true)) return false;
+    if (!expect_trace_state("legacy trace env 1", expected_enabled)) return false;
     seed_trace_state();
     if (!trace_event_preserves_guest_state("enabled trace")) return false;
     RuntimeTraceEntry entries[1] = {};
     uint32_t count = runtime_trace_copy_recent(entries, 1);
-    if (count != 1u || entries[0].kind != RUNTIME_TRACE_BRANCH ||
+    if (expected_enabled && (count != 1u || entries[0].kind != RUNTIME_TRACE_BRANCH ||
         entries[0].pc != 0x08000100u ||
-        entries[0].cycles != 0x123456789ull) {
+        entries[0].cycles != 0x123456789ull)) {
         std::printf("FAIL runtime_trace_gate: enabled trace entry mismatch "
                     "count=%u kind=%u pc=0x%08X cycles=%llu\n",
                     count, entries[0].kind, entries[0].pc,
                     entries[0].cycles);
         return false;
     }
+    if (!expected_enabled && !expect_empty_trace("legacy env cannot arm player trace")) return false;
 
     unset_env_var("GBARECOMP_RUNTIME_TRACE");
     runtime_trace_reset();
-    if (!expect_trace_state("reset disables after env clear", false)) {
+    if (!expect_trace_state("reset keeps build profile", expected_enabled)) {
         return false;
     }
     if (!expect_empty_trace("reset clears trace ring")) return false;
 
     set_env_var("GBARECOMP_ABORT_AFTER_BRANCHES", "0");
     runtime_trace_reset();
-    if (!expect_trace_state("numeric branch-count watchpoint", true)) {
+    if (!expect_trace_state("numeric branch-count watchpoint", expected_enabled)) {
         return false;
     }
 
     unset_env_var("GBARECOMP_ABORT_AFTER_BRANCHES");
     set_env_var("GBARECOMP_ABORT_ON_MEM_WRITE_ADDR", "0");
     runtime_trace_reset();
-    if (!expect_trace_state("numeric mem-write watchpoint", true)) {
+    if (!expect_trace_state("numeric mem-write watchpoint", expected_enabled)) {
         return false;
     }
 
     unset_env_var("GBARECOMP_ABORT_ON_MEM_WRITE_ADDR");
     set_env_var("GBARECOMP_ABORT_ON_BRANCH_PC", "0");
     runtime_trace_reset();
-    if (!expect_trace_state("numeric branch-PC watchpoint", true)) {
+    if (!expect_trace_state("numeric branch-PC watchpoint", expected_enabled)) {
         return false;
     }
 
     unset_env_var("GBARECOMP_ABORT_ON_BRANCH_PC");
     set_env_var("GBARECOMP_ABORT_ON_BIOS_WRITE", "0");
     runtime_trace_reset();
-    if (!expect_trace_state("existing BIOS watchpoint presence", true)) {
+    if (!expect_trace_state("existing BIOS watchpoint presence", expected_enabled)) {
         return false;
     }
 
     unset_env_var("GBARECOMP_ABORT_ON_BIOS_WRITE");
     set_env_var("GBARECOMP_ABORT_ON_MEM_READ_HIGH", "0");
     runtime_trace_reset();
-    if (!expect_trace_state("existing mem-read-high presence", true)) {
+    if (!expect_trace_state("existing mem-read-high presence", expected_enabled)) {
         return false;
     }
 

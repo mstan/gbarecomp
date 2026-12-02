@@ -152,25 +152,6 @@ const char* trace_kind_name(uint32_t kind) {
     }
 }
 
-bool env_flag_enabled(const char* name) {
-    const char* value = std::getenv(name);
-    return value && value[0] != '\0' && value[0] != '0';
-}
-
-bool env_present(const char* name) {
-    return std::getenv(name) != nullptr;
-}
-
-bool trace_enabled_from_env() {
-    return env_flag_enabled("GBARECOMP_RUNTIME_TRACE") ||
-           env_present("GBARECOMP_TRACE_ON_DISPATCH_MISS") ||
-           env_present("GBARECOMP_ABORT_ON_BIOS_WRITE") ||
-           env_present("GBARECOMP_ABORT_ON_MEM_WRITE_ADDR") ||
-           env_present("GBARECOMP_ABORT_ON_MEM_READ_HIGH") ||
-           env_present("GBARECOMP_ABORT_AFTER_BRANCHES") ||
-           env_present("GBARECOMP_ABORT_ON_BRANCH_PC");
-}
-
 }  // namespace
 
 extern "C" unsigned g_runtime_trace_enabled =

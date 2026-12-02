@@ -52,3 +52,36 @@ are separate renderer work; this build change does not claim to provide them.
 
 During engine integration, `--engine` and `--ui` explicitly select preview
 checkouts. Final title pins must name merged default-branch commits.
+
+## Existing title declarations
+
+Titles retaining their existing CMake declaration use the same engine's
+`tools/consumer_build.py` with a data-only `release.json`. Each variant names
+its original ROM hash, config and generated directory; `target` may override
+the manifest's default target. The generated directory is relative to the build
+tree; `--generated-dir` explicitly selects another output directory. The selected target variant is passed as
+`GBA_GAME_VARIANT`, and `GBA_GAME_GENERATED_ROOT` selects build-tree output.
+An optional `runtime_files` list stages declared title-relative files or
+directories into the build and package with their paths preserved.
+
+For a quick pre-commit check, stage the engine/UI gitlinks and use
+`--staged-pins --engine <checkout> --ui <checkout>`. Both sources must be clean
+and exactly match the stage-0 index commits. This mode refuses packaging and
+the release profile, and rechecks the configured quick profile before building.
+Normal builds and packaging use the committed HEAD pins.
+
+An optional variant `generation_script` names a tracked title-owned Python
+derivation script. The engine invokes it with `--compiler`, `--rom` (the
+unmodified original) and `--out`. `generation_inputs` maps script flags to
+explicit input keys; for example `{"ips":"definitive14_ips"}` requires
+`--generation-input definitive14_ips=<path>` and supplies `--ips <path>`.
+The script owns only the title-specific derivation; the build pipeline remains
+in the engine. Missing or unknown inputs fail before compilation.
+
+`--package` selects the release profile unless a profile was explicitly given;
+an explicit quick profile is refused. `--version` overrides the manifest's
+version and is required for packaging when the manifest has no version.
+Packagers call `tools/require_release.py --build-dir <build>` before copying
+artifacts. This validates release/HLE/rings-off/Release from CMake's cache.
+The same tool's `--qa-stop` and `--lle` modes validate named qualification and
+interpreter-reference builds; legacy strict environment switches do nothing.

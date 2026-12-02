@@ -190,8 +190,9 @@ runtime_trace {count?}
   `GBARECOMP_AUDIO_FIFO_TRACE=1`. It records FIFO timer-step metadata only and
   does not affect FIFO consumption or mixed audio output.
 - `runtime_trace {"count":C}` -> `{ok,enabled,count,entries:[...]}`. Query of
-  the opt-in runtime event trace. Enable it with `GBARECOMP_RUNTIME_TRACE=1` or
-  the existing trace/watchpoint environment options. `enabled=false` means trace
+  the build-selected runtime event trace. Development builds capture by default;
+  player release builds compile capture out. Environment values do not arm it.
+  `enabled=false` means trace
   capture is off, distinct from an enabled runtime trace with no events yet.
 
 ## Comparison & verification

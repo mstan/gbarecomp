@@ -63,6 +63,9 @@ struct ExtendedViewFrameInfo {
 // constants from GbaBios, empty ROM hash that forces the user to
 // provide --config or --rom-sha1).
 struct RunOptions {
+    // Title data: false while this title needs firmware services outside the
+    // native catalog. HLE remains selected; a supplied image services the gaps.
+    bool bios_free_supported = false;
     // Optional adapter installed by games that link gbarecomp_netplay.
     std::shared_ptr<GbaNetplayLaunch> netplay;
     const char*   builtin_game_name = nullptr;
@@ -391,6 +394,6 @@ int run_game(int argc, char** argv, const RunOptions& opts = {});
 
 // The launcher uses this to decide whether an empty BIOS selection can Play.
 bool has_recompiled_bios();
-bool requires_bios_image();
+bool requires_bios_image(const RunOptions* options = nullptr);
 
 }  // namespace gbarecomp
