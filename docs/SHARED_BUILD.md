@@ -117,6 +117,9 @@ instructions only when every executable generated domain declares instruction
 accounting. Missing metadata or an empty denominator produces `n/a`. Native HLE
 operations do not invent a guest-instruction equivalent. Host-only shadow runs
 are excluded, and the counters are independent of debug rings and saved state.
+Counts include all simulated machines and rollback re-runs, rather than unique
+game instructions. Straight-line runs charge once; yields and guarded exits
+refund their unexecuted suffix. Safe-point adapters also refund on exceptions.
 MP2K PCM entry-call coverage is named separately and describes the current
 machines' audit epochs. It is not a measure of all sound work; the latter is
 reported as unmeasured until both paths have a comparable work denominator.

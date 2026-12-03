@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <exception>
 #include <fstream>
 #include <stdexcept>
 
@@ -78,7 +79,7 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
                 total.guest_window += audit.guest_window;
                 total.guest_input += audit.guest_input;
             }
-            report_execution_coverage(total);
+            report_execution_coverage(total, std::uncaught_exceptions() == 0);
         }
     } coverage{simulation, players};
     simulation.set_native_slices(true);

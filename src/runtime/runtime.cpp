@@ -86,6 +86,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -1712,16 +1713,16 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 
     const auto bind_native_guard_source = [](const std::vector<uint8_t>& source) {
         // Hash the actual verified input at cold load, then retain an owned
-        // immutable copy outside every writable cartridge/RAM view.
+        // immutable guard spans outside every writable cartridge/RAM view.
         const auto identity = gba::sha1(source.data(), source.size()).hex();
         if (runtime_bind_native_ram_image(source.data(), static_cast<uint32_t>(source.size()),
                                           identity.c_str())) return true;
-        std::fprintf(stderr, "[gbarecomp:runtime] compiled RAM guards do not match the verified code image\n");
+        std::fprintf(stderr, "[gbarecomp:runtime] some compiled RAM guards are unbound; guarded functions use the counted fallback\n");
         return false;
     };
     // Netplay returns below, so its immutable original baseline is bound here
     // too. Ordinary data/code mods later keep this original comparison source.
-    if (!bind_native_guard_source(rom)) return 1;
+    bind_native_guard_source(rom);
 
     if (netplay) {
         // Netplay leaves before the single-machine bring-up/reset below.
@@ -1819,7 +1820,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         runtime_select_native_program(selected_native_program->program);
         // This image passed the exact prepared-native-program catalog check.
         // Freeze it before publishing any subsequent writable mod plans.
-        if (!bind_native_guard_source(rom)) return 1;
+        bind_native_guard_source(rom);
         if (args.save_path.empty()) {
             auto path = std::filesystem::u8path(args.rom);
             path.replace_extension(std::string(".") + selected_native_program->save_namespace + ".sav");
@@ -2391,7 +2392,9 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     g_runtime_compiled_guest_instructions = 0;
     struct CoverageReport {
         const gba::GbaBus& bus;
-        ~CoverageReport() { report_execution_coverage(bus.mp2k_native_audit()); }
+        ~CoverageReport() {
+            report_execution_coverage(bus.mp2k_native_audit(), std::uncaught_exceptions() == 0);
+        }
     } coverage{bus};
 
     // Skip the BIOS intro. On a fresh boot (never when resuming a savestate),
@@ -3562,7 +3565,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
             HostWindow::report_graphics_error("Native GPU graphics could not start. A compatible GPU renderer is required.");
 #elif defined(GBARECOMP_ANDROID_LEGACY_RENDERER)
-            HostWindow::report_graphics_error("The Android legacy graphics renderer could not start.");
+            HostWindow::report_graphics_error("The game picture could not start on this device.");
 #endif
             gbarecomp::overlay_loader_shutdown();
             runtime_shutdown();

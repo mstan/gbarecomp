@@ -265,6 +265,7 @@ COPY = re.compile(r'^/\* Byte-verified ROM copy from 0x([0-9A-F]{8}) \*/')
 GUARD = re.compile(r'^const uint8_t ram_bytes_(\d+)\[\] = \{([\d,u]*)\};$')
 IMMUTABLE_GUARD = re.compile(r'^/\* Immutable source guard (\d+): offset=0x([0-9A-F]{8}), '
                              r'size=(\d+), image_sha1=([0-9a-f]{40}) \*/$')
+UNBOUND_GUARD = re.compile(r'^/\* Unbound source guard (\d+): size=(\d+) \*/$')
 TEMPLATE = re.compile(r'^(.*?)ram_aot_(\d+)(?:_cart)?$')
 OTHER_PATH = re.compile(rb'(?i)(?:[FG]:[\\/](?:Temp|Projects)[\\/]|C:[\\/]Users[\\/])[\x20-\x7e]{3,160}')
 OTHER_PATH16 = re.compile(rb'(?i)(?:[FG]\x00:\x00[\\/]\x00|C\x00:\x00[\\/]\x00U\x00s\x00e\x00r\x00s\x00[\\/]\x00)(?:[\x20-\x7e]\x00){3,160}')
@@ -291,6 +292,7 @@ def instruction_evidence(build, generated, parts):
     """Describe decoded input sites; never grant an artifact-use exemption."""
     import tomllib
     guards, immutable, covered, origins = {}, {}, {}, {}
+    unbound = set()
     copies = set()
     source_files = set()
     validated = set()
@@ -327,6 +329,13 @@ def instruction_evidence(build, generated, parts):
                         raise ValueError('Conflicting immutable RAM source guard descriptors')
                     immutable[key] = descriptor
                     covered[key] = bytearray(size)
+                match = UNBOUND_GUARD.match(line.rstrip())
+                if match:
+                    key, size = (dispatch.parent, prefix, int(match[1])), int(match[2])
+                    if size == 0 or size > len(parts[0]['data']):
+                        raise ValueError('Unbound RAM source guard has invalid span size')
+                    unbound.add(key)
+                    covered[key] = bytearray(size)
     if 0 not in validated:
         raise ValueError('Generated corpus lacks a verified original-image identity; regenerate through the shared recipe')
     for source in source_files:
@@ -352,14 +361,16 @@ def instruction_evidence(build, generated, parts):
                     current = (shard.parent, template[1], int(template[2])) if template else None
                     canonical = None
                     if current is not None:
-                        if current not in guards and current not in immutable:
+                        if current not in covered:
                             raise ValueError('Generated RAM body has no corresponding source guard')
-                        if current in immutable:
+                        if current in unbound:
+                            origins[current] = None
+                        elif current in immutable:
                             source = 0x08000000 + immutable[current]['offset']
                             if pending_source is not None and pending_source != source:
                                 raise ValueError('RAM source comment disagrees with immutable descriptor')
                             origins[current] = source
-                        if pending_source is not None:
+                        if pending_source is not None and current not in unbound:
                             origins[current] = pending_source
                         if current not in origins:
                             raise ValueError('Generated RAM body has no ROM source mapping')
@@ -380,6 +391,8 @@ def instruction_evidence(build, generated, parts):
                     # Prepared/prefixed images can differ from the original.
                     # Only matching decoded opcodes describe original-input
                     # positions; source descriptors do not whitelist payloads.
+                    if origins[current] is None:
+                        continue  # Explicitly untrusted: no original-input annotation.
                     origin = origins[current] - 0x08000000 + offset
                     image = parts[0]['data']
                     if 0 <= origin <= len(image) - width and image[origin:origin + width] == opcode:

@@ -550,6 +550,96 @@ std::string emit_function_body_str(
                                 fn.alias_entries.end());
     ctx.in_body_goto_targets = &in_body_goto_targets;
 
+    std::unordered_map<uint32_t,std::vector<armv4t::Instr>> native_blocks;
+    std::unordered_map<uint32_t,uint32_t> native_ends;
+    std::unordered_set<uint32_t> native_refs;
+    for (const auto& span : spans) {
+        if(native_regions && !runtime_ram_placement && fn_source_addr==fn.addr &&
+           (span.start>>24)>=8 && (span.end>>24)<=13) {
+            uint32_t scan=span.start;
+            while(scan<span.end) {
+                std::vector<armv4t::Instr> block;
+                const uint32_t first=scan;
+                while(scan<span.end && block.size()<8) {
+                    // Resume aliases are side entries to the maintained body,
+                    // not barriers for a fresh straight-line native entry.
+                    // Actual loop headers retain their own fast entry.
+                    if(scan!=first && backward_targets.count(scan)) break;
+                    std::size_t offset=0;
+                    if(!source_offset_for(scan,step,&offset)) break;
+                    uint32_t opcode=0;
+                    for(unsigned b=0;b<step;++b) opcode|=uint32_t(rom[offset+b])<<(b*8);
+                    auto instruction=step==2 ? armv4t::ThumbDecoder::decode(uint16_t(opcode),scan)
+                                            : armv4t::ArmDecoder::decode(opcode,scan);
+                    if(!armv4t::ArmCodegen::supports_native_region(instruction) ||
+                       (alu_immediate_override_pcs && alu_immediate_override_pcs->count(scan))) break;
+                    block.push_back(instruction);scan+=step;
+                }
+                if(block.size()>=4) {
+                    for(const auto& instruction:block) switch(instruction.op) {
+                        case armv4t::IrOp::LDR: case armv4t::IrOp::LDRB:
+                        case armv4t::IrOp::LDRH: case armv4t::IrOp::LDRSB:
+                        case armv4t::IrOp::LDRSH: case armv4t::IrOp::STR:
+                        case armv4t::IrOp::STRB: case armv4t::IrOp::STRH:
+                            native_refs.insert(instruction.pc);break;
+                        default:break;
+                    }
+                    native_ends[scan]=first;native_blocks[first]=std::move(block);
+                }
+                if(scan==first) scan+=step;
+            }
+        }
+    }
+
+    // Accounting has its own control-flow runs. Resume aliases alone are
+    // side entries, not barriers on ordinary fallthrough. Native-region
+    // escape/ref/end entries do delimit runs: they may bypass an earlier
+    // ordinary charge after settling their accepted prefix independently.
+#if defined(ARMV4T_GBA_HAS_RUN_INSTRUCTION_ACCOUNTING)
+    constexpr const char* instruction_counter="g_runtime_compiled_guest_instructions";
+    std::unordered_set<uint32_t> run_leaders=backward_targets;
+    std::unordered_map<uint32_t,uint32_t> run_remaining;
+    std::vector<std::vector<armv4t::Instr>> decoded_spans;
+    for (const auto& span:spans) {
+        run_leaders.insert(span.start);
+        auto& decoded=decoded_spans.emplace_back();
+        for (uint32_t at=span.start;at<span.end;at+=step) {
+            std::size_t off=0;
+            if (!source_offset_for(at,step,&off)) break;
+            uint32_t opcode=0;
+            for (uint32_t b=0;b<step;++b) opcode|=uint32_t(rom[off+b])<<(8u*b);
+            auto ins=step==2 ? armv4t::ThumbDecoder::decode(uint16_t(opcode),at)
+                             : armv4t::ArmDecoder::decode(opcode,at);
+            decoded.push_back(ins);
+            if (armv4t::ArmCodegen::instruction_run_ends_after(ins) && at+step<span.end)
+                run_leaders.insert(at+step);
+            if (ins.op==armv4t::IrOp::B || ins.op==armv4t::IrOp::BL)
+                run_leaders.insert(ins.branch_target);
+            if (const auto branch=link_branch_targets.find(at);branch!=link_branch_targets.end())
+                run_leaders.insert(branch->second);
+        }
+    }
+    for (const auto& block:native_blocks) run_leaders.insert(block.first);
+    run_leaders.insert(native_refs.begin(),native_refs.end());
+    for (const auto& end:native_ends) run_leaders.insert(end.first);
+    std::size_t accounting_runs=0,accounting_instructions=0;
+    for (const auto& decoded:decoded_spans) {
+        for (std::size_t first=0;first<decoded.size();) {
+            std::size_t end=first+1;
+            while (end<decoded.size() && !run_leaders.count(decoded[end].pc) &&
+                   !armv4t::ArmCodegen::instruction_run_ends_after(decoded[end-1])) ++end;
+            run_leaders.insert(decoded[first].pc);
+            for (std::size_t n=first;n<end;++n)
+                run_remaining[decoded[n].pc]=uint32_t(end-n);
+            ++accounting_runs;
+            accounting_instructions+=end-first;
+            first=end;
+        }
+    }
+    appendf(out,"    /* guest instruction accounting: %zu runs, %zu instructions; resume aliases do not split runs */\n",
+            accounting_runs,accounting_instructions);
+#endif
+
     uint32_t pc = fn.addr;
 
     // Mid-function alias entries (resume points rolled into this host). When
@@ -572,7 +662,15 @@ std::string emit_function_body_str(
             " g_runtime_resume_pc = 0u;\n");
         appendf(out, "        switch (_resume) {\n");
         for (uint32_t a : fn.alias_entries) {
+#if defined(ARMV4T_GBA_HAS_RUN_INSTRUCTION_ACCOUNTING)
+            appendf(out,"        case 0x%08Xu:\n",a);
+            if (const auto remaining=run_remaining.find(a);
+                remaining!=run_remaining.end() && !run_leaders.count(a))
+                out+=armv4t::ArmCodegen::emit_instruction_run_begin(instruction_counter,remaining->second);
+            appendf(out,"            goto L_%08X;\n",a);
+#else
             appendf(out, "        case 0x%08Xu: goto L_%08X;\n", a, a);
+#endif
         }
         appendf(out, "        default: break;\n");
         appendf(out, "        }\n    }\n");
@@ -612,44 +710,6 @@ std::string emit_function_body_str(
             ctx.runtime_pc_base = "(_ram_base + " +
                 std::to_string(span.start - fn.addr) + "u)";
         }
-        std::unordered_map<uint32_t,std::vector<armv4t::Instr>> native_blocks;
-        std::unordered_map<uint32_t,uint32_t> native_ends;
-        std::unordered_set<uint32_t> native_refs;
-        if(native_regions && !runtime_ram_placement && fn_source_addr==fn.addr &&
-           (span.start>>24)>=8 && (span.end>>24)<=13) {
-            uint32_t scan=span.start;
-            while(scan<span.end) {
-                std::vector<armv4t::Instr> block;
-                const uint32_t first=scan;
-                while(scan<span.end && block.size()<8) {
-                    // Resume aliases are side entries to the maintained body,
-                    // not barriers for a fresh straight-line native entry.
-                    // Actual loop headers retain their own fast entry.
-                    if(scan!=first && backward_targets.count(scan)) break;
-                    std::size_t offset=0;
-                    if(!source_offset_for(scan,step,&offset)) break;
-                    uint32_t opcode=0;
-                    for(unsigned b=0;b<step;++b) opcode|=uint32_t(rom[offset+b])<<(b*8);
-                    auto instruction=step==2 ? armv4t::ThumbDecoder::decode(uint16_t(opcode),scan)
-                                            : armv4t::ArmDecoder::decode(opcode,scan);
-                    if(!armv4t::ArmCodegen::supports_native_region(instruction) ||
-                       (alu_immediate_override_pcs && alu_immediate_override_pcs->count(scan))) break;
-                    block.push_back(instruction);scan+=step;
-                }
-                if(block.size()>=4) {
-                    for(const auto& instruction:block) switch(instruction.op) {
-                        case armv4t::IrOp::LDR: case armv4t::IrOp::LDRB:
-                        case armv4t::IrOp::LDRH: case armv4t::IrOp::LDRSB:
-                        case armv4t::IrOp::LDRSH: case armv4t::IrOp::STR:
-                        case armv4t::IrOp::STRB: case armv4t::IrOp::STRH:
-                            native_refs.insert(instruction.pc);break;
-                        default:break;
-                    }
-                    native_ends[scan]=first;native_blocks[first]=std::move(block);
-                }
-                if(scan==first) scan+=step;
-            }
-        }
         while (pc < span.end) {
             std::size_t off = 0;
             if (!source_offset_for(pc, step, &off)) break;
@@ -666,7 +726,11 @@ std::string emit_function_body_str(
                 ins = armv4t::ArmDecoder::decode(w, pc);
             }
 
-            if (backward_targets.count(pc) != 0 || alias_set.count(pc) != 0) {
+            if (backward_targets.count(pc) != 0 || alias_set.count(pc) != 0
+#if defined(ARMV4T_GBA_HAS_RUN_INSTRUCTION_ACCOUNTING)
+                || run_leaders.count(pc) != 0
+#endif
+            ) {
                 appendf(out, "L_%08X:\n", pc);
             }
             // Leaders: span starts and loop headers, so every loop iteration
@@ -692,6 +756,11 @@ std::string emit_function_body_str(
             if(native_refs.count(pc)) appendf(out,
                 "#if defined(GBARECOMP_NATIVE_REGIONS) && defined(__cplusplus) && !defined(GBA_COSIM)\nNR_REF_%x:\n#endif\n",pc);
 
+#if defined(ARMV4T_GBA_HAS_RUN_INSTRUCTION_ACCOUNTING)
+            const uint32_t remaining=run_remaining.at(pc);
+            if (run_leaders.count(pc))
+                out+=armv4t::ArmCodegen::emit_instruction_run_begin(instruction_counter,remaining);
+#endif
             std::string line = armv4t::format_ir(ins);
             appendf(out, "    /* %08X  %s */\n", pc, line.c_str());
 
@@ -705,8 +774,8 @@ std::string emit_function_body_str(
             ctx.runtime_arm_immediate = runtime_ram_placement &&
                 armv4t::ArmCodegen::supports_runtime_arm_immediate(ins);
             std::string emitted = armv4t::ArmCodegen::emit_instr(ins, ctx, &ni
-#if defined(ARMV4T_GBA_HAS_GUEST_INSTRUCTION_ACCOUNTING)
-                , "g_runtime_compiled_guest_instructions"
+#if defined(ARMV4T_GBA_HAS_RUN_INSTRUCTION_ACCOUNTING)
+                , instruction_counter, remaining
 #endif
             );
             if (runtime_ram_placement) {
@@ -715,25 +784,29 @@ std::string emit_function_body_str(
                     opcode |= uint32_t(rom[off + b]) << (8u * b);
                 std::string guard;
                 // A failed live-byte check leaves the activation: charge the
-                // pending block first.
+                // pending cycles only after refunding every unexecuted fetch.
+                std::string guard_refund;
+#if defined(ARMV4T_GBA_HAS_RUN_INSTRUCTION_ACCOUNTING)
+                guard_refund=armv4t::ArmCodegen::emit_instruction_run_refund(instruction_counter,remaining);
+#endif
                 const char* guard_flush = block
                     ? "        if (_blk) { runtime_tick(_blk); _blk = 0u; }\n" : "";
                 if (ctx.runtime_arm_immediate) appendf(guard,
                     "    if (!runtime_native_ram_instruction_matches_masked("
                     "_ram_base + %uu, 0x%08Xu, %uu, 0xFFFFF000u)) {\n"
-                    "%s"
+                    "%s%s"
                     "        g_cpu.R[15] = _ram_base + %uu;\n"
                     "        GBARECOMP_TAIL_DISPATCH(_ram_base + %uu);\n"
                     "    }\n",
-                    pc - fn.addr, opcode, step, guard_flush, pc - fn.addr, pc - fn.addr);
+                    pc - fn.addr, opcode, step, guard_refund.c_str(),guard_flush, pc - fn.addr, pc - fn.addr);
                 else appendf(guard,
                     "    if (!runtime_native_ram_instruction_matches("
                     "_ram_base + %uu, 0x%08Xu, %uu)) {\n"
-                    "%s"
+                    "%s%s"
                     "        g_cpu.R[15] = _ram_base + %uu;\n"
                     "        GBARECOMP_TAIL_DISPATCH(_ram_base + %uu);\n"
                     "    }\n",
-                    pc - fn.addr, opcode, step, guard_flush, pc - fn.addr, pc - fn.addr);
+                    pc - fn.addr, opcode, step, guard_refund.c_str(),guard_flush, pc - fn.addr, pc - fn.addr);
                 emitted = guard + emitted;
             }
             if (has_aliases || native_regions) {

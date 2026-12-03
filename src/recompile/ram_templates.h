@@ -11,6 +11,9 @@ namespace gbarecomp {
 // Statically discovered instruction spans, compiled before the game runs.
 // Fixed instruction fields are guarded; supported immediate operands are live
 // data. Matching neither decodes instructions nor creates executable code.
+struct RamCodeInitializerWord {
+    uint32_t offset, expected, replacement;
+};
 struct RamCodeTemplate {
     Function function;
     std::vector<uint8_t> bytes;
@@ -18,6 +21,8 @@ struct RamCodeTemplate {
     // Optional per-byte guards. Only an AL, non-S MOV/ADD immediate operand
     // may be data; operation, condition, registers and flags stay exact.
     std::vector<uint8_t> masks;
+    // Proven compare-and-replace initializer operations, in execution order.
+    std::vector<RamCodeInitializerWord> initializer_words{};
 };
 
 std::vector<RamCodeTemplate> collect_ram_code_templates(

@@ -248,6 +248,9 @@ typedef struct RuntimeNativeRamCodeSource {
     const uint8_t* iwram;
 } RuntimeNativeRamCodeSource;
 extern RuntimeNativeRamCodeSource g_runtime_native_ram_code_source;
+typedef struct RuntimeNativeRamInitializerWord {
+    uint32_t offset, expected, replacement;
+} RuntimeNativeRamInitializerWord;
 typedef struct RuntimeNativeRamTemplate {
     const uint8_t* bytes; // authored guard, or null until a generated source is bound
     uint32_t size;
@@ -258,6 +261,8 @@ typedef struct RuntimeNativeRamTemplate {
     uint32_t source_offset;
     uint32_t source_image_size;
     const char* source_image_sha1;
+    const RuntimeNativeRamInitializerWord* initializer_words;
+    uint32_t initializer_word_count;
 } RuntimeNativeRamTemplate;
 typedef struct RuntimeNativeRamEntry {
     uint64_t key;  // (guarded opcode bits << 1) | thumb, sorted ascending
@@ -268,8 +273,10 @@ void runtime_register_native_ram_templates(
     const RuntimeNativeRamTemplate* templates, uint32_t template_count,
     const RuntimeNativeRamEntry* entries, uint32_t entry_count);
 // Cold initialization only. The caller hashes the verified input image; this
-// copies it into private immutable storage and binds generated guard pointers.
-// Native program selection/reset releases the prior source and bindings.
+// copies only guarded spans into private storage, applies proven initializer
+// words, and binds their immutable pointers. Unbound templates remain guarded
+// and miss to the counted per-function fallback; failure never grants trust.
+// Native program selection/reset releases the prior spans and bindings.
 int runtime_bind_native_ram_image(const uint8_t* image, uint32_t size,
                                   const char* verified_sha1);
 extern GBARECOMP_TAIL_ARG_TLS uint32_t g_runtime_native_ram_base;
@@ -488,6 +495,15 @@ bool runtime_should_yield(void);
 // return to the dispatcher, exactly like runtime_should_yield().
 extern uint32_t g_runtime_slow_path;
 bool runtime_block_boundary(uint32_t pending_cycles);
+
+// Batched audit emission replaces its existing safe-point calls with these
+// adapters. On a throw they refund only the caller's unexecuted suffix; normal
+// execution makes no counter write here. int keeps the overlay C ABI exact.
+int runtime_instruction_run_should_yield(uint64_t* counter, uint32_t remaining);
+int runtime_instruction_run_block_boundary(uint32_t pending_cycles,
+                                           uint64_t* counter, uint32_t remaining);
+void runtime_instruction_run_tick(uint32_t cycles, uint64_t* counter,
+                                  uint32_t remaining_after);
 
 // ── Stage 2 idle-loop elision ──────────────────────────────────────
 // Emitted by codegen at the back-edge of a statically-eligible quiescent

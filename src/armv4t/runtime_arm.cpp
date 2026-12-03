@@ -37,6 +37,7 @@
 // Forward decls of the per-game dispatch table. Each game's
 // generated/dispatch_table.cpp defines these.
 #include "native_program.h"
+#include "../gba/gba_matrix_memory.h"
 extern "C" const DispatchEntry kDispatchTable[];
 extern "C" const unsigned kDispatchTableLen;
 namespace {
@@ -1045,11 +1046,12 @@ namespace {
 const RuntimeNativeRamTemplate* g_native_ram_templates = nullptr;
 const RuntimeNativeRamEntry* g_native_ram_entries = nullptr;
 uint32_t g_native_ram_template_count = 0, g_native_ram_entry_count = 0;
+bool g_native_ram_has_cart_templates = false;
 RuntimeNativeProgram g_original_ram_program{};
 // These are populated only during cold initialization and never expose a
 // mutable image view to the bus, cartridge patches, or copied guest RAM.
 struct NativeRamGuardStorage {
-    std::vector<uint8_t> image;
+    std::vector<std::vector<uint8_t>> spans;
     std::vector<RuntimeNativeRamTemplate> bound;
 };
 NativeRamGuardStorage& native_ram_guard_storage() {
@@ -1064,9 +1066,32 @@ struct NativeRamCache {
 };
 NativeRamCache g_native_ram_cache[256];
 
+void reset_native_ram_binding(const RuntimeNativeProgram& ram) {
+    // Keep declarations active even without a bound image/read view. Null
+    // guard bytes mean untrusted, never permission to run a fixed RAM entry.
+    g_native_ram_templates = ram.ram_templates;
+    g_native_ram_template_count = ram.ram_template_count;
+    g_native_ram_entries = ram.ram_entries;
+    g_native_ram_entry_count = ram.ram_entry_count;
+    g_native_ram_has_cart_templates = false;
+    for (uint32_t i=0;ram.ram_templates && i<ram.ram_template_count;++i)
+        g_native_ram_has_cart_templates |= ram.ram_templates[i].cart_fn != nullptr;
+    auto& storage = native_ram_guard_storage();
+    storage.bound.clear();
+    std::vector<std::vector<uint8_t>>().swap(storage.spans);
+    for (auto& cached : g_native_ram_cache) cached = {};
+}
+
 bool guarded_code_address(uint32_t pc, bool thumb) {
-    return g_native_ram_template_count && g_runtime_ram_code_view &&
-        g_runtime_ram_code_view(pc,thumb ? 2u : 4u);
+    if (!g_native_ram_template_count) return false;
+    const auto region=pc>>24;
+    if (region==2 || region==3) return true;
+    if (g_runtime_ram_code_view)
+        return g_runtime_ram_code_view(pc,thumb ? 2u : 4u) != nullptr;
+    // A host without a live view must still distrust the declared Matrix
+    // aperture, while fixed code outside that banked window stays ordinary.
+    return g_native_ram_has_cart_templates && region>=8 && region<=13 &&
+        (pc&0x01FFFFFFu)<gba::GbaMatrixMemory::kApertureSize;
 }
 
 const RuntimeNativeRamEntry* lookup_native_ram(uint32_t pc, bool thumb,
@@ -1077,9 +1102,9 @@ const RuntimeNativeRamEntry* lookup_native_ram(uint32_t pc, bool thumb,
         (pc & (thumb ? 1u : 3u)) || !g_runtime_ram_code_view ||
         !g_native_ram_entry_count) return nullptr;
     auto matches = [&](const RuntimeNativeRamEntry& e, uint32_t base) {
-        if (e.template_index >= g_native_ram_template_count) return false;
+        if (!g_native_ram_templates || e.template_index >= g_native_ram_template_count) return false;
         const auto& t = g_native_ram_templates[e.template_index];
-        if ((t.thumb != 0) != thumb || e.offset >= t.size ||
+        if (!t.bytes || (t.thumb != 0) != thumb || e.offset >= t.size ||
             (cartridge ? !t.cart_fn : !t.fn)) return false;
         const auto* bytes = g_runtime_ram_code_view(base, t.size);
         if (!bytes) return false;
@@ -1324,55 +1349,60 @@ extern "C" void runtime_select_native_program(const RuntimeNativeProgram* progra
     // calls this before it installs bus callbacks or starts execution.
     g_selected_native_program = program;
     const auto& ram = program ? *program : g_original_ram_program;
-    auto& storage = native_ram_guard_storage();
-    g_native_ram_templates = nullptr;
-    g_native_ram_template_count = 0;
-    storage.bound.clear();
-    std::vector<uint8_t>().swap(storage.image);
-    // Tiny engine-authored opcode fixtures may still provide their own bytes.
-    // Generated templates have no embedded bytes and await an immutable image.
-    bool authored = !ram.ram_template_count || ram.ram_templates;
-    for (uint32_t i = 0; ram.ram_templates && i < ram.ram_template_count; ++i)
-        authored &= ram.ram_templates[i].bytes != nullptr;
-    if (authored) {
-        g_native_ram_templates = ram.ram_templates;
-        g_native_ram_template_count = ram.ram_template_count;
-    }
-    g_native_ram_entries = ram.ram_entries;
-    g_native_ram_entry_count = ram.ram_entry_count;
-    for (auto& cached : g_native_ram_cache) cached = {};
+    reset_native_ram_binding(ram);
 }
 
 extern "C" int runtime_bind_native_ram_image(const uint8_t* image, uint32_t size,
                                              const char* verified_sha1) try {
     const auto& ram = g_selected_native_program ? *g_selected_native_program : g_original_ram_program;
+    reset_native_ram_binding(ram);
     if (!ram.ram_template_count) return 1;
     if (!ram.ram_templates) return 0;
-    bool referenced = false;
-    for (uint32_t i = 0; i < ram.ram_template_count; ++i) {
-        const auto& t = ram.ram_templates[i];
-        if (t.bytes) {
-            if (t.source_offset || t.source_image_size || t.source_image_sha1) return 0;
-            continue;
-        }
-        referenced = true;
-        if (!image || !verified_sha1 || !t.source_image_sha1 || !t.size ||
-            size != t.source_image_size || std::strcmp(verified_sha1, t.source_image_sha1) != 0 ||
-            t.source_offset > size || t.size > size - t.source_offset) return 0;
-    }
-    if (!referenced) return 1;
-    std::vector<uint8_t> source(image, image + size);
+    std::vector<std::vector<uint8_t>> spans(ram.ram_template_count);
     std::vector<RuntimeNativeRamTemplate> bound(ram.ram_templates,
                                                ram.ram_templates + ram.ram_template_count);
-    for (auto& t : bound)
-        if (!t.bytes) t.bytes = source.data() + t.source_offset;
+    bool complete = true;
+    for (uint32_t i = 0; i < ram.ram_template_count; ++i) {
+        auto& t = bound[i];
+        if (t.bytes) {
+            if (t.source_offset || t.source_image_size || t.source_image_sha1 ||
+                t.initializer_words || t.initializer_word_count) {
+                t.bytes = nullptr;
+                complete = false;
+            }
+            continue;
+        }
+        if (!image || !verified_sha1 || !t.source_image_sha1 || !t.size ||
+            size != t.source_image_size || std::strcmp(verified_sha1, t.source_image_sha1) != 0 ||
+            t.source_offset > size || t.size > size - t.source_offset ||
+            (t.initializer_word_count && !t.initializer_words)) {
+            complete = false;
+            continue;
+        }
+        auto& bytes = spans[i];
+        bytes.assign(image + t.source_offset, image + t.source_offset + t.size);
+        bool valid = true;
+        for (uint32_t n=0;n<t.initializer_word_count;++n) {
+            const auto& patch=t.initializer_words[n];
+            if ((patch.offset&3u) || patch.offset>t.size || t.size-patch.offset<4u) {
+                valid=false;
+                break;
+            }
+            uint32_t word=0;
+            for (uint32_t b=0;b<4u;++b) word|=uint32_t(bytes[patch.offset+b])<<(8u*b);
+            if (word!=patch.expected) { valid=false; break; }
+            for (uint32_t b=0;b<4u;++b) bytes[patch.offset+b]=uint8_t(patch.replacement>>(8u*b));
+        }
+        if (valid) t.bytes=bytes.data();
+        else { std::vector<uint8_t>().swap(bytes); complete=false; }
+    }
     auto& storage = native_ram_guard_storage();
-    storage.image.swap(source);
+    storage.spans.swap(spans);
     storage.bound.swap(bound);
     g_native_ram_templates = storage.bound.data();
     g_native_ram_template_count = ram.ram_template_count;
     for (auto& cached : g_native_ram_cache) cached = {};
-    return 1;
+    return complete ? 1 : 0;
 } catch (const std::exception&) {
     return 0;
 }

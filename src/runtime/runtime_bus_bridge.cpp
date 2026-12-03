@@ -1543,6 +1543,25 @@ struct NativeRegionReport {
 }
 #endif
 
+extern "C" int runtime_instruction_run_should_yield(uint64_t* counter,
+                                                    uint32_t remaining) {
+    try { return runtime_should_yield() ? 1 : 0; }
+    catch (...) { *counter -= remaining; throw; }
+}
+
+extern "C" int runtime_instruction_run_block_boundary(uint32_t pending_cycles,
+                                                       uint64_t* counter,
+                                                       uint32_t remaining) {
+    try { return runtime_block_boundary(pending_cycles) ? 1 : 0; }
+    catch (...) { *counter -= remaining; throw; }
+}
+
+extern "C" void runtime_instruction_run_tick(uint32_t cycles, uint64_t* counter,
+                                             uint32_t remaining_after) {
+    try { runtime_tick(cycles); }
+    catch (...) { *counter -= remaining_after; throw; }
+}
+
 extern "C" uint64_t runtime_native_region_instruction_count() {
 #if defined(GBARECOMP_NATIVE_REGIONS)
     return g_native_region_instructions;

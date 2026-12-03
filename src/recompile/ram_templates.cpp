@@ -297,6 +297,7 @@ std::vector<RamCodeTemplate> collect_ram_code_templates(
                 const auto offset = std::size_t(source_pc - image_base);
                 for (unsigned initialized=0;initialized<2;++initialized) {
                 std::vector<uint8_t> bytes(image + offset, image + offset + length);
+                std::vector<RamCodeInitializerWord> initializer_words;
                 bool patched=false;
                 if (initialized && original.mode==CpuMode::Arm) {
                     for (const auto& patch : patches) {
@@ -306,6 +307,7 @@ std::vector<RamCodeTemplate> collect_ram_code_templates(
                             uint32_t raw=0;
                             for (uint32_t b=0;b<4u;++b) raw |= uint32_t(bytes[n+b])<<(8u*b);
                             if (raw!=patch.marker) continue;
+                            initializer_words.push_back({n,raw,patch.replacement});
                             for (uint32_t b=0;b<4u;++b) bytes[n+b]=uint8_t(patch.replacement>>(8u*b));
                             patched=true;
                         }
@@ -325,6 +327,7 @@ std::vector<RamCodeTemplate> collect_ram_code_templates(
                     for (uint32_t n = step; n < length; n += step)
                         fn.alias_entries.push_back(fn.addr + n);
                     RamCodeTemplate t{std::move(fn),std::move(bytes),{}, {}};
+                    t.initializer_words=std::move(initializer_words);
                     if (original.mode==CpuMode::Arm) {
                         std::vector<uint8_t> masks(length,0xFFu);
                         bool parameters=false;
