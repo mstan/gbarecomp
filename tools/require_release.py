@@ -39,6 +39,9 @@ def require_release(build_dir):
         ("GBARECOMP_EXECUTION_PROFILE", "hle"),
         ("GBARECOMP_DEBUG_RINGS", "OFF"),
         ("CMAKE_BUILD_TYPE", "Release"),
+        ("GBARECOMP_PICTURE_BACKEND", "native-gpu"),
+        ("GBARECOMP_NATIVE_DRAW_JOBS", "ON"),
+        ("GBARECOMP_GPU_HD_EXPERIMENT", "ON"),
     ), "packaging")
 
 

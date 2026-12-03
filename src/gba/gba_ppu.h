@@ -125,7 +125,7 @@ public:
     // Reset to scanline 0, dot 0. Used by the runtime on cold boot.
     void reset();
 
-    // Save-state serialization (all internal timing + latched frame).
+    // Save-state serialization (device timing; LLE also carries its frame).
     // No live pointers to skip. See debug/snapshot.h.
     void serialize(gbarecomp::debug::SnapshotWriter& w) const;
     void deserialize(gbarecomp::debug::SnapshotReader& r);
@@ -213,14 +213,12 @@ public:
                            const uint8_t* pal);
     void mark_framebuffer_latched();
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-    // Materialize captured hardware rows on a portable CPU, without consulting
-    // later memory, providers or device time. Used on demand/fallback.
-    static std::vector<uint8_t> render_native_draw_frame(const GbaNativeDrawFrame&);
+    // Hardware capture does not need a renderer. Pixel observers require a
+    // bound GPU readback provider and report an error if it cannot render.
     using NativePixelReader = std::function<bool(
         const std::shared_ptr<const GbaNativeDrawFrame>&, std::vector<uint8_t>&)>;
     void set_native_draw_enabled(bool enabled, NativePixelReader reader = {});
     std::shared_ptr<const GbaNativeDrawFrame> native_draw_frame() const { return native_latched_; }
-    void materialize_native_pixels() const;
     void invalidate_native_draw();
     uint64_t native_draw_rows() const { return native_draw_rows_; }
     uint64_t native_draw_frames() const { return native_draw_frames_; }
@@ -275,13 +273,13 @@ private:
     bool native_draw_enabled_ = true;
     GbaDrawMemory native_local_memory_;
     GbaNativeDrawBuilder native_builder_;
-    std::shared_ptr<const GbaNativeDrawFrame> native_latched_, native_work_base_;
+    std::shared_ptr<const GbaNativeDrawFrame> native_latched_;
     NativePixelReader native_pixel_reader_;
-    mutable bool native_latched_materialized_ = true, native_work_dirty_ = false;
+    mutable bool native_latched_materialized_ = true;
     uint64_t native_draw_rows_ = 0, native_draw_frames_ = 0;
     mutable uint64_t native_pixel_reads_ = 0;
+    std::vector<uint8_t> read_native_pixels(const std::shared_ptr<const GbaNativeDrawFrame>&) const;
     void materialize_native_latch() const;
-    void materialize_native_work() const;
 #endif
 };
 

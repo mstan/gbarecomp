@@ -177,7 +177,4 @@ private:
     unsigned native_rows_ = 0;
 };
 
-// Portable native backend. scale=1 materializes the base view for observers;
-// scale=frame.scale() preserves internal resolution for CPU presentation.
-std::vector<std::uint8_t> render_native_cpu(const GbaNativeDrawFrame&, unsigned scale = 1);
 } // namespace gba

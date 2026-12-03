@@ -1881,11 +1881,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         std::fprintf(stderr, "[gbarecomp:runtime] BIOS LLE build selection "
             "(GBARECOMP_BIOS_IMPLEMENTATION=LLE): the recompiled real BIOS services every SWI and IRQ\n");
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-#if defined(GBARECOMP_GPU_HD_EXPERIMENT)
-    std::printf("picture_backend=native owned frame; GPU preferred with portable native CPU fallback\n");
-#else
-    std::printf("picture_backend=native owned frame; portable native CPU selected\n");
-#endif
+    std::printf("picture_backend=native-gpu-required\n");
 #else
     std::printf("picture_backend=LLE scanline compositor\n");
 #endif
@@ -1919,7 +1915,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         return 1;
     }
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-    std::printf("scanline_backend=native-owned-frame\n");
+    std::printf("scanline_backend=native-owned-frame (GPU required)\n");
 #elif defined(GBARECOMP_SCANLINE_HLE)
     std::printf("scanline_backend=tile-span compositor (selection HLE; exact pixels)\n");
 #else
@@ -3126,13 +3122,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     HostWindow win;
     win.set_direct_audio(opts.direct_audio);
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-#if defined(GBARECOMP_GPU_HD_EXPERIMENT)
-    const bool native_gpu_requested = true;
-#else
-    const bool native_gpu_requested = false;
-#endif
     bool native_gpu_failed = false;
-    std::uint64_t native_gpu_presented = 0, native_cpu_presented = 0, native_gpu_readbacks = 0;
+    std::uint64_t native_gpu_presented = 0, native_bootstrap_presented = 0, native_gpu_readbacks = 0;
     auto sync_native_draw = [&]() {
         // Ownership is independent of the host GPU, view dimensions or mode.
         // Default PPU capture also serves TCP, headless and linked instances.
@@ -3150,6 +3141,17 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 #endif
         return r != SaveFlush::Failed;
     };
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    auto native_graphics_error = [&](const char* reason) {
+        native_gpu_failed = true;
+        host_quit = true; // Pixel-command handlers may report the exception.
+        // This fatal path bypasses normal exit. Use the same dirty-only,
+        // preserving battery-save writer and host notification before unwind.
+        (void)flush_save_notify();
+        std::fprintf(stderr, "[GBA-PATH-AUDIT] picture_backend=native-gpu-required picture_gpu_failure=%s\n", reason);
+        return std::runtime_error(std::string("Native GPU graphics are required: ") + reason);
+    };
+#endif
     std::vector<uint8_t> live_fb;
     // MC-WS-002 capture: per-present dump of the exact composed bytes handed to
     // SDL (`live_fb`). Gated by GBARECOMP_FRAMEDUMP_DIR; START = first guest
@@ -3337,33 +3339,22 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     FramePhaseRing frame_phase;
     uint64_t high_resolution_presented = 0;
     auto present_live_frame = [&]() {
-#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-        const bool had_native_frame=bool(ppu.native_draw_frame());
-#endif
         ppu.set_internal_resolution(args.internal_resolution, opts.high_resolution_affine_provider);
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
         sync_native_draw();
-        if(had_native_frame && !ppu.native_draw_frame())
-            std::memcpy(live_fb.data(),ppu.latched_framebuffer(),ppu.render_bytes());
         if (auto frame=ppu.native_draw_frame()) {
-            const bool presented = native_gpu_requested && !native_gpu_failed && win.present_native(frame);
+            if (!win.present_native(frame))
+                throw native_graphics_error("the GPU could not render the frame");
             if (framedump_dir)
                 std::memcpy(live_fb.data(),ppu.latched_framebuffer(),ppu.render_bytes());
-            if (presented) { ++native_gpu_presented; return; }
-            if (native_gpu_requested && !native_gpu_failed) {
-                std::fprintf(stderr, "[GBA-PATH-AUDIT] picture_fallback=native-cpu reason=%s\n",
-                    win.hd_jobs_available() ? "native GPU job unavailable" : "GPU backend unavailable");
-                native_gpu_failed = true;
-            }
-            const auto pixels = gba::render_native_cpu(*frame, frame->scale());
-            win.present(pixels.data(), frame->sampled_width(), frame->sampled_height());
-            ++native_cpu_presented;
+            ++native_gpu_presented;
             return;
         }
-        // Initial/resize snapshots are produced by GbaPpu::render through the
-        // same portable native backend. They have no older GPU job to present.
+        // A fresh/resize bootstrap has no completed frame. Present an explicit
+        // blank until capture completes; never rasterize it on the CPU.
+        std::fill(live_fb.begin(),live_fb.end(),0);
         win.present(live_fb.data());
-        ++native_cpu_presented;
+        ++native_bootstrap_presented;
         return;
 #else
 #if defined(GBARECOMP_GPU_HD_EXPERIMENT)
@@ -3535,6 +3526,9 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                       args.screen.empty() ? nullptr : args.screen.c_str(),
                       args.linear_filter, args.sharp_filter,
                       resize_view_enabled, opts.freely_resizable_window, args.audio_rate)) {
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+            std::fprintf(stderr, "[gbarecomp:graphics] Native GPU graphics could not start. A compatible GPU renderer is required.\n");
+#endif
             gbarecomp::overlay_loader_shutdown();
             runtime_shutdown();
             return 1;
@@ -3542,21 +3536,20 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         win.set_integer_scale(args.integer_scale);
         win.set_scanlines(args.scanlines, args.scanline_strength);
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-        // Bind once, on the SDL/observer thread. Canonical pixel observers
-        // read the active GPU's unfiltered base view; failed/unavailable GPU
-        // reads remain a visible native CPU fallback. No background raster is
-        // produced merely to keep an unused CPU copy current.
+        if (!win.hd_jobs_available()) {
+            std::fprintf(stderr, "[gbarecomp:graphics] Native GPU graphics could not start. A compatible GPU renderer is required.\n");
+            win.close();
+            gbarecomp::overlay_loader_shutdown();
+            runtime_shutdown();
+            return 1;
+        }
+        // Bind once on the SDL/observer thread. Canonical observers read the
+        // GPU's unfiltered base view; failure is fatal, never CPU rendering.
         ppu.set_native_draw_enabled(true, [&](const auto& frame, auto& rgb) {
-            if (!native_gpu_requested || native_gpu_failed || !win.is_open()) return false;
-            const bool available = win.hd_jobs_available();
-            if (available && win.readback_native(frame, rgb)) {
-                ++native_gpu_readbacks;
-                return true;
-            }
-            native_gpu_failed = true;
-            std::fprintf(stderr, "[GBA-PATH-AUDIT] picture_fallback=native-cpu reason=%s\n",
-                available ? "native GPU readback unavailable" : "GPU backend unavailable");
-            return false;
+            if (native_gpu_failed || !win.is_open() || !win.readback_native(frame, rgb))
+                throw native_graphics_error("the GPU could not read back the frame");
+            ++native_gpu_readbacks;
+            return true;
         });
 #endif
 #if defined(GBARECOMP_GPU_HD_EXPERIMENT)
@@ -4889,11 +4882,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                     (frame % static_cast<uint64_t>(
                          fast_forward_multiplier) == 0);
                 if (present_frame) {
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+                    (void)sync_resize_driven_view();
+                    if (!ppu.native_draw_frame())
+                        std::fill(live_fb.begin(),live_fb.end(),0);
+#else
                     const bool view_changed = sync_resize_driven_view();
                     if (ppu.has_latched_framebuffer() && !view_changed) {
-#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-                        if (!ppu.native_draw_frame())
-#endif
                         std::memcpy(live_fb.data(), ppu.latched_framebuffer(),
                                     ppu.render_bytes());
                     } else {
@@ -4901,6 +4896,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                                    bus.io().raw(), bus.vram_read_view().data(), bus.oam_ptr(),
                                    bus.pal_ptr());
                     }
+#endif
                 }
                 if (phase_active) fp_t1 = FramePhaseRing::now_ns();
                 if (present_frame) present_live_frame();
@@ -5337,11 +5333,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                     (frame % static_cast<uint64_t>(
                          fast_forward_multiplier) == 0);
                 if (present_frame) {
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+                    (void)sync_resize_driven_view();
+                    if (!ppu.native_draw_frame())
+                        std::fill(live_fb.begin(),live_fb.end(),0);
+#else
                     const bool view_changed = sync_resize_driven_view();
                     if (ppu.has_latched_framebuffer() && !view_changed) {
-#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-                        if (!ppu.native_draw_frame())
-#endif
                         std::memcpy(live_fb.data(), ppu.latched_framebuffer(),
                                     ppu.render_bytes());
                     } else {
@@ -5349,6 +5347,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                                    bus.io().raw(), bus.vram_read_view().data(), bus.oam_ptr(),
                                    bus.pal_ptr());
                     }
+#endif
                 }
                 if (phase_active) fp_t1 = FramePhaseRing::now_ns();
                 if (present_frame) present_live_frame();
@@ -5434,7 +5433,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         gba::bios_hle_mode_name(gba::bios_hle_mode()), args.bios_hle ? "native" : "bios-lle",
         args.bios_hle ? "HLE" : "LLE",
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-        "native-owned-frame",
+        "native-owned-frame-gpu-required",
 #else
         "LLE-per-pixel",
 #endif
@@ -5559,11 +5558,10 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         runtime_ui_context.ui = nullptr;
 #endif
         stop_observer();
-        win.close();
     }
 
-    // Through the wrapper: the web notice does not depend on HostWindow, so
-    // running after win.close() is fine.
+    // Keep the GPU context alive through final state/image capture. The web
+    // save notification itself does not depend on HostWindow.
     bool save_ok = flush_save_notify();
     bus.audio().log_shadow_summary("exit");
     if (!suspend_on_exit) clear_suspend_marker();
@@ -5620,10 +5618,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         }
         const uint8_t* dump_pixels = fb.data();
         unsigned dump_width = ppu.render_width(), dump_height = ppu.render_height();
+#if !defined(GBARECOMP_NATIVE_DRAW_JOBS)
         if (!fresh && ppu.high_resolution_framebuffer()) {
             dump_pixels = ppu.high_resolution_framebuffer();
             dump_width = ppu.high_resolution()->width(); dump_height = ppu.high_resolution()->height();
         }
+#endif
         if (!args.dump_bmp.empty() &&
             !write_bmp(args.dump_bmp, dump_pixels, dump_width, dump_height)) {
             std::fprintf(stderr,
@@ -5638,9 +5638,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         }
     }
 
+    if (args.window) win.close();
+
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-    std::fprintf(stderr, "[GBA-PATH-AUDIT] picture_gpu_frames=%llu picture_cpu_frames=%llu picture_gpu_readbacks=%llu picture_gpu_fallback=%d\n",
-        (unsigned long long)native_gpu_presented, (unsigned long long)native_cpu_presented,
+    std::fprintf(stderr, "[GBA-PATH-AUDIT] picture_backend=native-gpu-required picture_gpu_frames=%llu picture_bootstrap_blank_frames=%llu picture_gpu_readbacks=%llu picture_gpu_failure=%d\n",
+        (unsigned long long)native_gpu_presented, (unsigned long long)native_bootstrap_presented,
         (unsigned long long)native_gpu_readbacks, native_gpu_failed ? 1 : 0);
     std::printf("native_draw rows=%llu frames=%llu pixel_reads=%llu\n",
         (unsigned long long)ppu.native_draw_rows(),
@@ -5698,6 +5700,9 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     gbarecomp::overlay_loader_shutdown();
     runtime_shutdown();
     if (diag_exit) return diag_exit;
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    if (native_gpu_failed) return 1;
+#endif
     return save_ok && gpu_dump_ok && !mod_cheat_failed && !gbarecomp::capture::failed() ? 0 : 1;
 }
 

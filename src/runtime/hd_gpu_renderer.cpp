@@ -348,7 +348,7 @@ struct HdGpuRenderer::Impl {
         meta.assign(size_t(frame.height)*8*4,0);palette.assign(size_t(frame.height)*256,0);
         // The shader multiplies each vertical delta by sy before dividing by
         // scale. Preserve the original <=16x admission and bound that product
-        // at the new scales; broader deltas still use the portable renderer.
+        // at the new scales; broader deltas are rejected by this consumer.
         const int64_t delta_limit=std::min<int64_t>(1ll<<27,INT_MAX/(frame.scale-1));
         for(unsigned y=0;y<frame.height;++y) {
             const auto& line=frame.lines[y];
@@ -511,7 +511,7 @@ SDL_Texture* HdGpuRenderer::render(const Hd::DrawFrame& frame,const runtime::Col
             first=last;
         }
         const GLenum error=s.gl.GetError();good=error==GL_NO_ERROR;
-        if(!good)std::fprintf(stderr,"hd_gpu: render GL error=0x%x; portable fallback\n",unsigned(error));
+        if(!good)std::fprintf(stderr,"hd_gpu: render GL error=0x%x; GPU frame unavailable\n",unsigned(error));
         for(auto it=s.surfaces.begin();it!=s.surfaces.end();) {
             if(it->second.last!=s.frame_serial){s.gl.DeleteTextures(1,&it->second.texture);it=s.surfaces.erase(it);}
             else ++it;
@@ -590,7 +590,7 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
             const int64_t values[]={a.x,a.v,a.pa,a.pc,a.dx,a.dv,a.dpa,a.dpc};
             for(auto v:values)if(!within(v,INT_MAX/4))return nullptr;
             // GLSL 1.30 has portable 32-bit integer math. Unsupported extreme
-            // transforms use the independent 64-bit native CPU consumer.
+            // transforms are rejected; native graphics require GPU success.
             if(std::abs(a.dx)*int64_t(scale-1)>INT_MAX || std::abs(a.dv)*int64_t(scale-1)>INT_MAX ||
                std::abs(a.dpa)*int64_t(scale-1)>INT_MAX || std::abs(a.dpc)*int64_t(scale-1)>INT_MAX)return nullptr;
             if(std::abs(a.x)+std::abs(a.dx)+(int64_t(view_width)+1)*(std::abs(a.pa)+std::abs(a.dpa))>INT_MAX/2 ||
@@ -671,7 +671,7 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
                 }
                 if(pass==1){s.gl.ActiveTexture(GL_TEXTURE0+4);SDL_GL_UnbindTexture(s.native_windows);}
                 const auto error=s.gl.GetError();
-                if(error!=GL_NO_ERROR){std::fprintf(stderr,"native_gpu: render GL error=0x%x; native CPU fallback\n",unsigned(error));good=false;}
+                if(error!=GL_NO_ERROR){std::fprintf(stderr,"native_gpu: render GL error=0x%x; required GPU frame failed\n",unsigned(error));good=false;}
             }
         }
     }

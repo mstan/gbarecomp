@@ -2015,12 +2015,12 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
         b->renderer = SDL_CreateRenderer(
             b->window, -1, SDL_RENDERER_ACCELERATED);
     }
+#if !defined(GBARECOMP_NATIVE_DRAW_JOBS)
     if (!b->renderer) {
         std::fprintf(stderr, "host_window: accelerated renderer failed: %s\n", SDL_GetError());
-        // Fall back to software renderer if accelerated path is
-        // unavailable (headless Windows, RDP, etc.).
         b->renderer = SDL_CreateRenderer(b->window, -1, SDL_RENDERER_SOFTWARE);
     }
+#endif
     if (!b->renderer) {
         std::fprintf(stderr, "host_window: SDL_CreateRenderer failed: %s\n",
                      SDL_GetError());
@@ -2028,6 +2028,19 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
         delete b;
         return false;
     }
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    {
+        SDL_RendererInfo required{};
+        if (SDL_GetRendererInfo(b->renderer, &required) != 0 || !required.name ||
+            std::strcmp(required.name, "opengl") != 0 ||
+            !(required.flags & SDL_RENDERER_ACCELERATED)) {
+            std::fprintf(stderr, "host_window: Native GPU graphics require a compatible GPU renderer; selected renderer=%s.\n",
+                required.name ? required.name : "unavailable");
+            SDL_DestroyRenderer(b->renderer); SDL_DestroyWindow(b->window); delete b;
+            return false;
+        }
+    }
+#endif
     {
         SDL_RendererInfo info{};
         if (SDL_GetRendererInfo(b->renderer, &info) == 0) {

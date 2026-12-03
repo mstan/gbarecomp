@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1019,17 +1020,22 @@ void dispatch(const TcpDebugServer::Context& ctx, std::string_view req,
         if (!ctx.bus || !ctx.ppu) { emit_error(out, "ppu unavailable"); return; }
         const uint8_t* rgb = nullptr;
         std::vector<uint8_t> live;
-        if (ctx.ppu->has_latched_framebuffer()) {
-            rgb = ctx.ppu->latched_framebuffer();
-        } else {
-            live.assign(ctx.ppu->render_bytes(), 0);
-            ctx.ppu->render(live.data(),
-                            ctx.bus->io().read16(0x000),
-                            ctx.bus->io().raw(),
-                            ctx.bus->vram_read_view().data(),
-                            ctx.bus->oam_ptr(),
-                            ctx.bus->pal_ptr());
-            rgb = live.data();
+        try {
+            if (ctx.ppu->has_latched_framebuffer()) {
+                rgb = ctx.ppu->latched_framebuffer();
+            } else {
+                live.assign(ctx.ppu->render_bytes(), 0);
+                ctx.ppu->render(live.data(),
+                                ctx.bus->io().read16(0x000),
+                                ctx.bus->io().raw(),
+                                ctx.bus->vram_read_view().data(),
+                                ctx.bus->oam_ptr(),
+                                ctx.bus->pal_ptr());
+                rgb = live.data();
+            }
+        } catch (const std::exception& error) {
+            emit_error(out, error.what());
+            return;
         }
         unsigned width = ctx.ppu->render_width(), height = ctx.ppu->render_height();
         if (presentation_shot && ctx.ppu->high_resolution_framebuffer()) {

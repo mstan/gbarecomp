@@ -62,12 +62,16 @@ link the counted interpreter fallback; a dispatch miss continues through it.
 Startup and exit logs name the selected profiles; the exit path audit reports
 the paths and fallback work that actually ran.
 
-The default picture backend is `native-gpu`, with portable native CPU fallback
-when the GPU cannot consume a frame. `GBARECOMP_PICTURE_BACKEND=native-cpu`
-selects the same owned frames on the CPU. Both consume captured geometry,
-hardware primitives and title presentation policy, including supported HD and
-widescreen. The old scanline compositor belongs only to the named `lle`
-execution profile. Logs report actual GPU/CPU presentations and fallback.
+Native graphics require the `native-gpu` backend. The GPU consumes captured
+geometry, hardware primitives and title presentation policy, including supported
+HD and widescreen. An unavailable GPU, rejected frame or failed readback reports
+a clear error and stops; there is no software graphics fallback. Before the first
+completed frame, the window may display an explicit blank bootstrap image.
+The old scanline compositor belongs only to the named `lle` execution profile.
+Core-only headless execution remains available; pixel requests require the GPU
+provider, such as the existing hidden window/observer path. Logs report GPU
+presentations, readbacks and failures. Guest ARM interpreter fallback and its
+counters are independent of graphics and remain available.
 
 The producer derives supported native sound-driver bindings from original
 cartridge code and declared relocations. The shared SDK adapter handles the

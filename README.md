@@ -313,19 +313,15 @@ cmake --build build
 ctest --test-dir build
 ```
 
-Fresh builds use the shared tile-span scanline compositor
-(`GBARECOMP_SCANLINE_IMPLEMENTATION=HLE`). Despite the selection name it is an
-exact-equivalence fast path: it produces the same pixels as the per-pixel
-renderer. To select the per-pixel renderer, configure a separate build directory:
+Fresh HLE builds require native GPU graphics. Unsupported GPU startup,
+frame rendering or readback fails clearly instead of selecting a software
+renderer. The named `GBARECOMP_EXECUTION_PROFILE=lle` build retains the
+reference scanline renderer. See [shared build policy](docs/SHARED_BUILD.md)
+for the current build profiles and graphics requirements.
 
-```sh
-cmake -S . -B build-lle -DGBARECOMP_SCANLINE_IMPLEMENTATION=LLE
-```
-
-CMake preserves an existing build's cached choice. To switch an existing build
-to HLE, configure it with `-DGBARECOMP_SCANLINE_IMPLEMENTATION=HLE`. Contiguous
-ordinary-RAM DMA uses the bulk copy (`GBARECOMP_DMA_RAM_IMPLEMENTATION=HLE`) by default. See [`docs/ENGINE_HLE_DMA.md`](docs/ENGINE_HLE_DMA.md)
-for the renderer comparison and performance evidence.
+Contiguous ordinary-RAM DMA uses the bulk copy
+(`GBARECOMP_DMA_RAM_IMPLEMENTATION=HLE`) by default. See
+[`docs/ENGINE_HLE_DMA.md`](docs/ENGINE_HLE_DMA.md) for DMA documentation.
 
 To build the self-contained Windows CLI ZIP, install Python 3.12 and
 PyInstaller, then run:

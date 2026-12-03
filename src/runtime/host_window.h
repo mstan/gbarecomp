@@ -173,8 +173,8 @@ public:
     // The enhanced texture is uploaded and presented directly, without a
     // native-resolution intermediate render target.
     void present(const uint8_t* rgb888, unsigned width, unsigned height);
-    // Optional resident presentation of immutable HD jobs. False leaves the
-    // same job available for portable CPU rendering, including readback.
+    // Resident GPU presentation of immutable jobs. Native graphics require
+    // availability and successful presentation/readback; failure is fatal.
     void prefer_gpu_hd(bool enabled) { prefer_gpu_hd_ = enabled; }
     bool hd_jobs_available();
     bool present_hd(const gba::GbaHighResolutionFrame::DrawFrame& frame);

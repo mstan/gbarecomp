@@ -19,9 +19,10 @@ NativeRasterPixel primitive(const Frame::PixelPrimitive& p) {
     return {p.color, p.key, p.layer, p.target1, p.target2, p.valid};
 }
 int modulo(int value, int period) { return (value % period + period) % period; }
-}
 
-std::vector<std::uint8_t> render_native_cpu(const Frame& frame, unsigned scale) {
+// Internal composition for the authored UI-layer service only. Game frames
+// and pixel observers are rendered by the GPU provider.
+std::vector<std::uint8_t> render_ui_snapshot(const Frame& frame, unsigned scale = 1) {
     const auto& g = frame.geometry();
     if (!scale || !g.width || !g.height || g.width < 240 || g.height < 160 ||
         g.left > g.width - 240 || g.top > g.height - 160)
@@ -190,6 +191,7 @@ std::vector<std::uint8_t> render_native_cpu(const Frame& frame, unsigned scale) 
     }
     return rgb;
 }
+}
 
 bool render_native_ui_layers(const GbaUiLayerJob& job, const GbaUiLayerOutput& output) {
     constexpr unsigned pixels = 240 * 160;
@@ -220,7 +222,7 @@ bool render_native_ui_layers(const GbaUiLayerJob& job, const GbaUiLayerOutput& o
         }
         const auto frame = builder.finish();
         if (!frame) throw std::logic_error("incomplete native UI frame");
-        return render_native_cpu(*frame);
+        return render_ui_snapshot(*frame);
     };
     const auto ui = render_snapshot(false), world = render_snapshot(true);
     auto mask_io = std::array<std::uint8_t, 0x60>{};
