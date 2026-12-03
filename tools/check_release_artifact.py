@@ -31,6 +31,9 @@ _U32_BIT_MASK_WINDOWS = frozenset(_U32_BIT_MASK_SEQUENCE[index:index + WINDOW]
     for index in range(len(_U32_BIT_MASK_SEQUENCE) - WINDOW + 1))
 _SIGNED_SQUARE_DELTAS = bytes((n * n if n < 8 else -(16 - n) ** 2) & 255
                              for n in range(16))
+# Pin the reviewed permissive source, never original-image bytes. A dependency
+# edit must receive a new source review before it can supply table proofs.
+_REVIEWED_IMGUI_SOURCE_SHA256 = '98043978cc3102ac03f1f1997865a89fa0b2e0466896271653f8f3443626f5ce'
 
 def linear(run: bytes) -> bool:
     if len(run) < 3:
@@ -97,6 +100,9 @@ def independent_source_arrays(cache):
         raise ValueError('Independent UI constants require clean source')
     source = 'src/third_party/imgui/imgui_draw.cpp'
     raw = git(ui, 'show', revision + ':' + source)
+    source_hash = hashlib.sha256(raw).hexdigest()
+    if source_hash != _REVIEWED_IMGUI_SOURCE_SHA256:
+        raise ValueError('Independent UI integer-table source changed; review its constants before packaging')
     license_source = 'src/third_party/imgui/LICENSE.txt'
     license_blob = git(ui, 'show', revision + ':' + license_source)
     if not license_blob.startswith(b'The MIT License (MIT)'):
@@ -112,7 +118,7 @@ def independent_source_arrays(cache):
         if len(values) * 2 < WINDOW or any(not -32768 <= value <= 32767 for value in values):
             continue
         arrays.append(dict(values=values, source='recomp-ui/' + source,
-            source_commit=revision, source_sha256=hashlib.sha256(raw).hexdigest(),
+            source_commit=revision, source_sha256=source_hash,
             source_line=text[:match.start()].count('\n') + 1,
             license='MIT', license_source='recomp-ui/' + license_source,
             license_sha256=hashlib.sha256(license_blob).hexdigest()))

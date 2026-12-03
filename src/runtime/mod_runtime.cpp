@@ -26,8 +26,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <limits>
 #include <map>
 #include <optional>
@@ -40,6 +42,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <signal.h>
 #include <unistd.h>
 #endif
 
@@ -1183,6 +1186,114 @@ bool read_file(const fs::path& path, std::vector<uint8_t>& out,
     return true;
 }
 
+constexpr const char* kAssetWorkspaceOwner = ".gbarecomp-asset-owner-v1";
+
+uint64_t asset_workspace_pid() {
+#ifdef _WIN32
+    return GetCurrentProcessId();
+#else
+    return static_cast<uint64_t>(getpid());
+#endif
+}
+
+bool asset_workspace_process_dead(uint64_t pid) {
+    if (!pid || pid > 0x7fffffffu) return false;
+#ifdef _WIN32
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+    if (!process) return GetLastError() == ERROR_INVALID_PARAMETER;
+    const bool exited = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+    CloseHandle(process);
+    return exited;
+#else
+    return kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH;
+#endif
+}
+
+bool asset_workspace_link(const fs::path& path) {
+    std::error_code ec;
+    if (fs::is_symlink(fs::symlink_status(path, ec)) || ec) return true;
+#ifdef _WIN32
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return true;
+#endif
+    return false;
+}
+
+bool asset_workspace_member(const std::string& name) try {
+    if (name.empty() || name.size() > 1024 || name.find('\\') != std::string::npos ||
+        name.find(':') != std::string::npos ||
+        std::any_of(name.begin(), name.end(), [](unsigned char c) { return c < 32; })) return false;
+    const auto path = fs::u8path(name);
+    if (path.has_root_path() || path == kAssetWorkspaceOwner) return false;
+    for (const auto& part : path)
+        if (part == "." || part == ".." || part == ".git" || part.empty()) return false;
+    return true;
+} catch (const std::exception&) {
+    return false;
+}
+
+// The marker registers the only file this exclusive workspace may receive.
+// A partial extraction is still ours; extra files or links revoke cleanup.
+bool remove_asset_workspace(const fs::path& root, const fs::path& path, bool current_process) try {
+    std::error_code ec;
+    const auto canonical_root = fs::weakly_canonical(root, ec);
+    if (ec || asset_workspace_link(path) || !fs::is_directory(path, ec) || ec) return false;
+    if (fs::weakly_canonical(path.parent_path(), ec) != canonical_root || ec) return false;
+    const auto owner = path / kAssetWorkspaceOwner;
+    if (asset_workspace_link(owner) || !fs::is_regular_file(owner, ec) || ec ||
+        fs::file_size(owner, ec) > 4096 || ec || fs::hard_link_count(owner, ec) != 1 || ec) return false;
+    std::string magic, member;
+    uint64_t pid = 0, maximum = 0;
+    {
+        std::ifstream marker(owner, std::ios::binary);
+        if (!(marker >> magic >> pid >> maximum >> std::quoted(member)) ||
+            magic != "gbarecomp-asset-read-v1" || !maximum || maximum > 32u * 1024u * 1024u ||
+            !asset_workspace_member(member)) return false;
+        marker >> std::ws;
+        if (!marker.eof()) return false;
+    }
+    const auto prefix = ".asset-read-v1-" + std::to_string(pid) + "-";
+    if (path.filename().native().rfind(fs::path(prefix).native(), 0) != 0 ||
+        (current_process ? pid != asset_workspace_pid() : !asset_workspace_process_dead(pid))) return false;
+    const auto input = path / fs::u8path(member);
+    std::set<fs::path> parents;
+    for (auto parent = input.parent_path(); parent != path; parent = parent.parent_path()) parents.insert(parent);
+    std::vector<fs::path> directories;
+    bool has_input = false;
+    for (fs::recursive_directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto item = it->path();
+        if (asset_workspace_link(item)) return false;
+        const auto status = it->symlink_status(ec);
+        if (ec) return false;
+        if (fs::is_directory(status) && parents.count(item)) directories.push_back(item);
+        else if (fs::is_regular_file(status) && item == owner) continue;
+        else if (fs::is_regular_file(status) && item == input &&
+                 fs::file_size(item, ec) <= maximum && !ec && fs::hard_link_count(item, ec) == 1 && !ec)
+            has_input = true;
+        else return false; // Unknown files, nested repositories and special files survive.
+    }
+    if (ec) return false;
+    if (has_input && (!fs::remove(input, ec) || ec)) return false;
+    std::sort(directories.begin(), directories.end(), [](const auto& a, const auto& b) {
+        return a.native().size() > b.native().size();
+    });
+    for (const auto& directory : directories)
+        if (!fs::remove(directory, ec) || ec) return false;
+    if (!fs::remove(owner, ec) || ec) return false;
+    return fs::remove(path, ec) && !ec;
+} catch (const std::exception&) {
+    return false; // A malformed or unreadable marker never authorizes deletion.
+}
+
+void clean_stale_asset_workspaces(const fs::path& root) {
+    std::error_code ec;
+    for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        // Legacy unmarked directories have no ownership proof and stay intact.
+        if (it->path().filename().native().rfind(fs::path(".asset-read-v1-").native(), 0) == 0)
+            remove_asset_workspace(root, it->path(), false);
+    }
+}
+
 using ZipEntry = recomp::mods::ZipEntry;
 using recomp::mods::parse_zip;
 using recomp::mods::extract_zip;
@@ -1805,6 +1916,7 @@ bool mod_runtime_initialize(const fs::path& root,
         set_error(error, "invalid GBA mod target identity");
         return false;
     }
+    clean_stale_asset_workspaces(runtime.state_root);
     if (!scan(runtime, &runtime.error) ||
         !load_state(runtime, &runtime.error) ||
         !import_legacy_diagnostic_replay(runtime, &runtime.error)) {
@@ -2058,7 +2170,7 @@ bool mod_runtime_read_required_asset(const std::string& package_id,
         return true;
     }
     if (!member->name || !*member->name || !member->sha1 || !valid_sha1(member->sha1) ||
-        !member->size || member->size > 32u * 1024u * 1024u)
+        !member->size || member->size > 32u * 1024u * 1024u || !asset_workspace_member(member->name))
         return fail("Invalid required ZIP member declaration");
     std::vector<recomp::mods::ZipEntry> entries;
     if (!recomp::mods::parse_zip(checked.bytes, entries, error)) return false;
@@ -2075,15 +2187,24 @@ bool mod_runtime_read_required_asset(const std::string& package_id,
     fs::path staging;
     const auto nonce = std::chrono::high_resolution_clock::now().time_since_epoch().count();
     for (unsigned attempt = 0; attempt < 16; ++attempt) {
-        auto candidate = runtime.state_root / (".asset-read-" + std::to_string(nonce) + "-" + std::to_string(attempt));
+        auto candidate = runtime.state_root / (".asset-read-v1-" + std::to_string(asset_workspace_pid()) + "-" +
+            std::to_string(nonce) + "-" + std::to_string(attempt));
         if (fs::create_directory(candidate, ec)) { staging = std::move(candidate); break; }
         if (ec) return fail("Cannot create the mod input workspace: " + ec.message());
     }
     if (staging.empty()) return fail("Cannot reserve the mod input workspace");
+    {
+        std::ofstream owner(staging / kAssetWorkspaceOwner, std::ios::binary | std::ios::trunc);
+        owner << "gbarecomp-asset-read-v1 " << asset_workspace_pid() << ' ' << member->size << ' '
+              << std::quoted(member->name) << '\n';
+        owner.close();
+        if (!owner) return fail("Cannot register the mod input workspace");
+    }
     struct Cleanup {
+        fs::path root;
         fs::path path;
-        ~Cleanup() { std::error_code ignored; fs::remove_all(path, ignored); }
-    } cleanup{staging};
+        ~Cleanup() { remove_asset_workspace(root, path, true); }
+    } cleanup{runtime.state_root, staging};
     // Entries are unchanged parser results; only the requested member is extracted.
     if (!recomp::mods::extract_zip(checked.bytes, {*entry}, staging, error)) return false;
     std::vector<std::uint8_t> decoded;

@@ -20,6 +20,12 @@
 //
 // Private personal builds may embed verified assets (never distribute them):
 //   -PprivateRom=<path> [-PprivateBios=<path>]
+// An isolated QA app uses a separate application ID, label and signing key:
+//   -PgbaQa=true -PgbaQaKeystore=<dedicated debug-format keystore>
+// Optional -PgbaBuildRoot=<directory> puts module/root output and persistent
+// native staging in sibling subdirectories outside the source checkout.
+// Android keeps its established graphics path by default. The shared GLES 3
+// experiment is a build selection: -PgbaAndroidGraphics=native-gpu-experimental.
 
 def g = project.ext.gbaGame
 def required = ["applicationId", "versionCode", "versionName", "title", "romSha1",
@@ -31,6 +37,24 @@ required.each { key ->
 
 def engineRoot = file(g.engineRoot)
 def gameRoot = file(g.gameRoot)
+def qaValue = providers.gradleProperty("gbaQa").orNull ?: "false"
+if (!(qaValue in ["true", "false"]))
+    throw new GradleException("gbaQa must be true or false")
+def qaApp = qaValue == "true"
+def androidGraphics = providers.gradleProperty("gbaAndroidGraphics").orNull ?: "legacy"
+if (!(androidGraphics in ["legacy", "native-gpu-experimental"]))
+    throw new GradleException("gbaAndroidGraphics must be legacy or native-gpu-experimental")
+def appTitle = qaApp ? "${g.title} QA" : g.title
+def qaKeystorePath = providers.gradleProperty("gbaQaKeystore").orNull
+if (qaApp && (!qaKeystorePath || !file(qaKeystorePath).isFile()))
+    throw new GradleException("QA builds require gbaQaKeystore pointing to a dedicated debug-format keystore")
+def buildRootPath = providers.gradleProperty("gbaBuildRoot").orNull
+def isolatedBuildRoot = buildRootPath ? file(buildRootPath) : null
+if (isolatedBuildRoot) {
+    layout.buildDirectory.set(new File(isolatedBuildRoot, "build"))
+    if (rootProject != project)
+        rootProject.layout.buildDirectory.set(new File(isolatedBuildRoot, "root-build"))
+}
 def platformRoot = new File(engineRoot, "platform/android")
 def sdlRoot = new File(platformRoot, "third_party/SDL")
 if (!new File(sdlRoot, "CMakeLists.txt").isFile())
@@ -38,6 +62,27 @@ if (!new File(sdlRoot, "CMakeLists.txt").isFile())
         "git -C ${engineRoot} submodule update --init platform/android/third_party/SDL")
 
 def cmakePath = { File f -> f.absolutePath.replace('\\', '/') }
+
+// Shared persistence/UI providers require CMake 3.24+. Reuse an installed
+// compatible tool; gbaCmakeVersion also selects an SDK-managed installation.
+def selectedCmakeVersion = providers.gradleProperty("gbaCmakeVersion").orNull
+if (!selectedCmakeVersion) {
+    try {
+        def cmakeVersionText = providers.exec {
+            commandLine "cmake", "--version"
+        }.standardOutput.asText.get()
+        def cmakeVersionMatch = cmakeVersionText =~ /(?m)^cmake version (\d+\.\d+\.\d+)/
+        if (cmakeVersionMatch.find()) selectedCmakeVersion = cmakeVersionMatch.group(1)
+    } catch (Exception cause) {
+        throw new GradleException("CMake 3.24+ is required. Put an installed CMake on PATH " +
+            "or select an installed SDK version with -PgbaCmakeVersion=<version>.", cause)
+    }
+}
+if (!(selectedCmakeVersion ==~ /\d+\.\d+\.\d+/))
+    throw new GradleException("Cannot determine the installed CMake version; use -PgbaCmakeVersion=<version>")
+def selectedCmakeParts = selectedCmakeVersion.tokenize('.').collect { it as int }
+if (selectedCmakeParts[0] < 3 || (selectedCmakeParts[0] == 3 && selectedCmakeParts[1] < 24))
+    throw new GradleException("CMake ${selectedCmakeVersion} is too old; shared providers require 3.24+")
 def romShas = (g.romSha1 instanceof Collection ? g.romSha1 : g.romSha1.toString().split(","))
     .collect { it.toString().trim().toLowerCase() }
 def orientation = (g.orientation ?: "landscape").toString()
@@ -60,7 +105,7 @@ def releaseAbis = g.releaseAbis ?: ["arm64-v8a"]
 // Without any, release builds fall back to the local debug key (loud warning).
 def signingLocal = new Properties()
 def signingLocalFile = new File(rootDir, "signing.local.properties")
-if (signingLocalFile.isFile()) {
+if (!qaApp && signingLocalFile.isFile()) {
     signingLocalFile.withInputStream { signingLocal.load(it) }
     def central = signingLocal.getProperty("signingProperties")
     if (central) {
@@ -72,12 +117,12 @@ if (signingLocalFile.isFile()) {
     }
 }
 def prop = { String p, String env -> providers.gradleProperty(p).orNull ?: System.getenv(env) }
-def releaseKeystore = prop("gbaKeystore", "GBARECOMP_KEYSTORE") ?: signingLocal.getProperty("storeFile")
-def releaseStorePassword = prop("gbaKeystorePassword", "GBARECOMP_KEYSTORE_PASSWORD") ?:
-    signingLocal.getProperty("storePassword")
-def releaseKeyAlias = prop("gbaKeyAlias", "GBARECOMP_KEY_ALIAS") ?: signingLocal.getProperty("keyAlias")
-def releaseKeyPassword = prop("gbaKeyPassword", "GBARECOMP_KEY_PASSWORD") ?:
-    signingLocal.getProperty("keyPassword") ?: releaseStorePassword
+def releaseKeystore = qaApp ? null : (prop("gbaKeystore", "GBARECOMP_KEYSTORE") ?: signingLocal.getProperty("storeFile"))
+def releaseStorePassword = qaApp ? null : (prop("gbaKeystorePassword", "GBARECOMP_KEYSTORE_PASSWORD") ?:
+    signingLocal.getProperty("storePassword"))
+def releaseKeyAlias = qaApp ? null : (prop("gbaKeyAlias", "GBARECOMP_KEY_ALIAS") ?: signingLocal.getProperty("keyAlias"))
+def releaseKeyPassword = qaApp ? null : (prop("gbaKeyPassword", "GBARECOMP_KEY_PASSWORD") ?:
+    signingLocal.getProperty("keyPassword") ?: releaseStorePassword)
 if (releaseKeystore && !new File(releaseKeystore).isFile())
     throw new GradleException("Release keystore not found: ${releaseKeystore}")
 if (releaseKeystore && !(releaseStorePassword && releaseKeyAlias))
@@ -94,7 +139,7 @@ android {
     ndkVersion "27.1.12297006"
 
     defaultConfig {
-        applicationId g.applicationId
+        applicationId(qaApp ? "${g.applicationId}.gpuqa" : g.applicationId)
         minSdk 28
         targetSdk 35
         // Release scripts stamp the version (-PgbaVersionName / -PgbaVersionCode).
@@ -102,7 +147,9 @@ android {
         versionName prop("gbaVersionName", "GBARECOMP_VERSION_NAME") ?: g.versionName
 
         manifestPlaceholders = [
-            gbaTitle: g.title,
+            gbaTitle: appTitle,
+            gbaAppLabel: qaApp ? appTitle : "@string/app_name",
+            gbaGlEsVersion: androidGraphics == "native-gpu-experimental" ? "0x00030000" : "0x00020000",
             gbaRomLabel: g.romLabel ?: "${g.title} ROM",
             gbaRomSha1: romShas.join(","),
             gbaRomSize: "${g.romSize}",
@@ -139,11 +186,14 @@ android {
                 // The same build-tree generator as desktop uses a runnable
                 // host recompiler while the NDK compiles the emitted sources.
                 [gbaRom: "GBARECOMP_ROM", gbaBios: "GBARECOMP_BIOS",
-                 gbaRecompiler: "GBARECOMP_RECOMPILER"].each { prop, key ->
-                    def value = providers.gradleProperty(prop).orNull ?: System.getenv(key)
+                 gbaRecompiler: "GBARECOMP_RECOMPILER", gbaPython: "Python3_EXECUTABLE"].each { propertyName, key ->
+                    def value = providers.gradleProperty(propertyName).orNull ?: System.getenv(key)
                     if (value) args += "-D${key}=${cmakePath(file(value))}"
                 }
                 args += (g.cmakeArguments ?: [])
+                // Keep the packaged capability and actual native build in
+                // agreement, including when reusing the former GPU cache.
+                args += "-DGBARECOMP_ANDROID_GRAPHICS=${androidGraphics}"
                 arguments(*args)
                 targets "main"
             }
@@ -151,6 +201,14 @@ android {
     }
 
     signingConfigs {
+        if (qaApp) {
+            qa {
+                storeFile file(qaKeystorePath)
+                storePassword "android"
+                keyAlias "androiddebugkey"
+                keyPassword "android"
+            }
+        }
         if (releaseKeystore) {
             release {
                 storeFile file(releaseKeystore)
@@ -170,7 +228,8 @@ android {
             // Same key as release when one is configured, so a device can move
             // between private/debug builds and published releases without an
             // uninstall (which would delete its saves).
-            if (releaseKeystore) signingConfig signingConfigs.release
+            if (qaApp) signingConfig signingConfigs.qa
+            else if (releaseKeystore) signingConfig signingConfigs.release
             // x86_64 lets the stock emulator images run the game natively.
             ndk { abiFilters(*debugAbis) }
         }
@@ -185,14 +244,17 @@ android {
             ndk { abiFilters(*releaseAbis) }
             // Release key when configured (see above); otherwise the local
             // debug key so the APK still installs for sideload testing.
-            signingConfig releaseKeystore ? signingConfigs.release : signingConfigs.debug
+            signingConfig(qaApp ? signingConfigs.qa :
+                (releaseKeystore ? signingConfigs.release : signingConfigs.debug))
         }
     }
 
     externalNativeBuild {
         cmake {
             path new File(platformRoot, "cpp/CMakeLists.txt")
-            version "3.22.1"
+            version selectedCmakeVersion
+            if (isolatedBuildRoot)
+                buildStagingDirectory new File(isolatedBuildRoot, "native")
         }
     }
 
@@ -286,18 +348,22 @@ tasks.named("preBuild").configure { dependsOn("verifyNoPrivateAssets") }
 // An APK carrying a ROM/BIOS is never named like a distributable one: it is
 // written as <variant>-<version>-<buildType>-PRIVATE-rom-included.apk (public
 // builds keep AGP's app-<buildType>.apk), so it cannot be attached to a
-// release by mistake.
-if (privateRomPath != null || privateBiosPath != null) {
+// release by mistake. Isolated QA variants also carry a QA suffix.
+if (qaApp || privateRomPath != null || privateBiosPath != null) {
     android.applicationVariants.configureEach { variant ->
         variant.outputs.configureEach { output ->
             output.outputFileName =
-                "${g.variant}-${variant.versionName}-${variant.buildType.name}-PRIVATE-rom-included.apk"
+                "${g.variant}-${variant.versionName}-${variant.buildType.name}" +
+                (qaApp ? "-QA" : "") +
+                ((privateRomPath != null || privateBiosPath != null) ? "-PRIVATE-rom-included" : "") + ".apk"
         }
     }
 }
 
 // Make an unsigned-by-release-key build impossible to miss.
 gradle.taskGraph.whenReady { graph ->
-    if (!releaseKeystore && graph.allTasks.any { it.name.startsWith("assembleRelease") })
+    if (qaApp && graph.allTasks.any { it.name.startsWith("assembleRelease") })
+        logger.warn("WARNING: isolated QA APK signed with its dedicated QA key")
+    else if (!releaseKeystore && graph.allTasks.any { it.name.startsWith("assembleRelease") })
         logger.warn("WARNING: release APK signed with the DEBUG key (no gbaKeystore configured)")
 }

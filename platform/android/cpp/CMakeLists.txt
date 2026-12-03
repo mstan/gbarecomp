@@ -2,7 +2,7 @@
 # externalNativeBuild, see gbarecomp-app.gradle). Builds SDL2 as a shared
 # library, then the game's own CMake project, whose Android target must be
 # named `main` (libmain.so is what SDLActivity loads).
-cmake_minimum_required(VERSION 3.22)
+cmake_minimum_required(VERSION 3.24)
 project(GbarecompAndroidApp C CXX)
 
 if(NOT GBA_GAME_ROOT OR NOT EXISTS "${GBA_GAME_ROOT}/CMakeLists.txt")
