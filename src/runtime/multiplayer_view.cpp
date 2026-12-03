@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 
 extern "C" unsigned g_ws_extra, g_ws_extra_left, g_ws_extra_right, g_ws_view_width;
 
@@ -120,16 +121,38 @@ void GbaNetplayPresentation::request_width(unsigned width) {
         throw std::invalid_argument("unsupported netplay presentation width");
     impl_->requested = width; // applied at scanline zero, never mid-frame
 }
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+void GbaNetplayPresentation::set_native_pixel_reader(gba::GbaPpu::NativePixelReader reader) {
+    impl_->mirror.set_native_draw_enabled(true, std::move(reader));
+    impl_->complete = false;
+    impl_->next_line = 0;
+}
+std::shared_ptr<const gba::GbaNativeDrawFrame> GbaNetplayPresentation::native_frame() const {
+    return impl_->complete ? impl_->mirror.native_draw_frame() : nullptr;
+}
+#endif
 const std::uint8_t* GbaNetplayPresentation::pixels() const {
     if (!impl_->complete) return nullptr;
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    return impl_->mirror.latched_framebuffer();
+#else
     const auto* hd = impl_->mirror.high_resolution_framebuffer();
     return hd ? hd : impl_->mirror.latched_framebuffer();
+#endif
 }
 unsigned GbaNetplayPresentation::width() const {
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    return impl_->latched_width;
+#else
     return impl_->mirror.high_resolution_framebuffer() ? impl_->mirror.high_resolution()->width() : impl_->latched_width;
+#endif
 }
 unsigned GbaNetplayPresentation::height() const {
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    return 160;
+#else
     return impl_->mirror.high_resolution_framebuffer() ? impl_->mirror.high_resolution()->height() : 160;
+#endif
 }
 unsigned GbaNetplayPresentation::logical_width() const { return impl_->latched_width; }
 void GbaNetplayPresentation::restored() noexcept {

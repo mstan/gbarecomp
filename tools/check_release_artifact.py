@@ -185,15 +185,21 @@ OTHER_PATH = re.compile(rb'(?i)(?:[FG]:[\\/](?:Temp|Projects)[\\/]|C:[\\/]Users[
 OTHER_PATH16 = re.compile(rb'(?i)(?:[FG]\x00:\x00[\\/]\x00|C\x00:\x00[\\/]\x00U\x00s\x00e\x00r\x00s\x00[\\/]\x00)(?:[\x20-\x7e]\x00){3,160}')
 
 
-def runs(data, marked):
+def marked_runs(marked):
+    """Every contiguous marked range, without a per-byte report or truncation."""
     start = None
     for index, value in enumerate(marked):
         if value and start is None:
             start = index
         if start is not None and (not value or index + 1 == len(marked)):
             end = index if not value else index + 1
-            yield data[start:end]
+            yield start, end
             start = None
+
+
+def runs(data, marked):
+    for start, end in marked_runs(marked):
+        yield data[start:end]
 
 
 def instruction_evidence(build, generated, parts):
@@ -350,7 +356,11 @@ def classify_binary(blob, parts, content, fingerprints):
         findings = bytearray(value and not good[index] for index, value in enumerate(wrong))
         report.append(dict(input=part['name'], sha1=part['sha1'], bytes=len(part['data']),
             code_positions=sum(part['code']), code_bytes_found=sum(good), data_bytes_found=sum(findings),
-            first_data_offsets=list(islice((index for index, value in enumerate(findings) if value), 16))))
+            first_data_offsets=list(islice((index for index, value in enumerate(findings) if value), 16)),
+            unexplained_runs=[dict(offset=start, bytes=end-start,
+                classification='original bytes without translated-instruction evidence',
+                runtime_use='not established by static artifact inspection')
+                for start, end in marked_runs(findings)]))
     return report
 
 

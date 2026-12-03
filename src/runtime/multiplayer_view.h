@@ -45,6 +45,11 @@ public:
                                    unsigned internal_resolution = 1);
     ~GbaNetplayPresentation();
     void request_width(unsigned width);
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    // Installed by the local window owner, never on a canonical console.
+    void set_native_pixel_reader(gba::GbaPpu::NativePixelReader);
+    std::shared_ptr<const gba::GbaNativeDrawFrame> native_frame() const;
+#endif
     const std::uint8_t* pixels() const;
     unsigned width() const;
     unsigned height() const;

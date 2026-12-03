@@ -13,6 +13,65 @@ META = None
 def run(*args,**kwargs): subprocess.run(list(map(str,args)),check=True,**kwargs)
 def sha(path): return hashlib.sha256(path.read_bytes()).hexdigest()
 
+def release_sources(root, engine, ui, expected=None):
+    """Require clean pinned sources, including initialized nested dependencies."""
+    identities, visited = {}, set()
+
+    def inspect(source, label):
+        source = source.resolve()
+        if source in visited:
+            return
+        visited.add(source)
+        dirty = subprocess.check_output(
+            ['git', 'status', '--porcelain=v1', '--untracked-files=all',
+             '--ignore-submodules=none'], cwd=source, text=True).strip()
+        if dirty:
+            raise ValueError(f'Refusing packaging: {label} source must be clean '
+                             f'(tracked and untracked files):\n{dirty}')
+        identities[label] = subprocess.check_output(
+            ['git', 'rev-parse', 'HEAD'], cwd=source, text=True).strip()
+        entries = subprocess.check_output(
+            ['git', 'ls-files', '--stage', '-z'], cwd=source).split(b'\0')
+        for entry in entries:
+            if not entry.startswith(b'160000 '):
+                continue
+            fields, name = entry.split(b'\t', 1)
+            child = source / os.fsdecode(name)
+            # Uninitialized optional dependencies contain no local source.
+            # Initialized dependencies must have their exact recorded gitlink.
+            if (child / '.git').exists():
+                actual = subprocess.check_output(
+                    ['git', 'rev-parse', 'HEAD'], cwd=child, text=True).strip()
+                if actual != fields.split()[1].decode('ascii'):
+                    raise ValueError(f'Refusing packaging: {label}/{os.fsdecode(name)} '
+                                     'does not match its recorded dependency commit')
+                inspect(child, label + '/' + os.fsdecode(name))
+
+    for module, source in (('gbarecomp', engine), ('recomp-ui', ui)):
+        pinned_source(root, module, source)
+    for label, source in (('title', root), ('engine', engine), ('ui', ui)):
+        inspect(source, label)
+    if expected is not None and identities != expected:
+        raise ValueError('Refusing packaging: source commits changed during packaging')
+    return identities
+
+
+def tracked_title_inputs(root, inputs, mods):
+    """Ignored local files may be outputs, but cannot become shipped inputs."""
+    tracked = set(subprocess.check_output(
+        ['git', 'ls-files', '--cached', '-z'], cwd=root).split(b'\0'))
+    for source in inputs:
+        if source is None:
+            continue
+        for path in source.rglob('*') if source.is_dir() else (source,):
+            if mods and path.is_relative_to(mods) and path.name == 'state.toml':
+                continue  # The mod-state file is explicitly excluded from staging.
+            if path.is_symlink() or getattr(path, 'is_junction', lambda: False)():
+                raise ValueError(f'Refusing linked packaging input: {path.relative_to(root)}')
+            if path.is_file() and os.fsencode(path.relative_to(root).as_posix()) not in tracked:
+                raise ValueError(f'Refusing untracked packaging input: {path.relative_to(root)}')
+
+
 def title_path(key, default=None):
     """Optional title-owned packaging data, never a build-machine side input."""
     value = META.get(key, default)
@@ -178,7 +237,14 @@ def main():
     p.add_argument('--variant')
     p.add_argument('--version',help='Release version override; otherwise use release.json')
     p.add_argument('--out-dir',type=Path,help='Fresh packaging destination (default: release-stage)')
-    a=p.parse_args(); ROOT=a.project_root.resolve(); META=json.loads((ROOT/'release.json').read_text())
+    a=p.parse_args(); ROOT=a.project_root.resolve()
+    engine=(a.engine or ROOT/'gbarecomp').resolve()
+    ui=(a.ui or ROOT/'recomp-ui').resolve()
+    try:
+        sources=release_sources(ROOT,engine,ui)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        p.error(str(error))
+    META=json.loads((ROOT/'release.json').read_text())
     try:
         META['version']=resolve_release_version(META,a.version,required=True)
         docs=title_path('docs','docs')
@@ -198,10 +264,15 @@ def main():
         cache=require_release(build)
     except (OSError, ValueError) as error:
         p.error(str(error))
-    engine=(a.engine or ROOT/'gbarecomp').resolve()
-    for module, source in (('gbarecomp', engine),
-                           ('recomp-ui', a.ui or ROOT/'recomp-ui')):
-        pinned_source(ROOT, module, source)
+    title_inputs=[ROOT/'release.json',ROOT/META['variants'][a.variant]['config'],
+                  docs,launcher,mods,artwork,icon]
+    title_inputs += [ROOT/value for value in META.get('runtime_files', [])]
+    title_inputs += [ROOT/name for name in ('README.md','LICENSE','PERMISSIONS.md','baserom.md')
+                     if (ROOT/name).is_file()]
+    try:
+        tracked_title_inputs(ROOT,title_inputs,mods)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        p.error(str(error))
     target=META['target']; windows=os.name=='nt'
     name=f'{target}-{a.variant}-{"windows" if windows else "linux"}-x64-v{META["version"]}'
     out=(a.out_dir or ROOT/'release-stage').resolve(); out.mkdir(parents=True,exist_ok=True)
@@ -254,8 +325,7 @@ def main():
            'psx.enhancement.cd-speed' in str(file) or 'psx.enhancement.fast-loading' in str(file)):
             raise SystemExit(f'Forbidden private data/loading package: {file}')
     provenance=dict(repository=META['repository'],version=META['version'],variant=a.variant,
-        source=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
-        source_dirty=bool(subprocess.check_output(['git','status','--porcelain','--untracked-files=no'],cwd=ROOT,text=True).strip()),
+        source=sources['title'],source_dirty=False,
         pins={mod:subprocess.check_output(['git','ls-tree','HEAD',mod],cwd=ROOT,text=True).split()[2] for mod in ('gbarecomp','recomp-ui')},
         executable_sha256=sha(stage/exe))
     (stage/'build-info.json').write_text(json.dumps(provenance,indent=2)+'\n')
@@ -265,6 +335,11 @@ def main():
     hqx=stage/('gbarecomp-hqx'+('.dll' if windows else '.dylib' if sys.platform=='darwin' else '.so'))
     if hqx.is_file(): inspection+=['--owned',hqx]
     run(*inspection)
+    try:
+        release_sources(ROOT,engine,ui,expected=sources)
+        tracked_title_inputs(ROOT,title_inputs,mods)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        p.error(str(error))
     if windows:
         archive=out/(name+'.zip')
         with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
@@ -348,6 +423,11 @@ exec "$DATA/'''+target+'''" "$@"
 ''')
     apprun.chmod(0o755)
     pack=tool('appimagetool-x86_64.AppImage','95cbe7cce9717fce90c484e34052ee7c7f1d7635b33c12525b4776826a7d29b6')
+    try:
+        release_sources(ROOT,engine,ui,expected=sources)
+        tracked_title_inputs(ROOT,title_inputs,mods)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        p.error(str(error))
     run(pack,'--no-appstream','--mksquashfs-opt','-processors','--mksquashfs-opt','4',app,str(prefix)+'.AppImage',env=env)
     result=Path(str(prefix)+'.AppImage')
     result.chmod(0o755)

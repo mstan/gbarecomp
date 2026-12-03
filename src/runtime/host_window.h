@@ -46,6 +46,10 @@ public:
     // backend. When false, open() always fails.
     static bool is_available();
 
+    // Report a fatal graphics failure visibly before the caller exits.
+    // Existing hidden/capture runs log the same error without a modal dialog.
+    static void report_graphics_error(const char* reason);
+
     // Open a window. `scale` is the integer scale factor applied to
     // the logical surface, whose size is `base_w` x `base_h` (240x160 for the
     // faithful view, wider when view-area expansion is active). Returns false on

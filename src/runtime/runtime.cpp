@@ -3148,6 +3148,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         // This fatal path bypasses normal exit. Use the same dirty-only,
         // preserving battery-save writer and host notification before unwind.
         (void)flush_save_notify();
+        HostWindow::report_graphics_error(reason);
         std::fprintf(stderr, "[GBA-PATH-AUDIT] picture_backend=native-gpu-required picture_gpu_failure=%s\n", reason);
         return std::runtime_error(std::string("Native GPU graphics are required: ") + reason);
     };
@@ -3527,7 +3528,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                       args.linear_filter, args.sharp_filter,
                       resize_view_enabled, opts.freely_resizable_window, args.audio_rate)) {
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-            std::fprintf(stderr, "[gbarecomp:graphics] Native GPU graphics could not start. A compatible GPU renderer is required.\n");
+            HostWindow::report_graphics_error("Native GPU graphics could not start. A compatible GPU renderer is required.");
 #endif
             gbarecomp::overlay_loader_shutdown();
             runtime_shutdown();
@@ -3537,7 +3538,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         win.set_scanlines(args.scanlines, args.scanline_strength);
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
         if (!win.hd_jobs_available()) {
-            std::fprintf(stderr, "[gbarecomp:graphics] Native GPU graphics could not start. A compatible GPU renderer is required.\n");
+            HostWindow::report_graphics_error("Native GPU graphics could not start. A compatible GPU renderer is required.");
             win.close();
             gbarecomp::overlay_loader_shutdown();
             runtime_shutdown();

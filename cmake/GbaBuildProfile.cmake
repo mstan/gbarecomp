@@ -1,5 +1,14 @@
 # Include at title scope before creating targets. Policy belongs to the engine.
 include_guard(GLOBAL)
+# The required native GPU consumer currently supports desktop OpenGL only.
+# Refuse unsupported artifacts at configure time pending a platform decision.
+if(ANDROID OR EMSCRIPTEN OR GBARECOMP_WEB_HOST OR
+   CMAKE_SYSTEM_NAME STREQUAL "Android" OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+    message(FATAL_ERROR
+        "GBA Android and web builds are temporarily unavailable: native graphics require "
+        "the desktop OpenGL GPU renderer. This target has no supported GPU renderer; "
+        "configuration is stopped rather than producing a game that cannot draw.")
+endif()
 # Resolve these before prefix mapping, including on the first configure.
 get_filename_component(_gba_engine "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(ARM_RECOMP_CORE_DIR "${_gba_engine}/external/arm-recomp-core" CACHE PATH "ARM frontend source root")

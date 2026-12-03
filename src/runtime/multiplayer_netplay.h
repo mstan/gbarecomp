@@ -26,11 +26,12 @@ struct GbaConfirmedCheckpoint {
     std::uint32_t next_tick = 0;
     std::vector<std::uint8_t> state;
 };
-// Disposable host output. Never included in snapshots or persistent saves.
+// Disposable host audio output. Pixels belong to the separate presentation
+// mirror; canonical machines never need a host renderer or pixel readback.
+// Never included in snapshots or persistent saves.
 struct GbaNetplayOutput {
     std::uint32_t tick = 0;
     GbaMachineId machine = 0;
-    std::array<std::uint8_t,gba::GbaPpu::kFramebufferBytes> rgb888{};
     std::vector<std::int16_t> audio;
     // Consecutive runs of `audio`, each produced at one SOUNDBIAS mixer rate
     // (GbaAudio::drain_sample_block). The host re-tunes its resampler per

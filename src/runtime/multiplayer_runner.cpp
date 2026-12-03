@@ -122,9 +122,33 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
             rnet_session_start_lan(match.transport(),launch.bind_endpoint.c_str(),launch.peer_endpoint.c_str())))
         throw std::runtime_error("cannot open netplay transport");
     HostWindow window;
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    const auto graphics_error=[](const char* reason) {
+        HostWindow::report_graphics_error(reason);
+        return std::runtime_error(std::string("Native GPU graphics are required: ")+reason);
+    };
+    window.prefer_gpu_hd(true);
+#endif
     if (!window.open(boot.scale,initial_width,160,boot.title.c_str(),boot.screen.c_str(),
-            boot.linear_filter,boot.sharp_filter,adaptive,true,boot.audio_rate))
+            boot.linear_filter,boot.sharp_filter,adaptive,true,boot.audio_rate)) {
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+        throw graphics_error("the netplay GPU window could not start");
+#else
         throw std::runtime_error("cannot open netplay window");
+#endif
+    }
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    if (!window.hd_jobs_available())
+        throw graphics_error("a compatible GPU renderer is required for netplay");
+    // Only this host mirror has a GPU reader. Rollback machines and their
+    // snapshots remain independent of window geometry and host pixels.
+    presentation->set_native_pixel_reader([&](const auto& frame, auto& rgb) {
+        if (!window.is_open() || !window.readback_native(frame,rgb) ||
+            rgb.size()!=std::size_t(frame->width())*frame->height()*3)
+            throw graphics_error("the GPU could not capture the netplay image");
+        return true;
+    });
+#endif
     window.load_input_config(boot.config_directory.string().c_str(),false);
     window.set_fullscreen(boot.fullscreen); window.set_volume(boot.volume);
     window.set_fps_readout(boot.show_fps);
@@ -209,6 +233,16 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
             // Canonical consoles keep no raster. After a mid-frame restore,
             // wait for a complete private presentation, while audio advances.
             const auto present_start=std::chrono::steady_clock::now();
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+            if (const auto frame=presentation->native_frame()) {
+                const unsigned width=presentation->logical_width();
+                if (!window.set_surface_size(width,160))
+                    throw graphics_error("the netplay GPU surface could not resize");
+                window.set_view_margins((width-240)/2,(width-240)-(width-240)/2,0,0);
+                if (!window.present_native(frame))
+                    throw graphics_error("the GPU could not present the netplay frame");
+            }
+#else
             if (const auto* pixels=presentation->pixels()) {
                 const unsigned width=presentation->logical_width();
                 if (!window.set_surface_size(width,160))
@@ -216,6 +250,7 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
                 window.set_view_margins((width-240)/2,(width-240)-(width-240)/2,0,0);
                 window.present(pixels,presentation->width(),presentation->height());
             }
+#endif
             const auto audio_start=std::chrono::steady_clock::now();
             stages.present+=audio_start-present_start;
             std::size_t offset=0;

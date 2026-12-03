@@ -5,12 +5,18 @@
 #include "../gba/foreign_screen_overlay.h"
 
 #ifdef __cplusplus
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "codebreaker.h"
+#include "../gba/sha1.h"
 
 struct RecompLauncherCModProvider;
 
@@ -39,6 +45,103 @@ const RecompLauncherCModProvider* mod_runtime_launcher_provider();
 // mod runtime and remains valid until its next initialize/commit cycle.
 const char* mod_runtime_required_asset_path(const std::string& package_id,
                                             const std::string& asset_id);
+
+struct ModAssetMember {
+    const char* name = nullptr;
+    std::size_t size = 0;
+    const char* sha1 = nullptr;
+};
+// Read an enabled, committed required asset, revalidating its manifest identity.
+// An optional exact ZIP member is extracted transiently, size/hash checked and
+// removed. Inputs are read-only; failure leaves the caller's bytes unchanged.
+bool mod_runtime_read_required_asset(const std::string& package_id,
+    const std::string& asset_id, std::vector<std::uint8_t>* bytes,
+    std::string* error = nullptr, const ModAssetMember* member = nullptr);
+
+struct ModIpsRecord {
+    std::size_t offset;
+    std::vector<std::uint8_t> bytes;
+};
+// Pure portable patch-plan helpers are inline so standalone data adapters do
+// not need to link the UI/catalog runtime. No title data is compiled here.
+inline bool decode_mod_ips(const std::vector<std::uint8_t>& input,
+    std::size_t image_size, std::vector<ModIpsRecord>* output, const char** error) {
+    const auto fail = [&](const char* message) { if (error) *error = message; return false; };
+    if (error) *error = nullptr;
+    if (!output || image_size > 32u * 1024u * 1024u || input.size() < 8 ||
+        std::memcmp(input.data(), "PATCH", 5)) return fail("Invalid IPS patch header");
+    std::vector<ModIpsRecord> parsed;
+    std::size_t at = 5, decoded = 0;
+    const auto word = [&](std::size_t p) { return unsigned(input[p]) * 256u + input[p + 1]; };
+    for (;;) {
+        if (input.size() - at < 3) return fail("Truncated IPS patch");
+        if (!std::memcmp(input.data() + at, "EOF", 3)) {
+            if (at + 3 != input.size()) return fail("IPS patch cannot resize the cartridge");
+            break;
+        }
+        if (input.size() - at < 5) return fail("Truncated IPS patch record");
+        const std::size_t offset = (std::size_t(input[at]) << 16) |
+            (std::size_t(input[at + 1]) << 8) | input[at + 2];
+        std::size_t count = word(at + 3);
+        at += 5;
+        const bool literal = count != 0;
+        if (!literal) {
+            if (input.size() - at < 3 || !(count = word(at))) return fail("Invalid IPS repeat");
+        } else if (count > input.size() - at) return fail("Truncated IPS patch data");
+        if (offset > image_size || count > image_size - offset)
+            return fail("IPS patch exceeds the cartridge");
+        if (count > image_size - decoded || parsed.size() >= 65536)
+            return fail("IPS patch has too much decoded data");
+        ModIpsRecord record{offset, {}};
+        if (literal) {
+            record.bytes.assign(input.begin() + at, input.begin() + at + count);
+            at += count;
+        } else {
+            record.bytes.assign(count, input[at + 2]);
+            at += 3;
+        }
+        decoded += count;
+        parsed.push_back(std::move(record));
+    }
+    std::sort(parsed.begin(), parsed.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });
+    for (std::size_t i = 1; i < parsed.size(); ++i)
+        if (parsed[i - 1].offset + parsed[i - 1].bytes.size() > parsed[i].offset)
+            return fail("IPS patch records overlap");
+    if (output->size() > 65536 || parsed.size() > 65536 - output->size())
+        return fail("Combined IPS plan has too many records");
+    output->insert(output->end(), std::make_move_iterator(parsed.begin()), std::make_move_iterator(parsed.end()));
+    return true;
+}
+
+inline bool apply_mod_ips(std::uint8_t* image, std::size_t image_size,
+    const std::vector<std::vector<std::uint8_t>>& patches,
+    const char* original_sha1, const char* prepared_sha1, const char** error) {
+    const auto fail = [&](const char* message) { if (error) *error = message; return false; };
+    if (error) *error = nullptr;
+    if (!image || image_size < 0xC0 || image_size > 32u * 1024u * 1024u ||
+        !original_sha1 || gba::sha1(image, image_size).hex() != original_sha1)
+        return fail("The patches require the supported original cartridge");
+    if (patches.empty() || patches.size() > 16) return fail("Invalid IPS patch selection");
+    std::vector<ModIpsRecord> plan;
+    for (const auto& patch : patches)
+        if (!decode_mod_ips(patch, image_size, &plan, error)) return false;
+    std::sort(plan.begin(), plan.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });
+    for (std::size_t i = 1; i < plan.size(); ++i)
+        if (plan[i - 1].offset + plan[i - 1].bytes.size() > plan[i].offset)
+            return fail("Selected IPS patches overlap");
+    std::vector<std::uint8_t> prepared(image, image + image_size);
+    for (const auto& record : plan)
+        std::memcpy(prepared.data() + record.offset, record.bytes.data(), record.bytes.size());
+    if (prepared_sha1 && *prepared_sha1 && gba::sha1(prepared.data(), prepared.size()).hex() != prepared_sha1)
+        return fail("The patched cartridge does not match its native program");
+    // This is the caller's private preparation buffer. The existing runtime
+    // publishes its diff through rmod_apply with expected-byte claims and a
+    // plan fingerprint; no device-visible image is written by this helper.
+    for (const auto& record : plan)
+        std::memcpy(image + record.offset, prepared.data() + record.offset, record.bytes.size());
+    return true;
+}
+
 
 // Declarative cheats ([[cheat]] records, docs/MOD_PACKAGES.md). The committed
 // set is the enabled cheat features of the last successful commit; it is

@@ -1813,6 +1813,22 @@ HostWindow::~HostWindow() {
 
 bool HostWindow::is_available() { return true; }
 
+void HostWindow::report_graphics_error(const char* reason) {
+    const std::string message = std::string(
+        "This game needs a supported GPU and graphics driver. It cannot continue "
+        "on this device.\n\n") + (reason ? reason : "Graphics are unavailable.");
+    std::fprintf(stderr, "[gbarecomp:graphics] %s\n", message.c_str());
+    const auto hidden = [](const char* name) {
+        const char* value = std::getenv(name);
+        return value && *value && *value != '0';
+    };
+    if (capture::requested() || hidden("GBARECOMP_WINDOW_HIDDEN") || hidden("LNG_TEST_HIDDEN"))
+        return;
+    if (SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Graphics unavailable",
+                                 message.c_str(), nullptr) != 0)
+        std::fprintf(stderr, "[gbarecomp:graphics] Could not display the error: %s\n", SDL_GetError());
+}
+
 bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
                       const char* screen, bool linear_filter, bool sharp_filter,
                       bool resize_driven_view,
@@ -3784,6 +3800,10 @@ HostWindow::HostWindow()  = default;
 HostWindow::~HostWindow() = default;
 
 bool HostWindow::is_available() { return false; }
+
+void HostWindow::report_graphics_error(const char* reason) {
+    std::fprintf(stderr, "[gbarecomp:graphics] %s\n", reason ? reason : "Graphics are unavailable.");
+}
 
 bool HostWindow::open(int /*scale*/, int /*base_w*/, int /*base_h*/,
                       const char* /*title*/, const char* /*screen*/,

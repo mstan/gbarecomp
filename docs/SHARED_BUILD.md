@@ -62,6 +62,12 @@ link the counted interpreter fallback; a dispatch miss continues through it.
 Startup and exit logs name the selected profiles; the exit path audit reports
 the paths and fallback work that actually ran.
 
+The current native GPU consumer requires desktop OpenGL. Android and browser
+configurations stop early while their GPU integration is unavailable. Android
+GLES 3 support is required before mobile consumers can adopt this revision.
+The browser host instead publishes frame/audio buffers to JavaScript; the SDL
+GLES shader variant alone does not provide browser GPU integration.
+
 Native graphics require the `native-gpu` backend. The GPU consumes captured
 geometry, hardware primitives and title presentation policy, including supported
 HD and widescreen. An unavailable GPU, rejected frame or failed readback reports
