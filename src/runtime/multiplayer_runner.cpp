@@ -133,12 +133,6 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
         unsigned seat;
         ~DetachPresentation() { simulation.input_machine(seat).ppu.set_presentation_observer(nullptr); }
     } detach{simulation, launch.local_seat};
-    GbaNetplayMatch match(simulation,std::move(options));
-    const auto transport=gba_netplay_transport(launch);
-    if ((transport==GbaNetplayTransport::Hub ?
-            rnet_session_start_lan_hub(match.transport(),launch.bind_endpoint.c_str()) :
-            rnet_session_start_lan(match.transport(),launch.bind_endpoint.c_str(),launch.peer_endpoint.c_str())))
-        throw std::runtime_error("cannot open netplay transport");
     HostWindow window;
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
     const auto graphics_error=[](const char* reason) {
@@ -170,6 +164,14 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
     window.load_input_config(boot.config_directory.string().c_str(),false);
     window.set_fullscreen(boot.fullscreen); window.set_volume(boot.volume);
     window.set_fps_readout(boot.show_fps);
+    // A peer must have a working presentation before opening either transport;
+    // a graphics startup failure must not leave another player connecting.
+    GbaNetplayMatch match(simulation,std::move(options));
+    const auto transport=gba_netplay_transport(launch);
+    if ((transport==GbaNetplayTransport::Hub ?
+            rnet_session_start_lan_hub(match.transport(),launch.bind_endpoint.c_str()) :
+            rnet_session_start_lan(match.transport(),launch.bind_endpoint.c_str(),launch.peer_endpoint.c_str())))
+        throw std::runtime_error("cannot open netplay transport");
     std::uint16_t buttons=0;
     match.sample_local=[&](std::uint32_t) { return buttons; };
     GbaNetplayPacer pacer;
