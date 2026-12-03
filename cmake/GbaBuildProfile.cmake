@@ -1,13 +1,12 @@
 # Include at title scope before creating targets. Policy belongs to the engine.
 include_guard(GLOBAL)
-# The required native GPU consumer currently supports desktop OpenGL only.
-# Refuse unsupported artifacts at configure time pending a platform decision.
-if(ANDROID OR EMSCRIPTEN OR GBARECOMP_WEB_HOST OR
-   CMAKE_SYSTEM_NAME STREQUAL "Android" OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+# The browser host publishes pixels through JavaScript, not an SDL GPU context.
+# It needs separate native GPU integration; Android uses the shared GLES path.
+if(EMSCRIPTEN OR GBARECOMP_WEB_HOST OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     message(FATAL_ERROR
-        "GBA Android and web builds are temporarily unavailable: native graphics require "
-        "the desktop OpenGL GPU renderer. This target has no supported GPU renderer; "
-        "configuration is stopped rather than producing a game that cannot draw.")
+        "GBA web builds are unavailable: the browser host has no native GPU renderer. "
+        "Android GLES support does not provide the JavaScript graphics bridge; "
+        "web GPU integration is deferred rather than producing a game that cannot draw.")
 endif()
 # Resolve these before prefix mapping, including on the first configure.
 get_filename_component(_gba_engine "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)

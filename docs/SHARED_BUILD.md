@@ -62,11 +62,21 @@ link the counted interpreter fallback; a dispatch miss continues through it.
 Startup and exit logs name the selected profiles; the exit path audit reports
 the paths and fallback work that actually ran.
 
-The current native GPU consumer requires desktop OpenGL. Android and browser
-configurations stop early while their GPU integration is unavailable. Android
-GLES 3 support is required before mobile consumers can adopt this revision.
-The browser host instead publishes frame/audio buffers to JavaScript; the SDL
-GLES shader variant alone does not provide browser GPU integration.
+The native GPU consumer uses desktop OpenGL or Android OpenGL ES 3.0. Both
+use one renderer and shared shader bodies, with API-specific declarations.
+Android requests an ES 3 context before creating the SDL window and refuses
+an unsupported device with a visible graphics error.
+The browser host publishes frame/audio buffers to JavaScript; the SDL GLES
+shader variant does not supply that graphics bridge. Browser configurations
+stop clearly until their separate GPU integration is implemented.
+
+For an isolated Android owner candidate, use `-PgbaQa=true` with a dedicated
+`-PgbaQaKeystore=<path>` (Android debug key format). The engine adds `.gpuqa`
+to the application ID and `GPU QA` to the app label, so the installed player
+app and its saves remain separate. Existing `privateRom` / `privateBios`
+properties prefill verified original inputs for private use; they never carry
+a save. `-PgbaBuildRoot=<directory>` redirects outputs/native staging, and
+`-PgbaPython=<executable>` selects the host generator interpreter.
 
 Native graphics require the `native-gpu` backend. The GPU consumes captured
 geometry, hardware primitives and title presentation policy, including supported

@@ -1815,8 +1815,14 @@ bool HostWindow::is_available() { return true; }
 
 void HostWindow::report_graphics_error(const char* reason) {
     const std::string message = std::string(
+#if defined(__ANDROID__)
+        "This game requires OpenGL ES 3.0 and a compatible GPU driver. "
+        "Graphics could not start or continue on this device.\n\n"
+#else
         "This game needs a supported GPU and graphics driver. It cannot continue "
-        "on this device.\n\n") + (reason ? reason : "Graphics are unavailable.");
+        "on this device.\n\n"
+#endif
+        ) + (reason ? reason : "Graphics are unavailable.");
     std::fprintf(stderr, "[gbarecomp:graphics] %s\n", message.c_str());
     const auto hidden = [](const char* name) {
         const char* value = std::getenv(name);
@@ -1941,6 +1947,18 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
     if (orientation_policy_ == 2) window_flags |= SDL_WINDOW_RESIZABLE;
     window_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_BORDERLESS;
 #endif
+#if defined(__ANDROID__) && defined(GBARECOMP_GPU_HD_EXPERIMENT)
+    // Keep the ES3 context when SDL creates its opengles2 renderer. Without
+    // OPENGL on the window SDL replaces it using that driver's ES2 defaults.
+    if (SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES) != 0 ||
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3) != 0 ||
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0) != 0) {
+        std::fprintf(stderr, "host_window: OpenGL ES 3.0 context request failed: %s\n", SDL_GetError());
+        delete b;
+        return false;
+    }
+    window_flags |= SDL_WINDOW_OPENGL;
+#endif
     // Explicit unattended native-front-end override; owner handoffs omit it.
     if (const char* hidden = std::getenv("GBARECOMP_QA_HIDDEN"); hidden && hidden[0] == '1')
         window_flags = (window_flags & ~SDL_WINDOW_SHOWN) | SDL_WINDOW_HIDDEN;
@@ -1992,7 +2010,7 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
     SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "direct3d11",
                             SDL_HINT_DEFAULT);
 #endif
-#elif defined(GBARECOMP_GPU_HD_EXPERIMENT)
+#elif defined(GBARECOMP_GPU_HD_EXPERIMENT) && !defined(__ANDROID__)
     const bool renderer_default_owned = !SDL_GetHint(SDL_HINT_RENDER_DRIVER);
 #endif
     const char* vsync_env = std::getenv("GBARECOMP_VSYNC");
@@ -2008,6 +2026,18 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
                     : Uint32{0});
 #if defined(GBARECOMP_GPU_HD_EXPERIMENT)
     int preferred_driver = -1;
+#if defined(__ANDROID__)
+    for (int i = 0; i < SDL_GetNumRenderDrivers(); ++i) {
+        SDL_RendererInfo info{};
+        if (SDL_GetRenderDriverInfo(i, &info) == 0 && info.name &&
+            std::strcmp(info.name, "opengles2") == 0) preferred_driver = i;
+    }
+    if (preferred_driver < 0) {
+        SDL_SetError("OpenGL ES 3.0 graphics require the SDL GLES renderer");
+        SDL_DestroyWindow(b->window); delete b;
+        return false;
+    }
+#else
     if (prefer_gpu_hd_ && renderer_default_owned && !std::getenv("SDL_RENDER_DRIVER")) {
         for (int i=0;i<SDL_GetNumRenderDrivers();++i) {
             SDL_RendererInfo info{};
@@ -2015,11 +2045,14 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
                 preferred_driver=i;
         }
     }
+#endif
     // Select this window's backend directly. Keep existing process hints and
     // compatibility with SDL releases before SDL_ResetHint was introduced.
     b->renderer = SDL_CreateRenderer(b->window, preferred_driver, renderer_flags);
+#if !defined(__ANDROID__)
     if (!b->renderer && preferred_driver>=0)
         b->renderer=SDL_CreateRenderer(b->window,-1,renderer_flags);
+#endif
 #else
     b->renderer = SDL_CreateRenderer(b->window, -1, renderer_flags);
 #endif
@@ -2029,7 +2062,11 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
                      "falling back to unsynchronized presentation: %s\n",
                      SDL_GetError());
         b->renderer = SDL_CreateRenderer(
+#if defined(__ANDROID__) && defined(GBARECOMP_GPU_HD_EXPERIMENT)
+            b->window, preferred_driver, SDL_RENDERER_ACCELERATED);
+#else
             b->window, -1, SDL_RENDERER_ACCELERATED);
+#endif
     }
 #if !defined(GBARECOMP_NATIVE_DRAW_JOBS)
     if (!b->renderer) {
@@ -2047,8 +2084,13 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
     {
         SDL_RendererInfo required{};
+#if defined(__ANDROID__)
+        constexpr const char* required_driver = "opengles2";
+#else
+        constexpr const char* required_driver = "opengl";
+#endif
         if (SDL_GetRendererInfo(b->renderer, &required) != 0 || !required.name ||
-            std::strcmp(required.name, "opengl") != 0 ||
+            std::strcmp(required.name, required_driver) != 0 ||
             !(required.flags & SDL_RENDERER_ACCELERATED)) {
             std::fprintf(stderr, "host_window: Native GPU graphics require a compatible GPU renderer; selected renderer=%s.\n",
                 required.name ? required.name : "unavailable");

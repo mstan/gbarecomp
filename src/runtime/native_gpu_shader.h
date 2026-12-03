@@ -2,13 +2,13 @@
 
 // Hardware primitives from immutable raster history and captured presentation
 // policy. No hardware layer is CPU-composited before this shader runs.
-inline constexpr const char* gba_native_fragment_source=R"GLSL(#version 130
+// The shared compiler supplies the desktop/ES version, precision and output.
+inline constexpr const char* gba_native_fragment_source=R"GLSL(
 uniform usampler2D vram_plane, raster_plane;
 uniform sampler2D grading, window_plane;
 uniform isampler2D policy_plane, metadata;
 uniform int graded, scale, view_width, window_pass;
 int row_id, native_y, native_left, row_flags, physical_x, sub_x, sub_y;
-out vec4 result;
 uint byte_at(int offset) { return texelFetch(raster_plane,ivec2(offset,row_id),0).r; }
 int half_at(int offset) { return int(byte_at(offset)|(byte_at(offset+1)<<8u)); }
 int signed_half(int offset) { int v=half_at(offset);return v>=32768?v-65536:v; }
