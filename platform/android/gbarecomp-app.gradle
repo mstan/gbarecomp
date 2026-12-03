@@ -159,8 +159,8 @@ android {
                 // The same build-tree generator as desktop uses a runnable
                 // host recompiler while the NDK compiles the emitted sources.
                 [gbaRom: "GBARECOMP_ROM", gbaBios: "GBARECOMP_BIOS",
-                 gbaRecompiler: "GBARECOMP_RECOMPILER", gbaPython: "Python3_EXECUTABLE"].each { prop, key ->
-                    def value = providers.gradleProperty(prop).orNull ?: System.getenv(key)
+                 gbaRecompiler: "GBARECOMP_RECOMPILER", gbaPython: "Python3_EXECUTABLE"].each { propertyName, key ->
+                    def value = providers.gradleProperty(propertyName).orNull ?: System.getenv(key)
                     if (value) args += "-D${key}=${cmakePath(file(value))}"
                 }
                 args += (g.cmakeArguments ?: [])
