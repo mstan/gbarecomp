@@ -1490,6 +1490,7 @@ void runtime_session_private_memory_end(RuntimeNativeRegion& region) {
         bus->set_bios_access_enabled(false);
         bus->note_pc(region.last_read_pc, (g_cpu.cpsr & CPSR_T_BIT) != 0);
     }
+    g_runtime_compiled_guest_instructions += region.instructions;
     region.owner_bus = nullptr;
     g_session_instruction_started = true;
     g_session_slice_stopped = true;
@@ -1613,6 +1614,7 @@ extern "C" void runtime_native_region_end(RuntimeNativeRegion* region) {
         bus->note_pc(region->last_read_pc,(g_cpu.cpsr&CPSR_T_BIT)!=0);
     }
     const uint32_t instructions=region->instructions;
+    g_runtime_compiled_guest_instructions += instructions;
 #if defined(GBARECOMP_NATIVE_REGIONS)
     g_native_region_instructions+=instructions;
 #endif

@@ -474,6 +474,7 @@ add_library(gbarecomp_runtime STATIC
     src/runtime/multiplayer_session.cpp
     src/runtime/multiplayer_slice.cpp
     src/runtime/runtime.cpp
+    src/runtime/execution_coverage.cpp
     src/runtime/mp2k_runtime.cpp
     src/runtime/host_capture.cpp
     src/runtime/mod_rom_data.cpp

@@ -6,6 +6,7 @@
 #include "bios_hle.h"
 #include "sha1.h"
 #include "runtime_stats.h"
+#include "execution_coverage.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -63,6 +64,23 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
     }
     config.links={std::move(link)};
     GbaMultiplayerSession simulation(std::move(config));
+    struct CoverageReport {
+        GbaMultiplayerSession& simulation;
+        unsigned players;
+        ~CoverageReport() {
+            gba::Mp2kNativeAudit total;
+            for (unsigned id = 0; id < players; ++id) {
+                const auto& audit = simulation.machine(id).bus.mp2k_native_audit();
+                total.calls += audit.calls;
+                total.native += audit.native;
+                total.guest_family += audit.guest_family;
+                total.guest_bytes += audit.guest_bytes;
+                total.guest_window += audit.guest_window;
+                total.guest_input += audit.guest_input;
+            }
+            report_execution_coverage(total);
+        }
+    } coverage{simulation, players};
     simulation.set_native_slices(true);
     for (unsigned id=0;id<players;++id) {
         auto& m=simulation.machine(id);

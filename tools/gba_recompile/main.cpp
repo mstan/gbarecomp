@@ -669,6 +669,28 @@ void write_dispatch_table(const std::string& dir,
                            const std::vector<gbarecomp::RamCodeTemplate>& ram_templates,
     const OutputNames& names, uint32_t image_base, std::size_t image_size,
     const uint8_t* image) {
+    std::string guard_image_sha1;
+    if (!ram_templates.empty()) {
+        guard_image_sha1 = gba::sha1(image, image_size).hex();
+        for (const auto& t : ram_templates) {
+            const uint64_t source = t.function.source_addr;
+            if (!t.bytes.size() || image_size > 0xFFFFFFFFu || source < image_base ||
+                source - image_base > image_size ||
+                t.bytes.size() > image_size - (source - image_base) ||
+                (!t.masks.empty() && t.masks.size() != t.bytes.size())) {
+                std::fprintf(stderr, "Native RAM guard has no bounded input-image source: %s\n",
+                             t.function.name.c_str());
+                std::exit(1);
+            }
+            const auto offset = source - image_base;
+            for (std::size_t n = 0; n < t.bytes.size(); ++n)
+                if ((t.bytes[n] ^ image[offset + n]) & (t.masks.empty() ? 0xFFu : t.masks[n])) {
+                    std::fprintf(stderr, "Native RAM guard differs from its input-image source: %s\n",
+                                 t.function.name.c_str());
+                    std::exit(1);
+                }
+        }
+    }
     std::string path = dir + "/" + names.dispatch;
     std::string temp = path + ".tmp";
     std::FILE* f = std::fopen(temp.c_str(), "wb");
@@ -699,6 +721,21 @@ void write_dispatch_table(const std::string& dir,
         "extern \"C\" const unsigned %s = %zu;\n",
         names.table_len_symbol.c_str(), entries.size());
     const bool cartridge = names.table_symbol.find("kBiosDispatchTable") == std::string::npos;
+    const char* guest_instruction_accounting =
+#if defined(ARMV4T_GBA_HAS_GUEST_INSTRUCTION_ACCOUNTING)
+        "true";
+#else
+        "false";
+#endif
+    if (names.table_symbol == "kDispatchTable" ||
+        names.table_symbol == "kBiosDispatchTable") {
+        std::fprintf(f,
+            "namespace { struct RegisterInstructionAccounting {\n"
+            "RegisterInstructionAccounting() { "
+            "runtime_register_compiled_guest_instruction_accounting(%s, %s); }\n"
+            "} register_instruction_accounting; }\n",
+            cartridge ? "false" : "true", guest_instruction_accounting);
+    }
     std::vector<gba::Mp2kNativeBinding> mp2k;
     if (cartridge) {
         for (const auto& fn : funcs) {
@@ -790,9 +827,6 @@ void write_dispatch_table(const std::string& dir,
         std::vector<RamEntry> ram_entries;
         for (std::size_t i = 0; i < ram_templates.size(); ++i) {
             const auto& t = ram_templates[i];
-            std::fprintf(f, "const uint8_t ram_bytes_%zu[] = {", i);
-            for (uint8_t b : t.bytes) std::fprintf(f, "%uu,", unsigned(b));
-            std::fprintf(f, "};\n");
             if (!t.masks.empty()) {
                 std::fprintf(f,"const uint8_t ram_masks_%zu[] = {",i);
                 for (uint8_t b : t.masks) std::fprintf(f,"%uu,",unsigned(b));
@@ -813,10 +847,13 @@ void write_dispatch_table(const std::string& dir,
         for (std::size_t i = 0; i < ram_templates.size(); ++i) {
             const auto& t = ram_templates[i];
             const auto masks=t.masks.empty() ? std::string("nullptr") : "ram_masks_"+std::to_string(i);
-            std::fprintf(f, "{ram_bytes_%zu, %zuu, %uu, %s, %s, %s},\n", i,
+            std::fprintf(f, "/* Immutable source guard %zu: offset=0x%08X, size=%zu, image_sha1=%s */\n",
+                i, t.function.source_addr - image_base, t.bytes.size(), guard_image_sha1.c_str());
+            std::fprintf(f, "{nullptr, %zuu, %uu, %s, %s, %s, %uu, %zuu, \"%s\"},\n",
                 t.bytes.size(), t.function.mode == CpuMode::Thumb ? 1u : 0u,
                 t.function.name.c_str(),t.cart_function.name.empty()
-                    ? "nullptr" : t.cart_function.name.c_str(),masks.c_str());
+                    ? "nullptr" : t.cart_function.name.c_str(),masks.c_str(),
+                t.function.source_addr - image_base, image_size, guard_image_sha1.c_str());
         }
         std::fprintf(f, "};\nconst RuntimeNativeRamEntry ram_entries[] = {\n");
         std::sort(ram_entries.begin(), ram_entries.end(), [&](const auto& a, const auto& b) {
@@ -842,9 +879,10 @@ void write_dispatch_table(const std::string& dir,
             std::fprintf(f,
                 "};\n} // namespace\n"
                 "extern \"C\" const RuntimeNativeProgram %skNativeProgram = {\n"
-                "%s, %s, ram_templates, %zuu, ram_entries, %zuu, &image_dependencies, mp2k_bindings, %zuu};\n",
+                "%s, %s, ram_templates, %zuu, ram_entries, %zuu, &image_dependencies, mp2k_bindings, %zuu, %s};\n",
                 prefix.c_str(), names.table_symbol.c_str(),
-                names.table_len_symbol.c_str(), ram_templates.size(), ram_entries.size(), mp2k.size());
+                names.table_len_symbol.c_str(), ram_templates.size(), ram_entries.size(), mp2k.size(),
+                guest_instruction_accounting);
         }
     }
     if (ram_templates.empty() && names.table_symbol != "kDispatchTable" &&
@@ -852,8 +890,9 @@ void write_dispatch_table(const std::string& dir,
         const auto prefix = names.table_symbol.substr(0,
             names.table_symbol.size() - std::string("kDispatchTable").size());
         std::fprintf(f, "extern \"C\" const RuntimeNativeProgram %skNativeProgram = {"
-            "%s, %s, nullptr, 0, nullptr, 0, &image_dependencies, mp2k_bindings, %zuu};\n", prefix.c_str(),
-            names.table_symbol.c_str(), names.table_len_symbol.c_str(), mp2k.size());
+            "%s, %s, nullptr, 0, nullptr, 0, &image_dependencies, mp2k_bindings, %zuu, %s};\n", prefix.c_str(),
+            names.table_symbol.c_str(), names.table_len_symbol.c_str(), mp2k.size(),
+            guest_instruction_accounting);
     }
     std::fclose(f);
     commit_generated_file(temp, path);

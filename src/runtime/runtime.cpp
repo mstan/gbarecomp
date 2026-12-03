@@ -40,6 +40,7 @@
 #include "touch_input.h"
 #include "runtime_arm.h"
 #include "mp2k_runtime.h"
+#include "execution_coverage.h"
 #include "runtime_bus_bridge.h"
 #include "mobile_platform.h"
 #include "save_config.h"
@@ -1709,7 +1710,24 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         return 1;
     }
 
+    const auto bind_native_guard_source = [](const std::vector<uint8_t>& source) {
+        // Hash the actual verified input at cold load, then retain an owned
+        // immutable copy outside every writable cartridge/RAM view.
+        const auto identity = gba::sha1(source.data(), source.size()).hex();
+        if (runtime_bind_native_ram_image(source.data(), static_cast<uint32_t>(source.size()),
+                                          identity.c_str())) return true;
+        std::fprintf(stderr, "[gbarecomp:runtime] compiled RAM guards do not match the verified code image\n");
+        return false;
+    };
+    // Netplay returns below, so its immutable original baseline is bound here
+    // too. Ordinary data/code mods later keep this original comparison source.
+    if (!bind_native_guard_source(rom)) return 1;
+
     if (netplay) {
+        // Netplay leaves before the single-machine bring-up/reset below.
+        // Audit totals are host diagnostics, never rollback state.
+        self_heal_reset();
+        g_runtime_compiled_guest_instructions = 0;
         try {
             if (!opts.netplay->run || !opts.builtin_rom_sha1 ||
                 rom_sha1!=lower_ascii(opts.builtin_rom_sha1) ||
@@ -1799,6 +1817,9 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 #endif
     if (selected_native_program) {
         runtime_select_native_program(selected_native_program->program);
+        // This image passed the exact prepared-native-program catalog check.
+        // Freeze it before publishing any subsequent writable mod plans.
+        if (!bind_native_guard_source(rom)) return 1;
         if (args.save_path.empty()) {
             auto path = std::filesystem::u8path(args.rom);
             path.replace_extension(std::string(".") + selected_native_program->save_namespace + ".sav");
@@ -2361,6 +2382,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     runtime_init(&bus);
     reset_recomp_cpu();
     self_heal_reset();  // fresh coverage tally for this machine bring-up
+    g_runtime_compiled_guest_instructions = 0;
+    struct CoverageReport {
+        const gba::GbaBus& bus;
+        ~CoverageReport() { report_execution_coverage(bus.mp2k_native_audit()); }
+    } coverage{bus};
 
     // Skip the BIOS intro. On a fresh boot (never when resuming a savestate),
     // synthesize the post-boot handoff state and jump to the cart entry instead
@@ -5446,7 +5472,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         gba::dma_ram_implementation(), gba::GbaHighResolutionFrame::sampler_implementation(),
         runtime::ColorLut::upload_implementation(),
 #if defined(GBARECOMP_MP2K_SELECTION_HLE)
-        "native SDK service (unsupported family/input counted as guest coverage)",
+        "native MP2K PCM mixer (supported mono/stereo SoundMainRAM only; other driver work remains guest)",
 #else
         "LLE(guest driver)",
 #endif

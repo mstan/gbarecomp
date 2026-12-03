@@ -25,6 +25,7 @@ extern const GbaOverlayCallbacks* g_ovl;
 // code reads/writes g_cpu.R[...] / g_cpu.cpsr exactly as in the static build.
 #define g_cpu (*g_ovl->cpu)
 #define g_runtime_insn_trace (*g_ovl->runtime_insn_trace)
+#define g_runtime_compiled_guest_instructions (*g_ovl->runtime_compiled_guest_instructions)
 #define g_runtime_cycles (*g_ovl->runtime_cycles)
 #define g_runtime_break_pc (*g_ovl->runtime_break_pc)
 #define g_runtime_resume_pc (*g_ovl->runtime_resume_pc)

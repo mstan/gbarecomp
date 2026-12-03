@@ -704,7 +704,11 @@ std::string emit_function_body_str(
                 bx_c_return_pcs.count(pc) != 0;
             ctx.runtime_arm_immediate = runtime_ram_placement &&
                 armv4t::ArmCodegen::supports_runtime_arm_immediate(ins);
-            std::string emitted = armv4t::ArmCodegen::emit_instr(ins, ctx, &ni);
+            std::string emitted = armv4t::ArmCodegen::emit_instr(ins, ctx, &ni
+#if defined(ARMV4T_GBA_HAS_GUEST_INSTRUCTION_ACCOUNTING)
+                , "g_runtime_compiled_guest_instructions"
+#endif
+            );
             if (runtime_ram_placement) {
                 uint32_t opcode = 0;
                 for (uint32_t b = 0; b < step; ++b)

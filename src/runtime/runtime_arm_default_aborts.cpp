@@ -224,6 +224,9 @@ std::uint32_t self_heal_distinct_misses() {
 }
 
 std::uint64_t self_heal_interpreted_insns() { return g_interp_insns; }
+void self_heal_restore_interpreted_insns(std::uint64_t count) {
+    g_interp_insns = count;
+}
 
 }  // namespace gbarecomp
 

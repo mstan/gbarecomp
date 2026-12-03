@@ -28,6 +28,13 @@
 extern "C" {
 #endif
 
+// Host audit only: actual compiled guest instructions, including condition-
+// failed fetches. Never part of canonical guest/save/netplay state. Native
+// replacements do not invent guest instruction equivalents.
+extern uint64_t g_runtime_compiled_guest_instructions;
+// False when any executable cart/BIOS corpus lacks producer accounting data.
+bool runtime_compiled_guest_instruction_accounting_available(void);
+
 // ── CPU state ──────────────────────────────────────────────────────
 // Generated code reads/writes the register file via this global.
 // The CPSR is packed:
@@ -242,12 +249,15 @@ typedef struct RuntimeNativeRamCodeSource {
 } RuntimeNativeRamCodeSource;
 extern RuntimeNativeRamCodeSource g_runtime_native_ram_code_source;
 typedef struct RuntimeNativeRamTemplate {
-    const uint8_t* bytes;
+    const uint8_t* bytes; // authored guard, or null until a generated source is bound
     uint32_t size;
     uint8_t thumb;
     void (*fn)(void);
     void (*cart_fn)(void); // optional body with live cartridge fetch/prefetch
     const uint8_t* masks;  // null means every byte must match exactly
+    uint32_t source_offset;
+    uint32_t source_image_size;
+    const char* source_image_sha1;
 } RuntimeNativeRamTemplate;
 typedef struct RuntimeNativeRamEntry {
     uint64_t key;  // (guarded opcode bits << 1) | thumb, sorted ascending
@@ -257,6 +267,11 @@ typedef struct RuntimeNativeRamEntry {
 void runtime_register_native_ram_templates(
     const RuntimeNativeRamTemplate* templates, uint32_t template_count,
     const RuntimeNativeRamEntry* entries, uint32_t entry_count);
+// Cold initialization only. The caller hashes the verified input image; this
+// copies it into private immutable storage and binds generated guard pointers.
+// Native program selection/reset releases the prior source and bindings.
+int runtime_bind_native_ram_image(const uint8_t* image, uint32_t size,
+                                  const char* verified_sha1);
 extern GBARECOMP_TAIL_ARG_TLS uint32_t g_runtime_native_ram_base;
 int runtime_native_ram_instruction_matches(uint32_t pc, uint32_t opcode,
                                            uint32_t size);

@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <vector>
 #if defined(GBARECOMP_DETAILED_PHASE_PROFILE)
 #include <chrono>
 #endif
@@ -41,6 +42,8 @@ extern "C" const unsigned kDispatchTableLen;
 namespace {
 const RuntimeNativeProgram* g_selected_native_program = nullptr;
 const RuntimeNativeImageDependencies* g_original_image_dependencies = nullptr;
+bool g_original_cart_instruction_accounting = false;
+bool g_bios_instruction_accounting = false;
 const DispatchEntry* cart_dispatch() {
     return g_selected_native_program ? g_selected_native_program->dispatch : kDispatchTable;
 }
@@ -63,6 +66,19 @@ extern "C" const RuntimeNativeImageDependencies* runtime_native_image_dependenci
 // is run. runtime_dispatch consults this FIRST for PC < 0x4000.
 extern "C" const DispatchEntry kBiosDispatchTable[];
 extern "C" const unsigned kBiosDispatchTableLen;
+
+extern "C" uint64_t g_runtime_compiled_guest_instructions = 0;
+extern "C" void runtime_register_compiled_guest_instruction_accounting(
+        bool bios, bool available) {
+    if (bios) g_bios_instruction_accounting = available;
+    else g_original_cart_instruction_accounting = available;
+}
+extern "C" bool runtime_compiled_guest_instruction_accounting_available() {
+    const bool cart = g_selected_native_program
+        ? g_selected_native_program->guest_instruction_accounting
+        : g_original_cart_instruction_accounting;
+    return cart && (kBiosDispatchTableLen == 0 || g_bios_instruction_accounting);
+}
 
 // Stage-2 self-heal third dispatch tier. Defined in the runtime lib
 // (src/runtime/overlay_loader.cpp); test binaries that link only
@@ -1030,6 +1046,18 @@ const RuntimeNativeRamTemplate* g_native_ram_templates = nullptr;
 const RuntimeNativeRamEntry* g_native_ram_entries = nullptr;
 uint32_t g_native_ram_template_count = 0, g_native_ram_entry_count = 0;
 RuntimeNativeProgram g_original_ram_program{};
+// These are populated only during cold initialization and never expose a
+// mutable image view to the bus, cartridge patches, or copied guest RAM.
+struct NativeRamGuardStorage {
+    std::vector<uint8_t> image;
+    std::vector<RuntimeNativeRamTemplate> bound;
+};
+NativeRamGuardStorage& native_ram_guard_storage() {
+    // Generated registration can run before this translation unit's dynamic
+    // initialization, so construct the cold storage on first use.
+    static NativeRamGuardStorage storage;
+    return storage;
+}
 struct NativeRamCache {
     uint32_t pc = 0, base = 0;
     const RuntimeNativeRamEntry* entry = nullptr;
@@ -1296,11 +1324,57 @@ extern "C" void runtime_select_native_program(const RuntimeNativeProgram* progra
     // calls this before it installs bus callbacks or starts execution.
     g_selected_native_program = program;
     const auto& ram = program ? *program : g_original_ram_program;
-    g_native_ram_templates = ram.ram_templates;
-    g_native_ram_template_count = ram.ram_template_count;
+    auto& storage = native_ram_guard_storage();
+    g_native_ram_templates = nullptr;
+    g_native_ram_template_count = 0;
+    storage.bound.clear();
+    std::vector<uint8_t>().swap(storage.image);
+    // Tiny engine-authored opcode fixtures may still provide their own bytes.
+    // Generated templates have no embedded bytes and await an immutable image.
+    bool authored = !ram.ram_template_count || ram.ram_templates;
+    for (uint32_t i = 0; ram.ram_templates && i < ram.ram_template_count; ++i)
+        authored &= ram.ram_templates[i].bytes != nullptr;
+    if (authored) {
+        g_native_ram_templates = ram.ram_templates;
+        g_native_ram_template_count = ram.ram_template_count;
+    }
     g_native_ram_entries = ram.ram_entries;
     g_native_ram_entry_count = ram.ram_entry_count;
     for (auto& cached : g_native_ram_cache) cached = {};
+}
+
+extern "C" int runtime_bind_native_ram_image(const uint8_t* image, uint32_t size,
+                                             const char* verified_sha1) try {
+    const auto& ram = g_selected_native_program ? *g_selected_native_program : g_original_ram_program;
+    if (!ram.ram_template_count) return 1;
+    if (!ram.ram_templates) return 0;
+    bool referenced = false;
+    for (uint32_t i = 0; i < ram.ram_template_count; ++i) {
+        const auto& t = ram.ram_templates[i];
+        if (t.bytes) {
+            if (t.source_offset || t.source_image_size || t.source_image_sha1) return 0;
+            continue;
+        }
+        referenced = true;
+        if (!image || !verified_sha1 || !t.source_image_sha1 || !t.size ||
+            size != t.source_image_size || std::strcmp(verified_sha1, t.source_image_sha1) != 0 ||
+            t.source_offset > size || t.size > size - t.source_offset) return 0;
+    }
+    if (!referenced) return 1;
+    std::vector<uint8_t> source(image, image + size);
+    std::vector<RuntimeNativeRamTemplate> bound(ram.ram_templates,
+                                               ram.ram_templates + ram.ram_template_count);
+    for (auto& t : bound)
+        if (!t.bytes) t.bytes = source.data() + t.source_offset;
+    auto& storage = native_ram_guard_storage();
+    storage.image.swap(source);
+    storage.bound.swap(bound);
+    g_native_ram_templates = storage.bound.data();
+    g_native_ram_template_count = ram.ram_template_count;
+    for (auto& cached : g_native_ram_cache) cached = {};
+    return 1;
+} catch (const std::exception&) {
+    return 0;
 }
 
 extern "C" void runtime_register_native_mp2k_bindings(
