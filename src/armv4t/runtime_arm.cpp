@@ -1402,6 +1402,18 @@ extern "C" int runtime_bind_native_ram_image(const uint8_t* image, uint32_t size
     g_native_ram_templates = storage.bound.data();
     g_native_ram_template_count = ram.ram_template_count;
     for (auto& cached : g_native_ram_cache) cached = {};
+    uint64_t guarded_bytes=0, guarded_capacity=0;
+    uint32_t bound_count=0;
+    for (std::size_t i=0;i<storage.bound.size();++i) {
+        bound_count+=storage.bound[i].bytes!=nullptr;
+        guarded_bytes+=storage.spans[i].size();
+        guarded_capacity+=storage.spans[i].capacity();
+    }
+    std::fprintf(stderr,"[GBA-RAM-GUARDS] image_bytes=%u templates=%u bound=%u unbound=%u "
+        "private_copy_bytes=%llu private_capacity_bytes=%llu\n",size,
+        ram.ram_template_count,bound_count,ram.ram_template_count-bound_count,
+        static_cast<unsigned long long>(guarded_bytes),
+        static_cast<unsigned long long>(guarded_capacity));
     return complete ? 1 : 0;
 } catch (const std::exception&) {
     return 0;
