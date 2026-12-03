@@ -57,6 +57,27 @@ if (!new File(sdlRoot, "CMakeLists.txt").isFile())
         "git -C ${engineRoot} submodule update --init platform/android/third_party/SDL")
 
 def cmakePath = { File f -> f.absolutePath.replace('\\', '/') }
+
+// Shared persistence/UI providers require CMake 3.24+. Reuse an installed
+// compatible tool; gbaCmakeVersion also selects an SDK-managed installation.
+def selectedCmakeVersion = providers.gradleProperty("gbaCmakeVersion").orNull
+if (!selectedCmakeVersion) {
+    try {
+        def cmakeVersionText = providers.exec {
+            commandLine "cmake", "--version"
+        }.standardOutput.asText.get()
+        def cmakeVersionMatch = cmakeVersionText =~ /(?m)^cmake version (\d+\.\d+\.\d+)/
+        if (cmakeVersionMatch.find()) selectedCmakeVersion = cmakeVersionMatch.group(1)
+    } catch (Exception cause) {
+        throw new GradleException("CMake 3.24+ is required. Put an installed CMake on PATH " +
+            "or select an installed SDK version with -PgbaCmakeVersion=<version>.", cause)
+    }
+}
+if (!(selectedCmakeVersion ==~ /\d+\.\d+\.\d+/))
+    throw new GradleException("Cannot determine the installed CMake version; use -PgbaCmakeVersion=<version>")
+def selectedCmakeParts = selectedCmakeVersion.tokenize('.').collect { it as int }
+if (selectedCmakeParts[0] < 3 || (selectedCmakeParts[0] == 3 && selectedCmakeParts[1] < 24))
+    throw new GradleException("CMake ${selectedCmakeVersion} is too old; shared providers require 3.24+")
 def romShas = (g.romSha1 instanceof Collection ? g.romSha1 : g.romSha1.toString().split(","))
     .collect { it.toString().trim().toLowerCase() }
 def orientation = (g.orientation ?: "landscape").toString()
@@ -222,7 +243,7 @@ android {
     externalNativeBuild {
         cmake {
             path new File(platformRoot, "cpp/CMakeLists.txt")
-            version "3.22.1"
+            version selectedCmakeVersion
             if (isolatedBuildRoot)
                 buildStagingDirectory new File(isolatedBuildRoot, "native")
         }

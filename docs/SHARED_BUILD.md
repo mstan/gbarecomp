@@ -77,6 +77,10 @@ app and its saves remain separate. Existing `privateRom` / `privateBios`
 properties prefill verified original inputs for private use; they never carry
 a save. `-PgbaBuildRoot=<directory>` redirects outputs/native staging, and
 `-PgbaPython=<executable>` selects the host generator interpreter.
+Android uses an installed CMake 3.24 or newer, matching the shared providers.
+By default it selects the version of `cmake` on `PATH`; alternatively pass
+`-PgbaCmakeVersion=<version>` to select an installed SDK-managed CMake.
+No dependency or tool installation is performed by this selection.
 
 Native graphics require the `native-gpu` backend. The GPU consumes captured
 geometry, hardware primitives and title presentation policy, including supported
