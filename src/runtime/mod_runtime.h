@@ -11,6 +11,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iterator>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -103,13 +104,35 @@ inline bool decode_mod_ips(const std::vector<std::uint8_t>& input,
         decoded += count;
         parsed.push_back(std::move(record));
     }
-    std::sort(parsed.begin(), parsed.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });
-    for (std::size_t i = 1; i < parsed.size(); ++i)
-        if (parsed[i - 1].offset + parsed[i - 1].bytes.size() > parsed[i].offset)
-            return fail("IPS patch records overlap");
-    if (output->size() > 65536 || parsed.size() > 65536 - output->size())
+    // IPS records are ordered: a later author record may replace an earlier
+    // one. Resolve that sequence into disjoint spans before combining patches.
+    struct Edge { std::size_t offset, record; bool begin; };
+    std::vector<Edge> edges;
+    for (std::size_t i = 0; i < parsed.size(); ++i) {
+        edges.push_back({parsed[i].offset, i, true});
+        edges.push_back({parsed[i].offset + parsed[i].bytes.size(), i, false});
+    }
+    std::sort(edges.begin(), edges.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });
+    std::set<std::size_t> active;
+    std::vector<ModIpsRecord> normalized;
+    for (std::size_t edge = 0; edge < edges.size();) {
+        const auto offset = edges[edge].offset;
+        do {
+            const auto& current = edges[edge++];
+            if (current.begin) active.insert(current.record);
+            else active.erase(current.record);
+        } while (edge < edges.size() && edges[edge].offset == offset);
+        if (edge == edges.size() || active.empty()) continue;
+        const auto& source = parsed[*active.rbegin()];
+        const auto begin = source.bytes.begin() + (offset - source.offset);
+        const auto end = begin + (edges[edge].offset - offset);
+        if (normalized.empty() || normalized.back().offset + normalized.back().bytes.size() != offset)
+            normalized.push_back({offset, {}});
+        normalized.back().bytes.insert(normalized.back().bytes.end(), begin, end);
+    }
+    if (output->size() > 65536 || normalized.size() > 65536 - output->size())
         return fail("Combined IPS plan has too many records");
-    output->insert(output->end(), std::make_move_iterator(parsed.begin()), std::make_move_iterator(parsed.end()));
+    output->insert(output->end(), std::make_move_iterator(normalized.begin()), std::make_move_iterator(normalized.end()));
     return true;
 }
 

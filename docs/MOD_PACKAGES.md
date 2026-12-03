@@ -160,9 +160,11 @@ removes the directory. The original archive and the package remain unchanged.
 No extracted payload belongs in a release or build-generated source header.
 
 `decode_mod_ips` and `apply_mod_ips` provide bounded literal/RLE IPS plans for
-trusted data adapters. They reject resizing, truncation and intra/inter-patch
-overlaps, bind the original cartridge SHA-1,
-and optionally require the exact prepared native-program SHA-1. An adapter
+trusted data adapters. They retain IPS author order: later records in one patch
+replace earlier records and are normalized into disjoint ranges. Overlaps
+between separately selected patches, resizing and truncation are rejected.
+They bind the original cartridge SHA-1 and optionally require the exact
+prepared native-program SHA-1. An adapter
 changes only the private buffer passed to `prepare_mod_rom_data`. The existing
 `mod_rom_data_internal::prepare` remains the sole publication route: native
 coverage, expected-byte claims, transactional `rmod_apply` and plan fingerprint
