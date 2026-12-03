@@ -18,6 +18,7 @@ import json
 import mmap
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 from require_release import read_cache
@@ -28,6 +29,8 @@ WINDOW = 16
 _U32_BIT_MASK_SEQUENCE = b''.join(((1 << bits) - 1).to_bytes(4, 'little') for bits in range(33))
 _U32_BIT_MASK_WINDOWS = frozenset(_U32_BIT_MASK_SEQUENCE[index:index + WINDOW]
     for index in range(len(_U32_BIT_MASK_SEQUENCE) - WINDOW + 1))
+_SIGNED_SQUARE_DELTAS = bytes((n * n if n < 8 else -(16 - n) ** 2) & 255
+                             for n in range(16))
 
 def linear(run: bytes) -> bool:
     if len(run) < 3:
@@ -49,7 +52,7 @@ def bit_transitions(window: bytes) -> int:
 
 
 def trivial(window: bytes) -> bool:
-    if window in _U32_BIT_MASK_WINDOWS:
+    if window in _U32_BIT_MASK_WINDOWS or window == _SIGNED_SQUARE_DELTAS:
         return True
     if len(set(window)) <= 3 or max(window.count(b) for b in set(window)) * 4 >= len(window) * 3:
         return True
@@ -67,6 +70,80 @@ def trivial(window: bytes) -> bool:
     # clear bits): bitsets of code positions and integer constants such as
     # 1, -2 or $3FFFFFFFFF read this way, and so does a solid graphics fill.
     return bit_transitions(window) <= 4
+
+
+def independent_source_arrays(cache):
+    """Literal integer tables from the pinned permissive UI dependency.
+
+    Read committed Git blobs, not arbitrary local data or original images.
+    A complete table must occur in a binary before any of its windows qualify.
+    Array names and binary symbols grant no exemption.
+    """
+    ui_value = cache.get('GBARECOMP_RUNTIME_UI_ROOT') or cache.get('RECOMP_UI_ROOT')
+    if not ui_value:
+        return []
+    ui, title = Path(ui_value).resolve(), Path(cache['CMAKE_HOME_DIRECTORY']).resolve()
+
+    def git(root, *args):
+        return subprocess.check_output(['git', *args], cwd=root)
+
+    pin = git(title, 'ls-tree', 'HEAD', 'recomp-ui').split()
+    if len(pin) != 4 or pin[0] != b'160000':
+        raise ValueError('Independent UI constants require a recorded title gitlink')
+    revision = git(ui, 'rev-parse', 'HEAD').decode('ascii').strip()
+    if revision != pin[2].decode('ascii'):
+        raise ValueError('Independent UI constants must use the title-pinned revision')
+    if git(ui, 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none').strip():
+        raise ValueError('Independent UI constants require clean source')
+    source = 'src/third_party/imgui/imgui_draw.cpp'
+    raw = git(ui, 'show', revision + ':' + source)
+    license_source = 'src/third_party/imgui/LICENSE.txt'
+    license_blob = git(ui, 'show', revision + ':' + license_source)
+    if not license_blob.startswith(b'The MIT License (MIT)'):
+        raise ValueError('Independent UI table license requires review')
+    text, arrays = raw.decode('utf-8'), []
+    declaration = r'static\s+const\s+short\s+\w+\s*\[\s*\]\s*=\s*\{(.*?)\};'
+    for match in re.finditer(declaration, text, re.S):
+        body = re.sub(r'/\*.*?\*/|//[^\n]*', '', match[1], flags=re.S)
+        decimal = r'[+-]?(?:0|[1-9][0-9]*)'
+        if not re.fullmatch(r'\s*(?:' + decimal + r'\s*,\s*)*' + decimal + r'\s*,?\s*', body):
+            continue  # Expressions/macros and other literal bases are not inferred.
+        values = [int(value.strip()) for value in body.split(',') if value.strip()]
+        if len(values) * 2 < WINDOW or any(not -32768 <= value <= 32767 for value in values):
+            continue
+        arrays.append(dict(values=values, source='recomp-ui/' + source,
+            source_commit=revision, source_sha256=hashlib.sha256(raw).hexdigest(),
+            source_line=text[:match.start()].count('\n') + 1,
+            license='MIT', license_source='recomp-ui/' + license_source,
+            license_sha256=hashlib.sha256(license_blob).hexdigest()))
+    return arrays
+
+
+def independent_source_ranges(blob, arrays):
+    """Only exact complete source tables, at their actual binary locations."""
+    if len(blob) < 6:
+        return []
+    if blob[:2] == b'MZ' or blob[:4] == b'\x7fELF' and blob[5] == 1:
+        order = 'little'
+    elif blob[:4] == b'\x7fELF' and blob[5] == 2:
+        order = 'big'
+    else:
+        return []
+    regions = []
+    for array in arrays:
+        data = b''.join(value.to_bytes(2, order, signed=True) for value in array['values'])
+        at = blob.find(data)
+        while at >= 0:
+            proof = {key: value for key, value in array.items() if key != 'values'}
+            regions.append(dict(proof, offset=at, bytes=len(data), byte_order=order,
+                classification='independent permissive-source integer table'))
+            at = blob.find(data, at + 1)
+    return sorted(regions, key=lambda region: region['offset'])
+
+
+def independent_source_window(at, regions):
+    return any(region['offset'] <= at and at + WINDOW <= region['offset'] + region['bytes']
+               for region in regions)
 
 
 def pe_relocation_bytes(blob: bytes) -> set[int]:
@@ -313,7 +390,7 @@ def instruction_evidence(build, generated, parts):
     return content, sites
 
 
-def classify_binary(blob, parts, content, fingerprints):
+def classify_binary(blob, parts, content, fingerprints, source_ranges=()):
     """NES classification with a compact candidate index; all matches verified.
 
     Hashes only select candidates. Exact original bytes and validated PE slots
@@ -326,6 +403,10 @@ def classify_binary(blob, parts, content, fingerprints):
     for at in range(len(blob) - WINDOW + 1):
         window = blob[at:at + WINDOW]
         if hash(window) not in fingerprints or window in seen:
+            continue
+        if independent_source_window(at, source_ranges):
+            # Do not add this window to seen: identical bytes outside a proved
+            # source-table occurrence still require ordinary classification.
             continue
         if any(index in relocated for index in range(at, at + WINDOW)):
             continue  # Another occurrence outside pointer slots must still count.
@@ -380,6 +461,7 @@ def main():
     try:
         build = args.build_dir.resolve()
         cache = read_cache(build)
+        source_arrays = independent_source_arrays(cache)
         rom = (args.rom or Path(cache['GBARECOMP_ROM'])).resolve(strict=True)
         bios = args.bios or (Path(cache['GBARECOMP_BIOS']) if cache.get('GBARECOMP_BIOS') else None)
         parts = []
@@ -424,14 +506,16 @@ def main():
         failed = False
         for binary in sorted(binaries):
             with binary.open('rb') as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as blob:
-                report = classify_binary(blob, parts, content, fingerprints)
+                source_ranges = independent_source_ranges(blob, source_arrays)
+                report = classify_binary(blob, parts, content, fingerprints, source_ranges)
                 hits = path_hits(blob, paths)
                 other = sorted({match.group().decode('ascii', 'replace') for match in OTHER_PATH.finditer(blob)})
                 other += sorted({match.group().decode('utf-16-le', 'replace') for match in OTHER_PATH16.finditer(blob)})
                 name = binary.relative_to(stage).as_posix() if stage and binary.is_relative_to(stage) else binary.name
                 result = dict(binary=name, sha256=hashlib.sha256(blob).hexdigest(), inputs=report,
                               build_paths=hits, other_machine_paths=other,
-                              engine_built=binary in owned)
+                              engine_built=binary in owned,
+                              independent_source_ranges=source_ranges)
                 output.append(result)
                 failed |= bool(hits) or any(row['data_bytes_found'] for row in report) or (binary in owned and bool(other))
                 print(name, 'original-data-bytes='+str(sum(row['data_bytes_found'] for row in report)),
@@ -444,7 +528,7 @@ def main():
             return 1
         print('PASS: no unexplained original-image data or own build paths; artifact inspection only')
         return 0
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 
 
