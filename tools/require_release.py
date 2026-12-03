@@ -21,8 +21,9 @@ def read_cache(build_dir):
     return values
 
 
-def require_values(build_dir, expected, purpose):
-    values = read_cache(build_dir)
+def require_values(build_dir, expected, purpose, values=None):
+    if values is None:
+        values = read_cache(build_dir)
     for key, value in expected:
         actual = values.get(key)
         if actual != value:
@@ -33,16 +34,41 @@ def require_values(build_dir, expected, purpose):
 
 
 def require_release(build_dir):
-    """Reject quick, legacy, LLE and diagnostic builds before packaging."""
-    return require_values(build_dir, (
+    """Require release/HLE, with the explicit established Android picture path."""
+    values = require_values(build_dir, (
         ("GBARECOMP_BUILD_PROFILE", "release"),
         ("GBARECOMP_EXECUTION_PROFILE", "hle"),
         ("GBARECOMP_DEBUG_RINGS", "OFF"),
         ("CMAKE_BUILD_TYPE", "Release"),
+    ), "packaging")
+    if values.get("GBARECOMP_PICTURE_BACKEND") == "android-legacy":
+        # This exception is target-derived by the engine profile. It does not
+        # permit desktop software rendering or switch CPU/audio/memory to LLE.
+        return require_values(build_dir, (
+            ("GBARECOMP_TARGET_PLATFORM", "android"),
+            ("GBARECOMP_ANDROID_GRAPHICS", "legacy"),
+            ("GBARECOMP_PICTURE_BACKEND", "android-legacy"),
+            ("GBARECOMP_NATIVE_DRAW_JOBS", "OFF"),
+            ("GBARECOMP_GPU_HD_EXPERIMENT", "OFF"),
+            ("GBARECOMP_DEFERRED_HD_EXPERIMENT", "OFF"),
+            ("GBARECOMP_BIOS_IMPLEMENTATION", "HLE"),
+            ("GBARECOMP_CPU_TIMING_IMPLEMENTATION", "HLE"),
+            ("GBARECOMP_DMA_RAM_IMPLEMENTATION", "HLE"),
+            ("GBARECOMP_MEMORY_IMPLEMENTATION", "HLE"),
+            ("GBARECOMP_MP2K_IMPLEMENTATION", "HLE"),
+            ("GBARECOMP_PRESENTATION_IMPLEMENTATION", "HLE"),
+            ("GBARECOMP_SCANLINE_IMPLEMENTATION", "HLE"),
+            ("GBARECOMP_HD_SAMPLER_IMPLEMENTATION", "HLE"),
+        ), "Android legacy packaging", values)
+    if values.get("GBARECOMP_TARGET_PLATFORM") == "android":
+        require_values(build_dir, (
+            ("GBARECOMP_ANDROID_GRAPHICS", "native-gpu-experimental"),
+        ), "experimental Android GPU packaging", values)
+    return require_values(build_dir, (
         ("GBARECOMP_PICTURE_BACKEND", "native-gpu"),
         ("GBARECOMP_NATIVE_DRAW_JOBS", "ON"),
         ("GBARECOMP_GPU_HD_EXPERIMENT", "ON"),
-    ), "packaging")
+    ), "packaging", values)
 
 
 def require_qa_stop(build_dir):
@@ -82,11 +108,16 @@ def main():
     try:
         checker = (require_qa_stop if args.qa_stop else require_lle if args.lle
                    else require_quick if args.quick else require_release)
-        checker(args.build_dir)
+        values = checker(args.build_dir)
     except (OSError, ValueError) as error:
         parser.error(str(error))
+    selection = ""
+    if not (args.qa_stop or args.lle or args.quick):
+        selection = "; picture=" + values["GBARECOMP_PICTURE_BACKEND"]
+        if values.get("GBARECOMP_TARGET_PLATFORM") == "android":
+            selection += "; android_graphics=" + values["GBARECOMP_ANDROID_GRAPHICS"]
     print(("qa-stop" if args.qa_stop else "lle" if args.lle else
-           "quick" if args.quick else "release") + " profile verified")
+           "quick" if args.quick else "release") + " profile verified" + selection)
 
 
 if __name__ == "__main__":

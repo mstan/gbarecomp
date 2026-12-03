@@ -1815,9 +1815,11 @@ bool HostWindow::is_available() { return true; }
 
 void HostWindow::report_graphics_error(const char* reason) {
     const std::string message = std::string(
-#if defined(__ANDROID__)
-        "This game requires OpenGL ES 3.0 and a compatible GPU driver. "
+#if defined(__ANDROID__) && defined(GBARECOMP_NATIVE_DRAW_JOBS)
+        "This experimental graphics build requires OpenGL ES 3.0 and a compatible GPU driver. "
         "Graphics could not start or continue on this device.\n\n"
+#elif defined(__ANDROID__)
+        "The Android graphics window could not start or continue on this device.\n\n"
 #else
         "This game needs a supported GPU and graphics driver. It cannot continue "
         "on this device.\n\n"

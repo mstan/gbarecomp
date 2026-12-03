@@ -24,6 +24,8 @@
 //   -PgbaQa=true -PgbaQaKeystore=<dedicated debug-format keystore>
 // Optional -PgbaBuildRoot=<directory> puts module/root output and persistent
 // native staging in sibling subdirectories outside the source checkout.
+// Android keeps its established graphics path by default. The shared GLES 3
+// experiment is a build selection: -PgbaAndroidGraphics=native-gpu-experimental.
 
 def g = project.ext.gbaGame
 def required = ["applicationId", "versionCode", "versionName", "title", "romSha1",
@@ -39,7 +41,10 @@ def qaValue = providers.gradleProperty("gbaQa").orNull ?: "false"
 if (!(qaValue in ["true", "false"]))
     throw new GradleException("gbaQa must be true or false")
 def qaApp = qaValue == "true"
-def appTitle = qaApp ? "${g.title} GPU QA" : g.title
+def androidGraphics = providers.gradleProperty("gbaAndroidGraphics").orNull ?: "legacy"
+if (!(androidGraphics in ["legacy", "native-gpu-experimental"]))
+    throw new GradleException("gbaAndroidGraphics must be legacy or native-gpu-experimental")
+def appTitle = qaApp ? "${g.title} QA" : g.title
 def qaKeystorePath = providers.gradleProperty("gbaQaKeystore").orNull
 if (qaApp && (!qaKeystorePath || !file(qaKeystorePath).isFile()))
     throw new GradleException("QA builds require gbaQaKeystore pointing to a dedicated debug-format keystore")
@@ -144,6 +149,7 @@ android {
         manifestPlaceholders = [
             gbaTitle: appTitle,
             gbaAppLabel: qaApp ? appTitle : "@string/app_name",
+            gbaGlEsVersion: androidGraphics == "native-gpu-experimental" ? "0x00030000" : "0x00020000",
             gbaRomLabel: g.romLabel ?: "${g.title} ROM",
             gbaRomSha1: romShas.join(","),
             gbaRomSize: "${g.romSize}",
@@ -185,6 +191,9 @@ android {
                     if (value) args += "-D${key}=${cmakePath(file(value))}"
                 }
                 args += (g.cmakeArguments ?: [])
+                // Keep the packaged capability and actual native build in
+                // agreement, including when reusing the former GPU cache.
+                args += "-DGBARECOMP_ANDROID_GRAPHICS=${androidGraphics}"
                 arguments(*args)
                 targets "main"
             }
@@ -339,13 +348,13 @@ tasks.named("preBuild").configure { dependsOn("verifyNoPrivateAssets") }
 // An APK carrying a ROM/BIOS is never named like a distributable one: it is
 // written as <variant>-<version>-<buildType>-PRIVATE-rom-included.apk (public
 // builds keep AGP's app-<buildType>.apk), so it cannot be attached to a
-// release by mistake. Isolated QA variants also carry a GPU-QA suffix.
+// release by mistake. Isolated QA variants also carry a QA suffix.
 if (qaApp || privateRomPath != null || privateBiosPath != null) {
     android.applicationVariants.configureEach { variant ->
         variant.outputs.configureEach { output ->
             output.outputFileName =
                 "${g.variant}-${variant.versionName}-${variant.buildType.name}" +
-                (qaApp ? "-GPU-QA" : "") +
+                (qaApp ? "-QA" : "") +
                 ((privateRomPath != null || privateBiosPath != null) ? "-PRIVATE-rom-included" : "") + ".apk"
         }
     }

@@ -1,7 +1,8 @@
 # Include at title scope before creating targets. Policy belongs to the engine.
 include_guard(GLOBAL)
 # The browser host publishes pixels through JavaScript, not an SDL GPU context.
-# It needs separate native GPU integration; Android uses the shared GLES path.
+# It needs separate native GPU integration. Android keeps its established
+# scanline path by default; the GLES native-frame path is an explicit build.
 if(EMSCRIPTEN OR GBARECOMP_WEB_HOST OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     message(FATAL_ERROR
         "GBA web builds are unavailable: the browser host has no native GPU renderer. "
@@ -55,25 +56,56 @@ endif()
 foreach(_part BIOS CPU_TIMING DMA_RAM MEMORY PRESENTATION SCANLINE HD_SAMPLER MP2K)
     set(GBARECOMP_${_part}_IMPLEMENTATION "${_gba_impl}" CACHE STRING "Controlled by GBARECOMP_EXECUTION_PROFILE" FORCE)
 endforeach()
-set(GBARECOMP_PICTURE_BACKEND native-gpu CACHE STRING "Required native GPU graphics; lle follows the named execution profile")
-set_property(CACHE GBARECOMP_PICTURE_BACKEND PROPERTY STRINGS native-gpu lle)
+set(_gba_android OFF)
+if(ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Android")
+    set(_gba_android ON)
+    set(GBARECOMP_TARGET_PLATFORM android CACHE INTERNAL "Engine-derived target platform" FORCE)
+    set(GBARECOMP_ANDROID_GRAPHICS legacy CACHE STRING "Android graphics: established scanline path or experimental native GPU")
+    set_property(CACHE GBARECOMP_ANDROID_GRAPHICS PROPERTY STRINGS legacy native-gpu-experimental)
+    if(NOT GBARECOMP_ANDROID_GRAPHICS MATCHES "^(legacy|native-gpu-experimental)$")
+        message(FATAL_ERROR "GBARECOMP_ANDROID_GRAPHICS must be legacy or native-gpu-experimental")
+    endif()
+else()
+    set(GBARECOMP_TARGET_PLATFORM desktop CACHE INTERNAL "Engine-derived target platform" FORCE)
+endif()
+set(GBARECOMP_PICTURE_BACKEND native-gpu CACHE STRING "Engine picture path; Android derives it from GBARECOMP_ANDROID_GRAPHICS")
+set_property(CACHE GBARECOMP_PICTURE_BACKEND PROPERTY STRINGS native-gpu android-legacy lle)
 if(GBARECOMP_EXECUTION_PROFILE STREQUAL lle)
     set(GBARECOMP_PICTURE_BACKEND lle CACHE STRING "Named reference picture backend" FORCE)
-elseif(GBARECOMP_PICTURE_BACKEND STREQUAL lle)
+elseif(_gba_android)
+    # Derive the backend even in reused pre-selector caches: their old
+    # native-gpu value must not retain the rejected Android default.
+    if(GBARECOMP_ANDROID_GRAPHICS STREQUAL legacy)
+        set(GBARECOMP_PICTURE_BACKEND android-legacy CACHE STRING "Established Android scanline picture path" FORCE)
+    else()
+        set(GBARECOMP_PICTURE_BACKEND native-gpu CACHE STRING "Experimental Android native GPU picture path" FORCE)
+    endif()
+elseif(GBARECOMP_PICTURE_BACKEND STREQUAL lle OR GBARECOMP_PICTURE_BACKEND STREQUAL android-legacy)
     set(GBARECOMP_PICTURE_BACKEND native-gpu CACHE STRING "Native picture backend" FORCE)
 endif()
-if(NOT GBARECOMP_PICTURE_BACKEND MATCHES "^(native-gpu|lle)$")
-    message(FATAL_ERROR "Native graphics require GBARECOMP_PICTURE_BACKEND=native-gpu; lle follows the named execution profile")
+if(NOT GBARECOMP_PICTURE_BACKEND MATCHES "^(native-gpu|android-legacy|lle)$")
+    message(FATAL_ERROR "Desktop graphics require native-gpu; Android uses GBARECOMP_ANDROID_GRAPHICS, and lle follows the named execution profile")
 endif()
 set(_gba_native_draw ON)
 set(_gba_gpu_draw OFF)
-if(GBARECOMP_PICTURE_BACKEND STREQUAL lle)
+if(GBARECOMP_PICTURE_BACKEND STREQUAL lle OR GBARECOMP_PICTURE_BACKEND STREQUAL android-legacy)
     set(_gba_native_draw OFF)
 elseif(GBARECOMP_PICTURE_BACKEND STREQUAL native-gpu)
     set(_gba_gpu_draw ON)
+endif()
+if(GBARECOMP_PICTURE_BACKEND STREQUAL android-legacy)
+    # Match the accepted Android policy: software scanlines with the existing
+    # HLE presentation/sampler, not immutable native draw jobs or a CPU-frame
+    # replacement renderer. CPU, memory, BIOS and audio remain on the profile
+    # selected above (HLE by default).
+    set(GBARECOMP_DEFERRED_HD_EXPERIMENT OFF CACHE BOOL "Disabled for established Android scanlines" FORCE)
+    add_compile_definitions(GBARECOMP_ANDROID_LEGACY_RENDERER=1)
 endif()
 set(GBARECOMP_NATIVE_DRAW_JOBS ${_gba_native_draw} CACHE INTERNAL "Engine-owned native picture path" FORCE)
 set(GBARECOMP_GPU_HD_EXPERIMENT ${_gba_gpu_draw} CACHE INTERNAL "Engine-owned GPU picture backend" FORCE)
 include("${CMAKE_CURRENT_LIST_DIR}/GbaBuildPaths.cmake")
 gbarecomp_map_build_paths()
-message(STATUS "GBA profile: ${GBARECOMP_BUILD_PROFILE}; execution: ${GBARECOMP_EXECUTION_PROFILE}; debug rings: ${GBARECOMP_DEBUG_RINGS}")
+if(_gba_android)
+    message(STATUS "GBA Android graphics: ${GBARECOMP_ANDROID_GRAPHICS}")
+endif()
+message(STATUS "GBA profile: ${GBARECOMP_BUILD_PROFILE}; execution: ${GBARECOMP_EXECUTION_PROFILE}; picture: ${GBARECOMP_PICTURE_BACKEND}; debug rings: ${GBARECOMP_DEBUG_RINGS}")

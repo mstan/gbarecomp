@@ -62,32 +62,43 @@ link the counted interpreter fallback; a dispatch miss continues through it.
 Startup and exit logs name the selected profiles; the exit path audit reports
 the paths and fallback work that actually ran.
 
-The native GPU consumer uses desktop OpenGL or Android OpenGL ES 3.0. Both
-use one renderer and shared shader bodies, with API-specific declarations.
-Android requests an ES 3 context before creating the SDL window and refuses
-an unsupported device with a visible graphics error.
+Desktop HLE builds require the native GPU consumer. Android defaults to its
+preserved software scanline/tile-span renderer; this is a graphics selection,
+while compiled CPU execution and the other HLE services remain selected.
+Its SDL presentation uses the existing GLES 2 path. The legacy renderer is
+available by default to every Android title, without title-specific flags.
+
+The shared desktop GPU renderer also retains its experimental Android GLES 3
+variant, using the same shader bodies with API-specific declarations. Select
+`GBARECOMP_ANDROID_GRAPHICS=native-gpu-experimental` (Gradle
+`-PgbaAndroidGraphics=native-gpu-experimental`) only for explicit development
+of that path. The normal Android selection is `legacy`. Both paths are retained;
+no player-facing graphics-backend switch is added.
+
 The browser host publishes frame/audio buffers to JavaScript; the SDL GLES
 shader variant does not supply that graphics bridge. Browser configurations
 stop clearly until their separate GPU integration is implemented.
 
 For an isolated Android owner candidate, use `-PgbaQa=true` with a dedicated
 `-PgbaQaKeystore=<path>` (Android debug key format). The engine adds `.gpuqa`
-to the application ID and `GPU QA` to the app label, so the installed player
-app and its saves remain separate. Existing `privateRom` / `privateBios`
-properties prefill verified original inputs for private use; they never carry
-a save. `-PgbaBuildRoot=<directory>` redirects outputs/native staging, and
+to the application ID and `QA` to the app label, so the installed player app
+and its saves remain separate. Existing `privateRom` / `privateBios` properties
+prefill verified original inputs for private use; they never carry a save.
+`-PgbaBuildRoot=<directory>` redirects outputs/native staging, and
 `-PgbaPython=<executable>` selects the host generator interpreter.
 Android uses an installed CMake 3.24 or newer, matching the shared providers.
 By default it selects the version of `cmake` on `PATH`; alternatively pass
 `-PgbaCmakeVersion=<version>` to select an installed SDK-managed CMake.
 No dependency or tool installation is performed by this selection.
 
-Native graphics require the `native-gpu` backend. The GPU consumes captured
-geometry, hardware primitives and title presentation policy, including supported
-HD and widescreen. An unavailable GPU, rejected frame or failed readback reports
-a clear error and stops; there is no software graphics fallback. Before the first
-completed frame, the window may display an explicit blank bootstrap image.
-The old scanline compositor belongs only to the named `lle` execution profile.
+Native GPU graphics consume captured hardware primitives and presentation
+policy, including supported HD and widescreen. An unavailable GPU, rejected
+frame or failed readback reports a visible error and stops that named GPU
+build. The Android legacy build uses its software framebuffer directly.
+Before the first completed native GPU frame, the window may display an
+explicit blank bootstrap image.
+The scanline compositor remains available in the named `lle` execution profile
+and in the default Android legacy graphics build.
 Core-only headless execution remains available; pixel requests require the GPU
 provider, such as the existing hidden window/observer path. Logs report GPU
 presentations, readbacks and failures. Guest ARM interpreter fallback and its
