@@ -27,11 +27,15 @@ constexpr uint8_t kDutyPatterns[4][8] = {
 constexpr std::size_t kRingSize = 1u << 14;  // 16384 samples ~ 0.5 s
 
 bool fifo_trace_enabled() {
+#if GBARECOMP_DEBUG_RINGS
     static const bool enabled = [] {
         const char* value = std::getenv("GBARECOMP_AUDIO_FIFO_TRACE");
         return value && *value && *value != '0';
     }();
     return enabled;
+#else
+    return false;
+#endif
 }
 
 }  // namespace
@@ -39,7 +43,9 @@ bool fifo_trace_enabled() {
 GbaAudio::GbaAudio() {
     ring_.assign(kRingSize, StereoFrame{});
     ring_rate_.assign(kRingSize, 0);
+#if GBARECOMP_DEBUG_RINGS
     cap_ring_.assign(kCapRingSize, CapSample{});
+#endif
     reset();
 }
 GbaAudio::~GbaAudio() = default;
@@ -494,15 +500,20 @@ void GbaAudio::ring_push(StereoFrame s, uint8_t rate_tag) {
 }
 
 void GbaAudio::cap_push(const CapSample& s) {
+#if GBARECOMP_DEBUG_RINGS
     // Indexed by the absolute sample number that ring_push is about to assign
     // (samples_generated_ is bumped by ring_push immediately after). Keeping
     // the two in lockstep means cap_ring_[idx % N] holds the same sample the
     // playback FIFO received at absolute index idx.
     cap_ring_[samples_generated_ % kCapRingSize] = s;
+#else
+    (void)s;
+#endif
 }
 
 std::size_t GbaAudio::query_capture(uint64_t start, std::size_t count,
                                     CapSample* out, uint64_t& out_first) const {
+#if GBARECOMP_DEBUG_RINGS
     if (cap_ring_.empty() || count == 0) { out_first = start; return 0; }
     uint64_t oldest = capture_oldest_index();
     uint64_t head   = samples_generated_;          // one past newest
@@ -516,6 +527,12 @@ std::size_t GbaAudio::query_capture(uint64_t start, std::size_t count,
     }
     out_first = start;
     return n;
+#else
+    (void)count;
+    (void)out;
+    out_first = start;
+    return 0;
+#endif
 }
 
 std::size_t GbaAudio::drain_output(int16_t* out, std::size_t max,
@@ -590,6 +607,7 @@ void GbaAudio::fifo_timer_step(DirectFifo& fifo, int fifo_id) {
     for (uint32_t i = start; i < slots; ++i) {
         fifo.samples[i] = sample;
     }
+#if GBARECOMP_DEBUG_RINGS
     if (fifo_trace_enabled()) {
         if (trace_.empty()) trace_.resize(kFifoTraceSize);
         FifoTrace& trace = trace_[trace_write_];
@@ -604,6 +622,7 @@ void GbaAudio::fifo_timer_step(DirectFifo& fifo, int fifo_id) {
         trace_write_ = (trace_write_ + 1u) % kFifoTraceSize;
         if (trace_count_ < kFifoTraceSize) ++trace_count_;
     }
+#endif
     if (fifo.bytes_remaining != 0) {
         fifo.shift_word >>= 8;
         --fifo.bytes_remaining;
@@ -1108,6 +1127,7 @@ void GbaAudio::mix_slot(uint32_t slot) {
     }
     current_samples_[slot] = s;
     current_sample_rates_[slot] = 1 + ((soundbias_ >> 14) & 3);
+#if GBARECOMP_DEBUG_RINGS
     CapSample& cap = current_caps_[slot];
     cap.mixed = s.mono();
     cap.ch[0] = tap.ch[0];
@@ -1116,6 +1136,7 @@ void GbaAudio::mix_slot(uint32_t slot) {
     cap.ch[3] = tap.ch[3];
     cap.direct_a = tap.direct_a;
     cap.direct_b = tap.direct_b;
+#endif
 }
 
 void GbaAudio::run_sample_event() {
@@ -1127,7 +1148,9 @@ void GbaAudio::run_sample_event() {
     for (uint32_t i = 0; i < samples; ++i) {
         // cap_push first (keyed by samples_generated_ pre-increment), then
         // ring_push which bumps samples_generated_ — keeps the two aligned.
+#if GBARECOMP_DEBUG_RINGS
         cap_push(current_caps_[i]);
+#endif
         ring_push(current_samples_[i], current_sample_rates_[i]);
     }
     sample_index_ = 0;

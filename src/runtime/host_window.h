@@ -46,6 +46,10 @@ public:
     // backend. When false, open() always fails.
     static bool is_available();
 
+    // Report a fatal graphics failure visibly before the caller exits.
+    // Existing hidden/capture runs log the same error without a modal dialog.
+    static void report_graphics_error(const char* reason);
+
     // Open a window. `scale` is the integer scale factor applied to
     // the logical surface, whose size is `base_w` x `base_h` (240x160 for the
     // faithful view, wider when view-area expansion is active). Returns false on
@@ -65,6 +69,7 @@ public:
     void close();
     void set_title(const char* title);
     bool is_open() const { return open_; }
+    void set_direct_audio(bool enabled) { direct_audio_ = enabled; }
 
     // Resize the logical streaming surface without changing the host window.
     // Used only by the explicit resize-driven view policy; fixed-width callers
@@ -172,8 +177,8 @@ public:
     // The enhanced texture is uploaded and presented directly, without a
     // native-resolution intermediate render target.
     void present(const uint8_t* rgb888, unsigned width, unsigned height);
-    // Optional resident presentation of immutable HD jobs. False leaves the
-    // same job available for portable CPU rendering, including readback.
+    // Resident GPU presentation of immutable jobs. Native graphics require
+    // availability and successful presentation/readback; failure is fatal.
     void prefer_gpu_hd(bool enabled) { prefer_gpu_hd_ = enabled; }
     bool hd_jobs_available();
     bool present_hd(const gba::GbaHighResolutionFrame::DrawFrame& frame);
@@ -268,6 +273,7 @@ private:
     bool open_ = false;
     void* impl_ = nullptr;  // backend-specific opaque
     int orientation_policy_ = 0;
+    bool direct_audio_ = false;
     bool prefer_gpu_hd_ = false;
 };
 

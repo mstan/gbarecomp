@@ -11,6 +11,7 @@ struct DispatchEntry {
 };
 struct RuntimeNativeRamTemplate;
 struct RuntimeNativeRamEntry;
+namespace gba { struct Mp2kNativeBinding; }
 struct RuntimeNativeImageRange {
     uint32_t offset;
     uint32_t size;
@@ -28,6 +29,8 @@ struct RuntimeNativeProgram {
     const RuntimeNativeRamEntry* ram_entries;
     uint32_t ram_entry_count;
     const RuntimeNativeImageDependencies* image_dependencies = nullptr;
+    const gba::Mp2kNativeBinding* mp2k_bindings = nullptr;
+    uint32_t mp2k_binding_count = 0;
 };
 
 // Null restores the executable's original cart and RAM-template tables.
@@ -36,3 +39,6 @@ extern "C" void runtime_select_native_program(const RuntimeNativeProgram* progra
 extern "C" void runtime_register_native_image_dependencies(
     const RuntimeNativeImageDependencies* dependencies);
 extern "C" const RuntimeNativeImageDependencies* runtime_native_image_dependencies();
+extern "C" void runtime_register_native_mp2k_bindings(
+    const gba::Mp2kNativeBinding* bindings, uint32_t count);
+extern "C" const gba::Mp2kNativeBinding* runtime_native_mp2k_bindings(uint32_t* count);

@@ -87,8 +87,8 @@ public:
         unsigned width = 0, height = 0, scale = 0;
         std::vector<LineJob> lines;
     };
-    // Internal backend selection, not a game enhancement toggle. The caller
-    // selects only at a clean presentation transition and retains CPU fallback.
+    // Named LLE reference presentation selection. The caller changes it only
+    // at a clean presentation transition; native graphics use the GPU path.
     void set_deferred_rendering(bool enabled);
     bool deferred_rendering() const { return deferred_; }
     std::shared_ptr<const DrawFrame> draw_frame() const { return complete_ ? latched_jobs_ : nullptr; }

@@ -13,7 +13,6 @@
 
 namespace gen3 {
 namespace {
-constexpr const char* kPackage = "pokemon-gen3.enhancement.widescreen";
 const Profile* profile = nullptr;
 FieldView view;
 ObjectView objects;
@@ -35,7 +34,8 @@ int ui_provider(int bg, int x, int y, int* sx, int* sy) {
 int ui_pixel_provider(int x, int y, std::uint16_t* color) { return ui.pixel(x,y,color); }
 
 void activate() {
-    const char* aspect = gba_mod_option_value(kPackage, "widescreen", "aspect");
+    if (!profile || !profile->mod_package) return;
+    const char* aspect = gba_mod_option_value(profile->mod_package, "widescreen", "aspect");
     const bool adaptive = !aspect || std::strcmp(aspect, "fit") == 0;
     const int width = aspect && std::strcmp(aspect, "32:9") == 0 ? 569 :
                       aspect && std::strcmp(aspect, "21:9") == 0 ? 373 : 284;
@@ -47,6 +47,9 @@ void activate() {
 
 void configure_view(gbarecomp::RunOptions& opts, const Profile& selected) {
     profile = &selected;
+    gba_mod_register_reset_callback(reset_extended_view);
+    for (const auto* plugin : selected.activation_plugins)
+        if (plugin && *plugin) gba_mod_register_activation_plugin(plugin, activate);
     opts.mod_owns_adaptive_view = true;
     opts.max_view_width = opts.max_resize_view_width = kMaxViewWidth;
     opts.max_resize_view_height = kMaxViewHeight;
@@ -92,6 +95,24 @@ void install_extended_view(std::uint32_t, std::uint32_t) {
     gba::g_ws_pillarbox = 1;
 }
 
+void install_netplay_view(std::uint32_t left, std::uint32_t right) {
+    enabled = profile != nullptr;
+    install_extended_view(left, right);
+}
+
+int ui_view_source(int x, int y, int* source_x, int* source_y) {
+    *source_x = x;
+    *source_y = y;
+    if (!enabled) return 0;
+    int sx = x, sy = y;
+    if (ui.sample(0, x, y, &sx, &sy) != 1) return 0;
+    *source_x = sx;
+    *source_y = sy;
+    return 1;
+}
+
+bool extended_field_ready() { return enabled && view.status() == ViewStatus::Ready; }
+
 void update_extended_view(const gbarecomp::ExtendedViewFrameInfo* frame) {
     if (!enabled || !profile || !frame) return;
     auto* bus = gbarecomp::active_bus();
@@ -127,8 +148,3 @@ void update_extended_view(const gbarecomp::ExtendedViewFrameInfo* frame) {
     }
 }
 } // namespace gen3
-
-GBA_MOD_CONSTRUCTOR(gen3_register_adaptive_view_plugin) {
-    gba_mod_register_reset_callback(gen3::reset_extended_view);
-    gba_mod_register_activation_plugin("pokemon-gen3.widescreen.v1", gen3::activate);
-}

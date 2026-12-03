@@ -40,14 +40,32 @@ if (-not (Test-Path $TccZip)) {
     Invoke-WebRequest -Uri $TccUrl -OutFile $TccZip
 }
 
+function Remove-OwnedToolDirectory([string]$Path, [string]$Parent) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $resolvedParent = (Resolve-Path -LiteralPath $Parent).Path.TrimEnd('\', '/')
+    $resolvedTarget = (Resolve-Path -LiteralPath $Path).Path
+    if ([IO.Path]::GetDirectoryName($resolvedTarget).TrimEnd('\', '/') -ne $resolvedParent) {
+        throw "Tool cleanup must remain directly inside $resolvedParent"
+    }
+    $entries = @((Get-Item -LiteralPath $resolvedTarget)) +
+        @(Get-ChildItem -LiteralPath $resolvedTarget -Recurse -Force)
+    foreach ($entry in $entries) {
+        if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entry.Name -eq '.git') {
+            throw "Unexpected link or repository in tool directory: $($entry.FullName)"
+        }
+    }
+    Remove-Item -LiteralPath $resolvedTarget -Recurse -ErrorAction Stop
+    if (Test-Path -LiteralPath $resolvedTarget) { throw "Tool directory cleanup failed: $resolvedTarget" }
+}
+
 $TccTmp = Join-Path $CacheDir "tcc_extract"
-if (Test-Path $TccTmp) { Remove-Item -Recurse -Force $TccTmp }
+Remove-OwnedToolDirectory $TccTmp $CacheDir
 Expand-Archive -Path $TccZip -DestinationPath $TccTmp -Force
 
 # The zip has a top-level tcc/ dir (tcc.exe + libtcc.dll + include/ + lib/) —
 # ship it whole so the runtime finds <Toolchain>/tcc/tcc.exe.
 $Dst = Join-Path $Toolchain "tcc"
-if (Test-Path $Dst) { Remove-Item -Recurse -Force $Dst }
+Remove-OwnedToolDirectory $Dst $Toolchain
 Copy-Item -Recurse -Force (Join-Path $TccTmp "tcc") $Dst
 
 $TccExe = Join-Path $Dst "tcc.exe"

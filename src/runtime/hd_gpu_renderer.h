@@ -8,9 +8,9 @@ namespace gba { class GbaNativeDrawFrame; }
 namespace gbarecomp {
 namespace runtime { class ColorLut; }
 
-// One optional presentation consumer. All GL symbols are loaded from SDL and
-// unsupported contexts retain the portable DrawFrame renderer. No guest state
-// or live guest memory is read here. Destroy before the owning SDL renderer.
+// GPU consumer of immutable presentation jobs. GL symbols are loaded from SDL;
+// unsupported contexts report unavailable. Native graphics require success.
+// No guest state or live memory is read here. Destroy before the SDL renderer.
 class HdGpuRenderer {
 public:
     HdGpuRenderer();
@@ -21,7 +21,7 @@ public:
                         const runtime::ColorLut*);
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
     SDL_Texture* render_native(const gba::GbaNativeDrawFrame&,
-                               const runtime::ColorLut*);
+                               const runtime::ColorLut*, unsigned scale_override = 0);
     SDL_Texture* native_display(const runtime::ColorLut*);
     bool readback_native(std::vector<uint8_t>& rgb);
 #endif

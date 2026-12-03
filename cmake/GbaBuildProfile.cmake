@@ -1,5 +1,14 @@
 # Include at title scope before creating targets. Policy belongs to the engine.
 include_guard(GLOBAL)
+# The required native GPU consumer currently supports desktop OpenGL only.
+# Refuse unsupported artifacts at configure time pending a platform decision.
+if(ANDROID OR EMSCRIPTEN OR GBARECOMP_WEB_HOST OR
+   CMAKE_SYSTEM_NAME STREQUAL "Android" OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+    message(FATAL_ERROR
+        "GBA Android and web builds are temporarily unavailable: native graphics require "
+        "the desktop OpenGL GPU renderer. This target has no supported GPU renderer; "
+        "configuration is stopped rather than producing a game that cannot draw.")
+endif()
 # Resolve these before prefix mapping, including on the first configure.
 get_filename_component(_gba_engine "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(ARM_RECOMP_CORE_DIR "${_gba_engine}/external/arm-recomp-core" CACHE PATH "ARM frontend source root")
@@ -44,9 +53,28 @@ set(_gba_impl HLE)
 if(GBARECOMP_EXECUTION_PROFILE STREQUAL lle)
     set(_gba_impl LLE)
 endif()
-foreach(_part BIOS CPU_TIMING DMA_RAM MEMORY PRESENTATION SCANLINE HD_SAMPLER)
+foreach(_part BIOS CPU_TIMING DMA_RAM MEMORY PRESENTATION SCANLINE HD_SAMPLER MP2K)
     set(GBARECOMP_${_part}_IMPLEMENTATION "${_gba_impl}" CACHE STRING "Controlled by GBARECOMP_EXECUTION_PROFILE" FORCE)
 endforeach()
+set(GBARECOMP_PICTURE_BACKEND native-gpu CACHE STRING "Required native GPU graphics; lle follows the named execution profile")
+set_property(CACHE GBARECOMP_PICTURE_BACKEND PROPERTY STRINGS native-gpu lle)
+if(GBARECOMP_EXECUTION_PROFILE STREQUAL lle)
+    set(GBARECOMP_PICTURE_BACKEND lle CACHE STRING "Named reference picture backend" FORCE)
+elseif(GBARECOMP_PICTURE_BACKEND STREQUAL lle)
+    set(GBARECOMP_PICTURE_BACKEND native-gpu CACHE STRING "Native picture backend" FORCE)
+endif()
+if(NOT GBARECOMP_PICTURE_BACKEND MATCHES "^(native-gpu|lle)$")
+    message(FATAL_ERROR "Native graphics require GBARECOMP_PICTURE_BACKEND=native-gpu; lle follows the named execution profile")
+endif()
+set(_gba_native_draw ON)
+set(_gba_gpu_draw OFF)
+if(GBARECOMP_PICTURE_BACKEND STREQUAL lle)
+    set(_gba_native_draw OFF)
+elseif(GBARECOMP_PICTURE_BACKEND STREQUAL native-gpu)
+    set(_gba_gpu_draw ON)
+endif()
+set(GBARECOMP_NATIVE_DRAW_JOBS ${_gba_native_draw} CACHE INTERNAL "Engine-owned native picture path" FORCE)
+set(GBARECOMP_GPU_HD_EXPERIMENT ${_gba_gpu_draw} CACHE INTERNAL "Engine-owned GPU picture backend" FORCE)
 include("${CMAKE_CURRENT_LIST_DIR}/GbaBuildPaths.cmake")
 gbarecomp_map_build_paths()
 message(STATUS "GBA profile: ${GBARECOMP_BUILD_PROFILE}; execution: ${GBARECOMP_EXECUTION_PROFILE}; debug rings: ${GBARECOMP_DEBUG_RINGS}")

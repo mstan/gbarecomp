@@ -1,5 +1,6 @@
 #include "mp2k_native.h"
 #include "signed_bits.h"
+#include "sha1.h"
 
 #include <array>
 #include <cstring>
@@ -47,11 +48,14 @@ struct Channel {
 
 bool prepare_channel(const Mp2kNativeMemory& memory, const uint8_t* source,
                      uint32_t period, uint8_t master, const uint8_t* info,
-                     Channel& channel) {
+                     uint32_t info_bytes, bool stereo, Channel& channel) {
     std::memcpy(channel.bytes.data(), source, kStride);
     auto* c = channel.bytes.data();
     unsigned status = c[0];
     if ((status & 0xc7) == 0) return true;
+    // Other channel kinds and the SDK reverse/compressed decoder are separate
+    // operations. Decline before committing any envelope or PCM mutation.
+    if (c[1] & 0x37) return false;
     unsigned envelope = c[9];
     const uint32_t wave_address = load32(c + 0x24);
     // Planning all voices before committing is valid only when a preceding
@@ -59,15 +63,17 @@ bool prepare_channel(const Mp2kNativeMemory& memory, const uint8_t* source,
     if (status & 0x90) {
         const auto* wave = memory.read(wave_address, 16);
         if ((wave_address & 3) || !wave ||
-            overlaps(wave, 16, info, kPcm + kPcmBytes)) return false;
+            overlaps(wave, 16, info, info_bytes)) return false;
     }
     if (status & 0x80) {
         if (status & 0x40) { c[0] = 0; return true; }
         const auto* wave = memory.read(wave_address, 16);
         if (!wave) return false;
         status = 3;
-        store32(c + 0x28, wave_address + 16);
-        store32(c + 0x18, load32(wave + 12));
+        const uint32_t start = stereo ? load32(c + 0x18) : 0;
+        if (start >= load32(wave + 12)) return false;
+        store32(c + 0x28, wave_address + 16 + start);
+        store32(c + 0x18, load32(wave + 12) - start);
         c[9] = 0;
         store32(c + 0x1c, 0);
         envelope = 0;
@@ -103,7 +109,10 @@ bool prepare_channel(const Mp2kNativeMemory& memory, const uint8_t* source,
     }
     c[9] = uint8_t(envelope);
     const unsigned volume = (envelope * (unsigned(master) + 1)) >> 4;
-    c[10] = uint8_t((volume * (unsigned(c[2]) + c[3])) >> 9);
+    if (stereo) {
+        c[10] = uint8_t((volume * c[2]) >> 8);
+        c[11] = uint8_t((volume * c[3]) >> 8);
+    } else c[10] = uint8_t((volume * (unsigned(c[2]) + c[3])) >> 9);
     if (status & 0x10) {
         const auto* wave = memory.read(wave_address, 16);
         if (!wave) return false;
@@ -124,12 +133,12 @@ bool prepare_channel(const Mp2kNativeMemory& memory, const uint8_t* source,
     channel.data = memory.read(channel.data_address,
                                std::size_t(channel.remaining) + 1);
     if (!channel.data || overlaps(channel.data, std::size_t(channel.remaining) + 1,
-                                  info, kPcm + kPcmBytes)) return false;
+                                  info, info_bytes)) return false;
     if (channel.loop_length) {
         channel.loop = memory.read(channel.loop_address,
                                    std::size_t(channel.loop_length) + 1);
         if (!channel.loop || overlaps(channel.loop, std::size_t(channel.loop_length) + 1,
-                                      info, kPcm + kPcmBytes)) return false;
+                                      info, info_bytes)) return false;
     }
     // The reviewed PCM mixer has no compressed/reverse decode branch. Other
     // driver families must get their own qualified operation, not this one.
@@ -138,6 +147,30 @@ bool prepare_channel(const Mp2kNativeMemory& memory, const uint8_t* source,
 }
 
 } // namespace
+
+bool mp2k_native_entry_signature(std::span<const uint8_t> code) {
+    // ldrb r3,[r0,#5]; cmp r3,#0; beq <no reverb>; adr r1,...; bx r1.
+    return code.size() >= 10 && code[0] == 0x43 && code[1] == 0x79 &&
+        code[2] == 0 && code[3] == 0x2b && code[5] == 0xd0 &&
+        code[6] == 1 && code[7] == 0xa1 && code[8] == 8 && code[9] == 0x47;
+}
+
+uint32_t mp2k_native_code_size(Mp2kNativeFamily family) {
+    return family == Mp2kNativeFamily::Mono ? 0x330u :
+           family == Mp2kNativeFamily::Stereo ? 0x3bcu : 0u;
+}
+
+Mp2kNativeFamily mp2k_native_classify(std::span<const uint8_t> code) {
+    if (!mp2k_native_entry_signature(code)) return Mp2kNativeFamily::Unknown;
+    // Exact original-derived SDK core identities, never copied game bytes.
+    // Stereo's optional compressed/reverse helper is outside this core and
+    // never reached by the supported uncompressed forward PCM operation.
+    if (code.size() >= 0x330 && sha1(code.data(), 0x330).hex() ==
+            "580c11d1e1e37a846bdd63db94c5a6d7da4994c5") return Mp2kNativeFamily::Mono;
+    if (code.size() >= 0x3bc && sha1(code.data(), 0x3bc).hex() ==
+            "5605c22bf56a33c4280815236590a99c95cc6c41") return Mp2kNativeFamily::Stereo;
+    return Mp2kNativeFamily::Unknown;
+}
 
 const uint8_t* Mp2kNativeMemory::read(uint32_t address, std::size_t bytes) const {
     std::span<const uint8_t> region;
@@ -160,7 +193,11 @@ uint8_t* Mp2kNativeMemory::write(uint32_t address, std::size_t bytes) const {
 Mp2kNativeResult mp2k_native_mix(const Mp2kNativeMemory& memory,
                                const Mp2kNativeCall& call,
                                Mp2kNativeStats* stats) {
-    auto* info = memory.write(call.sound_info, kPcm + kPcmBytes);
+    if (call.family != Mp2kNativeFamily::Mono && call.family != Mp2kNativeFamily::Stereo)
+        return Mp2kNativeResult::UnsupportedInput;
+    const bool stereo = call.family == Mp2kNativeFamily::Stereo;
+    const uint32_t info_bytes = kPcm + kPcmBytes * (stereo ? 2u : 1u);
+    auto* info = memory.write(call.sound_info, info_bytes);
     if (!info || ((call.sound_info | call.pcm_buffer) & 3) ||
         load32(info) != kMagic + 1 ||
         info[6] == 0 || info[6] > 12 || call.samples < 16 ||
@@ -171,25 +208,30 @@ Mp2kNativeResult mp2k_native_mix(const Mp2kNativeMemory& memory,
         return Mp2kNativeResult::UnsupportedInput;
 
     auto* output = memory.write(call.pcm_buffer, call.samples);
-    if (!output) return Mp2kNativeResult::UnsupportedInput;
+    auto* left = stereo ? memory.write(call.pcm_buffer + kPcmBytes, call.samples) : nullptr;
+    if (!output || (stereo && !left)) return Mp2kNativeResult::UnsupportedInput;
     const uint8_t reverb = info[5];
     const uint32_t other_address = call.dma_counter == 2
         ? call.sound_info + kPcm : call.pcm_buffer + call.samples;
     const uint8_t* other = reverb ? memory.read(other_address, call.samples) : nullptr;
-    if (reverb && !other) return Mp2kNativeResult::UnsupportedInput;
+    const uint8_t* other_left = reverb && stereo
+        ? memory.read(other_address + kPcmBytes, call.samples) : nullptr;
+    if (reverb && (!other || (stereo && !other_left) ||
+            uint64_t(other_address) + call.samples > uint64_t(call.sound_info) + kPcm + kPcmBytes))
+        return Mp2kNativeResult::UnsupportedInput;
 
     const uint32_t period = load32(info + 0x18);
     std::array<Channel, 12> channels{};
     for (unsigned i = 0; i < info[6]; ++i) {
         if (!prepare_channel(memory, info + kChannels + i * kStride,
-                             period, info[7], info, channels[i]))
+                             period, info[7], info, info_bytes, stereo, channels[i]))
             return Mp2kNativeResult::UnsupportedInput;
     }
 
     // A conservative instruction/data-wait bound for an atomic service window.
     // Source advances and short loops are included, so high pitches cannot
-    // turn a small PCM block into unbounded SDK loop work. The reference
-    // differential gate checks this against worst supported region waits.
+    // turn a small PCM block into unbounded SDK loop work. This selects an
+    // atomic device window, never a cycle/PCM equality acceptance gate.
     uint64_t bound = 200 + uint64_t(call.samples) * (reverb ? 40 : 4) +
         uint64_t(info[6]) * 240;
     for (unsigned i = 0; i < info[6]; ++i) {
@@ -203,14 +245,22 @@ Mp2kNativeResult mp2k_native_mix(const Mp2kNativeMemory& memory,
             if (channel.loop_length) bound += (1 + advances / channel.loop_length) * 12;
         }
     }
-    if (bound > call.max_guest_cycles) return Mp2kNativeResult::UnsupportedInput;
+    if (stereo) bound *= 2;
     Mp2kNativeStats work{};
     work.guest_cycle_upper_bound = uint32_t(bound);
-    if (!reverb) std::memset(output, 0, call.samples);
+    if (stats) *stats = work;
+    if (bound > call.max_guest_cycles) return Mp2kNativeResult::UnsupportedInput;
+    if (!reverb) {
+        std::memset(output, 0, call.samples);
+        if (stereo) std::memset(left, 0, call.samples);
+    }
     else for (uint32_t i = 0; i < call.samples; ++i) {
-        int32_t value = ((signed_byte(output[i]) + signed_byte(other[i])) * reverb) >> 8;
+        int32_t sum = signed_byte(output[i]) + signed_byte(other[i]);
+        if (stereo) sum += signed_byte(left[i]) + signed_byte(other_left[i]);
+        int32_t value = (sum * reverb) >> (stereo ? 9 : 8);
         if (value & 0x80) ++value;
         output[i] = uint8_t(value);
+        if (stereo) left[i] = uint8_t(value);
     }
 
     for (unsigned i = 0; i < info[6]; ++i) {
@@ -223,6 +273,7 @@ Mp2kNativeResult mp2k_native_mix(const Mp2kNativeMemory& memory,
         destination[0] = c[0];
         destination[9] = c[9];
         destination[10] = c[10];
+        if (stereo) destination[11] = c[11];
         destination[13] = c[13];
         store32(destination + 0x18, load32(c + 0x18));
         store32(destination + 0x1c, load32(c + 0x1c));
@@ -252,6 +303,8 @@ Mp2kNativeResult mp2k_native_mix(const Mp2kNativeMemory& memory,
             }
             const int32_t contribution = (value * c[10]) >> 8;
             output[sample] = uint8_t(uint32_t(output[sample]) + uint32_t(contribution));
+            if (stereo) left[sample] = uint8_t(uint32_t(left[sample]) +
+                                               uint32_t((value * c[11]) >> 8));
             if (advance) {
                 work.source_advances += advance;
                 if (advance >= remaining) {
@@ -289,6 +342,7 @@ Mp2kNativeResult mp2k_native_mix(const Mp2kNativeMemory& memory,
     work.guest_cycle_estimate = 100 + call.samples * (reverb ? 20u : 2u) +
         work.channels * 60 + work.direct_samples * 12 +
         work.interpolated_samples * 24 + work.source_advances * 8 + work.loop_wraps * 12;
+    if (stereo) work.guest_cycle_estimate *= 2;
     if (stats) *stats = work;
     return Mp2kNativeResult::Complete;
 }

@@ -250,7 +250,6 @@ bool GbaNetplayHost::take_output(std::size_t seat,GbaNetplayOutput& out) {
     if (!output_ready_ || replaying_ || published_ || lobby_requested_) return false;
     auto& machine=simulation_.input_machine(seat);
     out.tick=next_tick_-1; out.machine=machine.descriptor.id;
-    std::copy_n(machine.ppu.latched_framebuffer(),out.rgb888.size(),out.rgb888.begin());
     out.audio.clear(); out.audio_blocks.clear();
     std::array<std::int16_t,1024> samples;
     std::uint32_t rate=0;

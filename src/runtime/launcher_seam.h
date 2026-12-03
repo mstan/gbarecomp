@@ -89,15 +89,18 @@ inline void free_launcher_rom(void*, uint8_t* bytes) { std::free(bytes); }
 #endif
 
 
+// The C verification callback has no context parameter. Set once from the
+// current title's immutable options before opening this process's launcher.
+inline bool title_requires_bios = true;
 inline int verify_retail_gba_bios(const char* path,
                                   RecompLauncherCBiosVerify* out) {
     if (!out) return 0;
     std::memset(out, 0, sizeof(*out));
     if (!path || !*path) {
-        out->ok = !gbarecomp::requires_bios_image();
+        out->ok = !title_requires_bios;
         std::snprintf(out->detail, sizeof(out->detail), "%s",
                       out->ok ? "Using native Game Boy Advance BIOS services."
-                              : "Retail Game Boy Advance BIOS required (16 KB).");
+                              : "This game needs a Game Boy Advance BIOS for firmware services (16 KB).");
         return 1;
     }
 
@@ -760,6 +763,7 @@ inline const char* native_save_path(void* opaque, const char* rom_path) {
 inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
                                       const gbarecomp::RunOptions& opts) {
     using namespace gbarecomp_seam;
+    title_requires_bios = gbarecomp::requires_bios_image(&opts);
 
     // ---- skip decisions -----------------------------------------------------
     int launcher_mode = 0; // default/show/skip, matching recomp-ui's ABI
@@ -839,6 +843,10 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
 #endif
 
     SeamConfig cfg;
+    if (opts.launcher_num_aspects > 0 &&
+        opts.launcher_default_aspect_index >= 0 &&
+        opts.launcher_default_aspect_index < opts.launcher_num_aspects)
+        cfg.aspect_index = opts.launcher_default_aspect_index;
     seam_config_load(config_path, &cfg);
     if (cfg.sharp_filter < 0)
         cfg.sharp_filter = opts.launcher_default_sharp_filter ? 1 : 0;
@@ -915,7 +923,7 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
             if (seed_rom.empty())
                 seed_rom = config_relative_path(
                     toml_path_value(toml, "rom", "path"));
-            if (seed_bios.empty() && gbarecomp::requires_bios_image())
+            if (seed_bios.empty() && title_requires_bios)
                 seed_bios = config_relative_path(
                     toml_path_value(toml, "bios", "path"));
         }
@@ -1144,7 +1152,7 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
 
     // Closing the launcher still commits its settings. Save before returning
     // so a player need not start a game just to retain an audio/display edit.
-    if (!gbarecomp::requires_bios_image() && !ls.bios_path[0] && !seed_bios.empty()) {
+    if (!title_requires_bios && !ls.bios_path[0] && !seed_bios.empty()) {
         // Clearing an optional BIOS keeps the next launch on native services.
         std::ofstream clear_bios(bios_cfg, std::ios::trunc);
     }
@@ -1172,7 +1180,7 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
         args.push_back("--bios");
         args.push_back(ls.bios_path);
         write_single_line(bios_cfg, ls.bios_path);
-    } else if (!gbarecomp::requires_bios_image()) {
+    } else if (!title_requires_bios) {
         args.push_back("--bios");
         args.emplace_back();
     }

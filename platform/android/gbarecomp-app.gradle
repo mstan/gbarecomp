@@ -163,7 +163,9 @@ android {
 
     buildTypes {
         debug {
-            externalNativeBuild { cmake { arguments "-DGBARECOMP_BUILD_PROFILE=quick" } }
+            externalNativeBuild { cmake {
+                arguments "-DGBARECOMP_BUILD_PROFILE=quick", "-DGBARECOMP_ANDROID_PACKAGE_RELEASE=OFF"
+            } }
             debuggable true
             // Same key as release when one is configured, so a device can move
             // between private/debug builds and published releases without an
@@ -173,7 +175,12 @@ android {
             ndk { abiFilters(*debugAbis) }
         }
         release {
-            externalNativeBuild { cmake { arguments "-DGBARECOMP_BUILD_PROFILE=release" } }
+            externalNativeBuild { cmake {
+                arguments "-DGBARECOMP_BUILD_PROFILE=release", "-DGBARECOMP_ANDROID_PACKAGE_RELEASE=ON"
+                // Check each active ABI's own cache before its native library
+                // reaches APK packaging; never guess among stale .cxx trees.
+                targets "main", "gbarecomp_release_guard"
+            } }
             minifyEnabled false
             ndk { abiFilters(*releaseAbis) }
             // Release key when configured (see above); otherwise the local

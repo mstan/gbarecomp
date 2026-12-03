@@ -151,6 +151,26 @@ file picker where available. Only the chosen local path is written to
 package or repository. A stale remembered path is revalidated before every
 commit.
 
+Trusted native data adapters can call `mod_runtime_read_required_asset` after
+commit to read the declared source again with the same size/SHA-1 checks. An
+optional `ModAssetMember` names one exact ZIP member and its size/SHA-1. The
+shared ZIP parser validates the archive, extracts only that member into a newly
+created transient directory under the writable mod-state root, checks it and
+removes the directory. The original archive and the package remain unchanged.
+No extracted payload belongs in a release or build-generated source header.
+
+`decode_mod_ips` and `apply_mod_ips` provide bounded literal/RLE IPS plans for
+trusted data adapters. They retain IPS author order: later records in one patch
+replace earlier records and are normalized into disjoint ranges. Overlaps
+between separately selected patches, resizing and truncation are rejected.
+They bind the original cartridge SHA-1 and optionally require the exact
+prepared native-program SHA-1. An adapter
+changes only the private buffer passed to `prepare_mod_rom_data`. The existing
+`mod_rom_data_internal::prepare` remains the sole publication route: native
+coverage, expected-byte claims, transactional `rmod_apply` and plan fingerprint
+are unchanged. Guest RAM and live cartridge writes are not replaced or disabled
+by this input preparation helper. Missing or changed inputs fail before boot.
+
 The target combines a stable game ID with the same lowercase ROM SHA-1 used by
 the runtime's stock-image gate. Resolution fails before boot if an enabled
 feature targets another image, names a missing trusted plugin, or collides with
@@ -399,7 +419,8 @@ them inside native X 0..239. `g_ws_authored_margin_layers` exempts these authore
 pixels from native window layer masks, as it does authored BG pixels, while
 preserving BG depth and OBJ enable. All hooks are cleared between games.
 
-Package operations remain limited to trusted activation plugins. The optional
-title callback does not load native code from packages or accept arbitrary ROM
-writes. Future operations must retain the same pre-boot validation and
-no-arbitrary-code model.
+Package operations remain limited to trusted activation plugins. Guarded plans
+may write guest RAM and the loaded cartridge image; the original input file
+stays read-only. Packages do not load arbitrary host-native code. Operations
+retain target identity, expected-byte guards, conflict checks, plan fingerprints
+and transactional rollback through the existing pre-boot publication path.

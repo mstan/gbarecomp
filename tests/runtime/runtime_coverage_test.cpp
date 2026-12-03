@@ -12,12 +12,11 @@ extern "C" const DispatchEntry kDispatchTable[]={{0xFFFFFFFFu,0,0,nullptr}};
 extern "C" const unsigned kDispatchTableLen=0;
 
 int main(int argc,char** argv) {
-    const bool strict=argc>1;
-#ifdef _WIN32
-    _putenv_s("GBARECOMP_STRICT_STATIC",strict ? "1" : "0");
-#else
-    setenv("GBARECOMP_STRICT_STATIC",strict ? "1" : "0",1);
-#endif
+    const bool rejection_check=argc>1;
+    if (rejection_check && !GBARECOMP_QA_STOP) {
+        std::fprintf(stderr,"Interpreter rejection requires the qa-stop build profile\n");
+        return 2;
+    }
     auto bus=std::make_unique<gba::GbaBus>();
     gbarecomp::set_active_bus(bus.get());
     runtime_init(bus.get());
@@ -26,12 +25,12 @@ int main(int argc,char** argv) {
     g_cpu.cpsr=CPSR_T_BIT | 0x1Fu;
     g_cpu.R[15]=0x02000000u;
     bus->write16(g_cpu.R[15],0x2001u); // mov r0,#1
-    if (strict && std::strcmp(argv[1],"--strict-bridge")==0) {
+    if (rejection_check && std::strcmp(argv[1],"--bridge")==0) {
         runtime_bridge_interpret(g_cpu.R[15],true,g_cpu.R[15]+2u,8);
-        return 7; // strict rejection must terminate before interpretation
+        return 7; // qa-stop rejection must terminate before interpretation
     }
     runtime_force_interp_step();
-    if (strict) return 7;
+    if (rejection_check) return 7;
     auto valid=[&]() {
         return g_cpu.R[0]==1 && g_cpu.R[15]==0x02000002u &&
             gbarecomp::self_heal_distinct_misses()==0 &&

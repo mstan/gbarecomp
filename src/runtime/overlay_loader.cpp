@@ -90,12 +90,12 @@ bool self_heal_verbose() {
 
 bool ram_overlay_heal_enabled() {
     const char* value = std::getenv("GBARECOMP_RAM_OVERLAY_HEAL");
-    return value && value[0] != '\0' && value[0] != '0';
+    return !value || (value[0] != '\0' && value[0] != '0');
 }
 
 bool sync_overlay_heal_enabled() {
     const char* value = std::getenv("GBARECOMP_SYNC_OVERLAY_HEAL");
-    return value && value[0] != '\0' && value[0] != '0';
+    return !value || (value[0] != '\0' && value[0] != '0');
 }
 
 // Game-thread-only:

@@ -35,23 +35,36 @@ GbaBus* g_wait_table_owner = nullptr;
 GbaBus::GbaBus() {
     io_dispatch_.set_audio(&audio_);
     waits_reset(*waits_);
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    enable_draw_memory();
+#endif
 }
 GbaBus::~GbaBus() {
     if (g_wait_table_owner == this) g_wait_table_owner = nullptr;
+    const auto& audio = mp2k_native_audit_;
+    std::fprintf(stderr, "[GBA-PATH-AUDIT] mp2k_calls=%llu mp2k_native=%llu guest_family=%llu "
+        "guest_bytes=%llu guest_window=%llu guest_input=%llu\n",
+        (unsigned long long)audio.calls, (unsigned long long)audio.native,
+        (unsigned long long)audio.guest_family, (unsigned long long)audio.guest_bytes,
+        (unsigned long long)audio.guest_window, (unsigned long long)audio.guest_input);
 }
 
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
 bool GbaBus::enable_draw_memory() {
-    if (draw_vram_alias_exposed_ || write_observer_) return false;
     if (!draw_memory_) draw_memory_ = std::make_unique<GbaDrawMemory>();
     return true;
 }
 void GbaBus::disable_draw_memory() { draw_memory_.reset(); }
 bool GbaBus::draw_memory_supported() const {
-    return draw_memory_ && !draw_vram_alias_exposed_ && !write_observer_;
+    return bool(draw_memory_);
 }
 GbaDrawMemory* GbaBus::draw_memory() {
-    return draw_memory_supported() ? draw_memory_.get() : nullptr;
+    // Raw mod/debug aliases may write without the bus chokepoint. Inspect all
+    // blocks at the next real raster observation; retain the same native
+    // consumer instead of silently returning to the old compositor.
+    if (draw_memory_ && (draw_vram_alias_exposed_ || write_observer_))
+        draw_memory_->mark(0, GbaDrawMemory::kVramBytes);
+    return draw_memory_.get();
 }
 void GbaBus::invalidate_draw_memory() {
     if (draw_memory_) draw_memory_->invalidate();

@@ -71,6 +71,11 @@ class SimulationStateCodec {
     }
 public:
     template<class A, class B, class P> static void visit(A& a, B& b, P& p) {
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+        // Native device codec v2 omits host presentation caches. Old states
+        // cannot be replayed using this layout; guest hardware is unchanged.
+        a.identity(std::uint32_t{2});
+#endif
         if (b.gyro_.active() || b.solar_.active() || b.matrix_.active())
             throw std::invalid_argument("cartridge peripheral is not qualified for multiplayer");
         if (p.view_expanded()) throw std::invalid_argument("expanded view is not qualified for multiplayer");
@@ -91,14 +96,19 @@ public:
         auto& g = b.gpio_;
         a(g.data_,g.driven_,g.direction_,g.read_enable_);
         if ((g.data_ | g.driven_ | g.direction_) > 15) throw std::invalid_argument("invalid GPIO state");
-        a(p.scanline_,p.dot_in_scanline_,p.cycle_in_dot_,p.vcount_,p.frame_count_,p.has_latched_fb_);
+        a(p.scanline_,p.dot_in_scanline_,p.cycle_in_dot_,p.vcount_,p.frame_count_);
+#if !defined(GBARECOMP_NATIVE_DRAW_JOBS)
+        a(p.has_latched_fb_);
+#endif
         for (auto& line : p.affine_line_)
             a(line.x,line.y,line.valid_x,line.valid_y,line.reload_x,line.reload_y);
         if (p.scanline_ >= GbaPpu::kLinesTotal || p.dot_in_scanline_ >= GbaPpu::kDotsPerScanline ||
             p.cycle_in_dot_ >= GbaPpu::kCyclesPerDot || p.vcount_ >= GbaPpu::kLinesTotal)
             throw std::invalid_argument("invalid PPU phase");
+#if !defined(GBARECOMP_NATIVE_DRAW_JOBS)
         a.blob(p.work_fb_,GbaPpu::kFramebufferBytes);
         a.blob(p.latched_fb_,GbaPpu::kFramebufferBytes);
+#endif
     }
 };
 std::vector<std::uint8_t> save_device_state(const GbaBus& bus, const GbaPpu& ppu) {
@@ -107,9 +117,6 @@ std::vector<std::uint8_t> save_device_state(const GbaBus& bus, const GbaPpu& ppu
     return archive.take();
 }
 void append_device_state(SimulationArchive<false>& archive, const GbaBus& bus, const GbaPpu& ppu) {
-#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-    ppu.materialize_native_pixels();
-#endif
     SimulationStateCodec::visit(archive,bus,ppu);
 }
 bool load_device_state(GbaBus& bus, GbaPpu& ppu, std::span<const std::uint8_t> bytes) {

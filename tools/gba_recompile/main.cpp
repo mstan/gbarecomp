@@ -72,6 +72,8 @@
 #include "arm_decode.h"
 #include "thumb_decode.h"
 #include "arm_ir.h"
+#include "sha1.h"
+#include "mp2k_native.h"
 
 using gbarecomp::Config;
 using gbarecomp::CpuMode;
@@ -83,6 +85,10 @@ namespace {
 
 struct Cli {
     std::string rom_path;       // --rom (cart mode)
+    std::string rom_ips_path;   // guarded overlay applied only after original identity validation
+    std::string rom_ips_sha1;
+    std::string overlay_sha1;
+    bool rom_ips_requested = false;
     std::string bios_path;      // --bios (BIOS mode); mutually exclusive
     std::string symbols_path;
     std::string data_symbols_path;  // --data-symbols <TSV> (debugger names)
@@ -98,6 +104,7 @@ struct Cli {
     std::size_t max_functions = 4096;
     uint32_t codegen_shards = 0; // 0 = config value or adaptive default
     bool ok = true;
+    bool help_requested = false;
     bool bios_mode = false;     // set when --bios is parsed
     bool emit_symbol_map = true; // --no-symbol-map opts out (debug aid)
     bool native_regions = false; // --native-regions: experimental static regions
@@ -113,12 +120,16 @@ void print_usage() {
         "              [--out DIR] [--rom-base HEX]\n"
         "              [--max-functions N] [--codegen-shards N]\n"
         "              [--output-prefix IDENTIFIER_PREFIX]\n"
+        "              [--rom-ips IPS --rom-ips-sha1 HASH --overlay-sha1 HASH]\n"
         "              [--native-regions] [--exact-cpu-timing]\n"
         "\n"
         "  Cart-recompile mode. Discovers functions reachable from\n"
         "  --entry + --symbols seeds and writes two or more deterministic\n"
         "  <out>/recompiled_NNN.cpp shards + recompiled.h +\n"
         "  dispatch_table.cpp. Monolithic cart output is prohibited.\n"
+        "  --rom-ips applies a hash-guarded IPS to the loaded image in memory.\n"
+        "  --rom remains the original file, verified by the base config.\n"
+        "  The patch and resulting image must match their supplied SHA-1s.\n"
         "\n"
         "gba_recompile --bios <path>\n"
         "              [--config TOML] [--out DIR] [--max-functions N]\n"
@@ -165,6 +176,13 @@ Cli parse_cli(int argc, char** argv) {
             return (i + 1 < argc) ? argv[++i] : nullptr;
         };
         if (a == "--rom")               c.rom_path     = next() ? argv[i] : "";
+        else if (a == "--rom-ips" || a == "--rom-ips-sha1" || a == "--overlay-sha1") {
+            c.rom_ips_requested = true;
+            const char* value = next();
+            if (a == "--rom-ips") c.rom_ips_path = value ? value : "";
+            else if (a == "--rom-ips-sha1") c.rom_ips_sha1 = value ? value : "";
+            else c.overlay_sha1 = value ? value : "";
+        }
         else if (a == "--bios") {
             c.bios_path = next() ? argv[i] : "";
             c.bios_mode = true;
@@ -203,8 +221,8 @@ Cli parse_cli(int argc, char** argv) {
             if (v) c.max_functions =
                 static_cast<std::size_t>(std::strtoul(v, nullptr, 10));
         } else if (a == "--help" || a == "-h") {
-            print_usage();
             c.ok = false;
+            c.help_requested = true;
             return c;
         } else {
             std::fprintf(stderr, "unknown arg: %s\n", a.c_str());
@@ -250,6 +268,19 @@ Cli parse_cli(int argc, char** argv) {
             c.ok = false;
         }
     }
+    const auto valid_sha1 = [](const std::string& value) {
+        return value.size() == 40 && std::all_of(value.begin(), value.end(), [](char ch) {
+            return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+        });
+    };
+    if (c.rom_ips_requested) {
+        if (c.bios_mode || c.rom_ips_path.empty() || c.config_paths.empty() ||
+            !valid_sha1(c.rom_ips_sha1) || !valid_sha1(c.overlay_sha1)) {
+            std::fprintf(stderr, "--rom-ips requires cart mode, the original identity config, "
+                                 "--rom-ips-sha1 and --overlay-sha1 (40 lowercase hex digits)\n");
+            c.ok = false;
+        }
+    }
     return c;
 }
 
@@ -270,6 +301,73 @@ std::vector<uint8_t> read_file(const std::string& path,
         out.clear();
     }
     return out;
+}
+
+// Developer-time overlays use the original file as input. Decode and validate
+// the complete patch into a private copy, then publish that copy transactionally.
+// No patched cartridge or rewritten identity config is written to disk.
+bool apply_ips_overlay(const Cli& cli, std::vector<uint8_t>& image,
+                       std::string& error) {
+    if (cli.rom_ips_path.empty()) return true;
+    const auto patch = read_file(cli.rom_ips_path, &error);
+    if (patch.size() < 8 || std::memcmp(patch.data(), "PATCH", 5) != 0) {
+        error = "IPS overlay has no PATCH header";
+        return false;
+    }
+    if (gba::sha1(patch.data(), patch.size()).hex() != cli.rom_ips_sha1) {
+        error = "IPS overlay SHA-1 mismatch";
+        return false;
+    }
+    auto prepared = image;
+    std::size_t pos = 5;
+    bool ended = false;
+    while (pos + 3 <= patch.size()) {
+        if (std::memcmp(patch.data() + pos, "EOF", 3) == 0) {
+            pos += 3;
+            ended = true;
+            break;
+        }
+        const std::size_t offset = (std::size_t(patch[pos]) << 16) |
+                                  (std::size_t(patch[pos + 1]) << 8) | patch[pos + 2];
+        pos += 3;
+        if (pos + 2 > patch.size()) { error = "truncated IPS record"; return false; }
+        std::size_t size = (std::size_t(patch[pos]) << 8) | patch[pos + 1];
+        pos += 2;
+        if (size == 0) {
+            if (pos + 3 > patch.size()) { error = "truncated IPS RLE record"; return false; }
+            size = (std::size_t(patch[pos]) << 8) | patch[pos + 1];
+            const uint8_t value = patch[pos + 2];
+            pos += 3;
+            if (!size || offset > prepared.size() || size > prepared.size() - offset) {
+                error = "IPS RLE record is outside the original image"; return false;
+            }
+            std::fill_n(prepared.data() + offset, size, value);
+        } else {
+            if (size > patch.size() - pos || offset > prepared.size() ||
+                size > prepared.size() - offset) {
+                error = "IPS record is truncated or outside the original image"; return false;
+            }
+            std::copy_n(patch.data() + pos, size, prepared.data() + offset);
+            pos += size;
+        }
+    }
+    // IPS may append a final image length. This overlay service preserves the
+    // original cartridge aperture; an equal-size footer is accepted.
+    if (ended && pos + 3 == patch.size()) {
+        const std::size_t size = (std::size_t(patch[pos]) << 16) |
+                                 (std::size_t(patch[pos + 1]) << 8) | patch[pos + 2];
+        if (size != prepared.size()) { error = "IPS overlay must preserve original image size"; return false; }
+        pos += 3;
+    }
+    if (!ended || pos != patch.size()) { error = "IPS overlay has no valid final EOF"; return false; }
+    if (gba::sha1(prepared.data(), prepared.size()).hex() != cli.overlay_sha1) {
+        error = "prepared image SHA-1 mismatch";
+        return false;
+    }
+    image.swap(prepared);
+    std::fprintf(stderr, "IPS overlay verified in memory: patch=%s program=%s original_file_read_only=1\n",
+                 cli.rom_ips_sha1.c_str(), cli.overlay_sha1.c_str());
+    return true;
 }
 
 // Parse the importer's TSV:
@@ -569,7 +667,8 @@ void write_header(const std::string& dir,
 void write_dispatch_table(const std::string& dir,
                            const std::vector<Function>& funcs,
                            const std::vector<gbarecomp::RamCodeTemplate>& ram_templates,
-    const OutputNames& names, uint32_t image_base, std::size_t image_size) {
+    const OutputNames& names, uint32_t image_base, std::size_t image_size,
+    const uint8_t* image) {
     std::string path = dir + "/" + names.dispatch;
     std::string temp = path + ".tmp";
     std::FILE* f = std::fopen(temp.c_str(), "wb");
@@ -600,6 +699,34 @@ void write_dispatch_table(const std::string& dir,
         "extern \"C\" const unsigned %s = %zu;\n",
         names.table_len_symbol.c_str(), entries.size());
     const bool cartridge = names.table_symbol.find("kBiosDispatchTable") == std::string::npos;
+    std::vector<gba::Mp2kNativeBinding> mp2k;
+    if (cartridge) {
+        for (const auto& fn : funcs) {
+            const uint32_t source = fn.source_addr ? fn.source_addr : fn.addr;
+            if (fn.mode != CpuMode::Thumb || source < image_base ||
+                    uint64_t(source - image_base) >= image_size) continue;
+            const uint32_t offset = source - image_base;
+            const std::span<const uint8_t> code(image + offset, image_size - offset);
+            if (!gba::mp2k_native_entry_signature(code)) continue;
+            const auto family = gba::mp2k_native_classify(code);
+            mp2k.push_back({fn.addr, offset, gba::mp2k_native_code_size(family), family});
+        }
+        std::fprintf(f, "\n#include \"mp2k_native.h\"\nnamespace {\nconst gba::Mp2kNativeBinding mp2k_bindings[] = {\n");
+        for (const auto& binding : mp2k)
+            std::fprintf(f, "{0x%08Xu, %uu, %uu, gba::Mp2kNativeFamily::%s, 0,5,8,4,24,20,28,64},\n",
+                binding.entry_pc, binding.rom_offset, binding.guard_size,
+                binding.family == gba::Mp2kNativeFamily::Mono ? "Mono" :
+                binding.family == gba::Mp2kNativeFamily::Stereo ? "Stereo" : "Unknown");
+        if (mp2k.empty()) std::fprintf(f, "{},\n");
+        std::fprintf(f, "};\n");
+        if (names.table_symbol == "kDispatchTable")
+            std::fprintf(f, "struct RegisterMp2k { RegisterMp2k() { runtime_register_native_mp2k_bindings(mp2k_bindings, %zuu); } } register_mp2k;\n", mp2k.size());
+        std::fprintf(f, "} // namespace\n");
+        std::printf("==> MP2K service bindings: %zu (%zu supported PCM, remainder counted guest coverage)\n",
+            mp2k.size(), static_cast<std::size_t>(std::count_if(mp2k.begin(), mp2k.end(), [](const auto& b) {
+                return b.family != gba::Mp2kNativeFamily::Unknown;
+            })));
+    }
     if (cartridge) {
         // Mirror every source span scanned by the emitter, including the
         // predecessor used to recognize split epilogues. Separately owned
@@ -637,6 +764,9 @@ void write_dispatch_table(const std::string& dir,
             ranges.emplace_back(source - image_base,
                                 uint32_t(source - image_base + t.bytes.size()));
         }
+        for (const auto& binding : mp2k)
+            if (binding.guard_size)
+                ranges.emplace_back(binding.rom_offset, binding.rom_offset + binding.guard_size);
         std::sort(ranges.begin(), ranges.end());
         std::vector<std::pair<uint32_t, uint32_t>> merged;
         for (auto range : ranges) {
@@ -712,9 +842,9 @@ void write_dispatch_table(const std::string& dir,
             std::fprintf(f,
                 "};\n} // namespace\n"
                 "extern \"C\" const RuntimeNativeProgram %skNativeProgram = {\n"
-                "%s, %s, ram_templates, %zuu, ram_entries, %zuu, &image_dependencies};\n",
+                "%s, %s, ram_templates, %zuu, ram_entries, %zuu, &image_dependencies, mp2k_bindings, %zuu};\n",
                 prefix.c_str(), names.table_symbol.c_str(),
-                names.table_len_symbol.c_str(), ram_templates.size(), ram_entries.size());
+                names.table_len_symbol.c_str(), ram_templates.size(), ram_entries.size(), mp2k.size());
         }
     }
     if (ram_templates.empty() && names.table_symbol != "kDispatchTable" &&
@@ -722,8 +852,8 @@ void write_dispatch_table(const std::string& dir,
         const auto prefix = names.table_symbol.substr(0,
             names.table_symbol.size() - std::string("kDispatchTable").size());
         std::fprintf(f, "extern \"C\" const RuntimeNativeProgram %skNativeProgram = {"
-            "%s, %s, nullptr, 0, nullptr, 0, &image_dependencies};\n", prefix.c_str(),
-            names.table_symbol.c_str(), names.table_len_symbol.c_str());
+            "%s, %s, nullptr, 0, nullptr, 0, &image_dependencies, mp2k_bindings, %zuu};\n", prefix.c_str(),
+            names.table_symbol.c_str(), names.table_len_symbol.c_str(), mp2k.size());
     }
     std::fclose(f);
     commit_generated_file(temp, path);
@@ -1219,7 +1349,7 @@ int main(int argc, char** argv) {
     Cli cli = parse_cli(argc, argv);
     if (!cli.ok) {
         print_usage();
-        return (cli.rom_path.empty() && cli.bios_path.empty()) ? 2 : 0;
+        return cli.help_requested ? 0 : 2;
     }
 
     std::string err;
@@ -1261,6 +1391,11 @@ int main(int argc, char** argv) {
             }
         }
         have_cfg = true;
+    }
+
+    if (!apply_ips_overlay(cli, rom, err)) {
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        return 1;
     }
 
     const uint32_t effective_rom_base =
@@ -1677,7 +1812,7 @@ int main(int argc, char** argv) {
                    ? nullptr : &alu_immediate_override_pcs,
                mod_function_hook_keys.empty()
                    ? nullptr : &mod_function_hook_keys,cli.native_regions,cli.block_cpu_timing);
-    write_dispatch_table(cli.out_dir, emit_funcs, ram_templates, names, effective_rom_base, rom.size());
+    write_dispatch_table(cli.out_dir, emit_funcs, ram_templates, names, effective_rom_base, rom.size(), rom.data());
     std::printf("==> wrote %s/{%s, %s%s, %s}\n",
                 cli.out_dir.c_str(),
                 names.header.c_str(),

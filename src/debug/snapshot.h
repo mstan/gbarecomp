@@ -38,7 +38,11 @@ class ModStateRegistry;
 // and the SWI-return continuation ledger.
 // Older layouts are rejected before restoration; native cartridge saves have
 // their own independent format and are unaffected.
-constexpr uint32_t kSnapshotVersion = 6; // Stereo pending PCM; old snapshots are disposable.
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+constexpr uint32_t kSnapshotVersion = 7; // GPU presentation caches are not guest state.
+#else
+constexpr uint32_t kSnapshotVersion = 6; // Named LLE retains its pixel payload.
+#endif
 
 // ── SnapshotWriter ─────────────────────────────────────────────────
 // Append-only little-endian byte sink. Header-only.

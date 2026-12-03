@@ -26,3 +26,16 @@ add_subdirectory("${GBA_GAME_ROOT}" game_build)
 if(NOT TARGET main)
     message(FATAL_ERROR "The game project must define an Android target named 'main'")
 endif()
+
+# The top-level binary directory is this ABI's actual externalNativeBuild
+# cache. Gradle requests this target for release variants; its dependency on
+# main also protects direct release-profile native builds before linking.
+find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
+add_custom_target(gbarecomp_release_guard
+    COMMAND "${Python3_EXECUTABLE}" "${GBARECOMP_ROOT}/tools/require_release.py"
+        --build-dir "${CMAKE_BINARY_DIR}"
+    COMMENT "Checking Android native player release profile"
+    VERBATIM)
+if(GBARECOMP_ANDROID_PACKAGE_RELEASE OR GBARECOMP_BUILD_PROFILE STREQUAL release)
+    add_dependencies(main gbarecomp_release_guard)
+endif()

@@ -227,6 +227,10 @@ extern GBARECOMP_TAIL_ARG_TLS uint32_t g_runtime_tail_arg;
 // The byte view is observational: no bus read, open-bus update or cycle charge.
 typedef const uint8_t* (*RuntimeRamCodeView)(uint32_t address, uint32_t size);
 extern RuntimeRamCodeView g_runtime_ram_code_view;
+// Shared SDK service interception precedes generic byte-verified RAM bodies.
+// A declined service continues through compiled guest coverage unchanged.
+typedef int (*RuntimeMp2kDispatchHook)(uint32_t pc, int thumb);
+extern RuntimeMp2kDispatchHook g_runtime_mp2k_dispatch_hook;
 // A runtime owner may publish stable ordinary-RAM backing under its exact
 // observational callback. A generated activation borrows these pointers, but
 // checks the current binding and live instruction bytes on every use. Custom
@@ -287,7 +291,8 @@ void runtime_swi_tail(void);                     // runtime_swi(g_runtime_tail_a
 // per guest instruction instead of dispatching generated code — interpreting the
 // main thread while reusing runtime_tick / runtime_swi for the device/IRQ/BIOS
 // path (so both co-sim backends share everything but instruction execution). Set
-// from GBARECOMP_FORCE_INTERP at startup. See COSIM_ORACLE.md §1.
+// by the named GBARECOMP_EXECUTION_PROFILE=lle build at startup. Player builds
+// do not read a force-interpreter environment switch. See COSIM_ORACLE.md §1.
 extern int g_force_interp;
 void runtime_force_interp_step(void);
 
@@ -341,8 +346,8 @@ extern unsigned long long g_runtime_call_return_evictions;
 // Structured execution trace. The RUNTIME_TRACE_* kind macros
 // and RuntimeTraceEntry are defined in runtime_arm_types.h. This records
 // diagnostic state only; it never routes execution or substitutes for
-// missing codegen. It is disabled by default for normal gameplay; set
-// GBARECOMP_RUNTIME_TRACE=1 or one of the trace/watchpoint env vars to arm it.
+// missing codegen. GBARECOMP_DEBUG_RINGS enables it for development builds and
+// compiles capture out of player release builds; environment values do not arm it.
 extern unsigned g_runtime_trace_enabled;
 static inline int runtime_trace_enabled(void) {
     return g_runtime_trace_enabled != 0u;

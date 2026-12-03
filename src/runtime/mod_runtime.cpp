@@ -2034,6 +2034,67 @@ const char* mod_runtime_required_asset_path(const std::string& package_id,
     return asset == package->second.end() ? nullptr : asset->second.c_str();
 }
 
+
+bool mod_runtime_read_required_asset(const std::string& package_id,
+    const std::string& asset_id, std::vector<std::uint8_t>* bytes,
+    std::string* error, const ModAssetMember* member) {
+    const auto fail = [&](const std::string& message) { set_error(error, message); return false; };
+    if (!bytes) return fail("Missing asset byte destination");
+    const char* committed_path = mod_runtime_required_asset_path(package_id, asset_id);
+    if (!committed_path) return fail("Select the required mod input before Play");
+    Runtime& runtime = state();
+    const Package* package = selected_package(runtime, package_id);
+    if (!package) return fail("The selected mod package is unavailable");
+    const auto found = std::find_if(package->required_assets.begin(), package->required_assets.end(),
+        [&](const RequiredAsset& asset) { return asset.id == asset_id; });
+    if (found == package->required_assets.end()) return fail("The mod input is not declared by this package");
+    RequiredAssetPickerSpec spec = required_asset_spec(*found);
+    bind_required_asset_spec(&spec);
+    AssetResult checked = validate_asset_path(committed_path, spec.spec);
+    if (!checked.ok) return fail(checked.error);
+    if (!member) {
+        *bytes = std::move(checked.bytes);
+        if (error) error->clear();
+        return true;
+    }
+    if (!member->name || !*member->name || !member->sha1 || !valid_sha1(member->sha1) ||
+        !member->size || member->size > 32u * 1024u * 1024u)
+        return fail("Invalid required ZIP member declaration");
+    std::vector<recomp::mods::ZipEntry> entries;
+    if (!recomp::mods::parse_zip(checked.bytes, entries, error)) return false;
+    const auto entry = std::find_if(entries.begin(), entries.end(), [&](const auto& item) {
+        return !item.directory && item.name == member->name;
+    });
+    if (entry == entries.end() || entry->size != member->size ||
+        std::count_if(entries.begin(), entries.end(), [&](const auto& item) {
+            return item.name == member->name;
+        }) != 1) return fail("The archive does not contain the exact required member");
+    std::error_code ec;
+    fs::create_directories(runtime.state_root, ec);
+    if (ec) return fail("Cannot create the mod input workspace: " + ec.message());
+    fs::path staging;
+    const auto nonce = std::chrono::high_resolution_clock::now().time_since_epoch().count();
+    for (unsigned attempt = 0; attempt < 16; ++attempt) {
+        auto candidate = runtime.state_root / (".asset-read-" + std::to_string(nonce) + "-" + std::to_string(attempt));
+        if (fs::create_directory(candidate, ec)) { staging = std::move(candidate); break; }
+        if (ec) return fail("Cannot create the mod input workspace: " + ec.message());
+    }
+    if (staging.empty()) return fail("Cannot reserve the mod input workspace");
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() { std::error_code ignored; fs::remove_all(path, ignored); }
+    } cleanup{staging};
+    // Entries are unchanged parser results; only the requested member is extracted.
+    if (!recomp::mods::extract_zip(checked.bytes, {*entry}, staging, error)) return false;
+    std::vector<std::uint8_t> decoded;
+    if (!read_file(staging / fs::u8path(member->name), decoded, error)) return false;
+    if (decoded.size() != member->size || gba::sha1(decoded.data(), decoded.size()).hex() != member->sha1)
+        return fail("The extracted mod input does not match its supported identity");
+    *bytes = std::move(decoded);
+    if (error) error->clear();
+    return true;
+}
+
 }  // namespace gbarecomp
 
 extern "C" int gba_mod_register_activation_plugin(

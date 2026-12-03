@@ -63,6 +63,10 @@ struct ExtendedViewFrameInfo {
 // constants from GbaBios, empty ROM hash that forces the user to
 // provide --config or --rom-sha1).
 struct RunOptions {
+    // Title data: false while this title needs firmware services outside the
+    // native catalog. HLE remains selected; a supplied image services the gaps.
+    bool bios_free_supported = false;
+    bool cartridge_gyro = false;
     // Optional adapter installed by games that link gbarecomp_netplay.
     std::shared_ptr<GbaNetplayLaunch> netplay;
     const char*   builtin_game_name = nullptr;
@@ -151,6 +155,11 @@ struct RunOptions {
     // When true the player may freely reshape a window while SDL keeps the
     // native game image aspect-correct with letter/pillar boxing.
     bool freely_resizable_window = false;
+
+    // Presentation/audio requirements declared by the title, without modifying
+    // process environment shared with other launches.
+    bool present_in_place = true;
+    bool direct_audio = false;
 
     // Player-facing diagnostics. The counter reports actual presents per
     // second in the native window title; games may ship it enabled while
@@ -376,6 +385,8 @@ struct RunOptions {
     const char* const*   launcher_aspect_labels = nullptr;
     const std::uint16_t* launcher_aspect_view_widths = nullptr;
     int                  launcher_num_aspects = 0;
+    // Initial vocabulary index only; a saved player choice always wins.
+    int                  launcher_default_aspect_index = 0;
     // Box-art image path relative to the assets dir staged next to the exe;
     // null => the launcher's default "assets/img/boxart.tga". Multi-variant
     // repos stage one file per variant (e.g. "assets/img/boxart_firered.tga").
@@ -391,6 +402,6 @@ int run_game(int argc, char** argv, const RunOptions& opts = {});
 
 // The launcher uses this to decide whether an empty BIOS selection can Play.
 bool has_recompiled_bios();
-bool requires_bios_image();
+bool requires_bios_image(const RunOptions* options = nullptr);
 
 }  // namespace gbarecomp
