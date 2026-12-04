@@ -1,4 +1,5 @@
 #include "gba_ppu.h"
+#include "gpu_fixture.h"
 #include "foreign_presentation_internal.h"
 #include "snapshot.h"
 #include "view_config.h"
@@ -58,7 +59,7 @@ struct Fixture {
     std::array<uint8_t, 0x400> oam{};
     std::array<uint8_t, 0x400> pal{};
     std::array<uint8_t, gba::GbaPpu::kFramebufferBytes> rgb{};
-    gba::GbaPpu ppu;
+    test_gpu::Ppu ppu;
 };
 
 void set_bg2_identity(Fixture& f) {
@@ -257,12 +258,23 @@ void test_authored_portrait_geometry_and_composition() {
     }
     gbarecomp::debug::SnapshotWriter writer;
     f.ppu.serialize(writer);
-    gba::GbaPpu loaded;
+    test_gpu::Ppu loaded;
     gbarecomp::debug::SnapshotReader reader(writer.buffer().data(), writer.size());
     loaded.deserialize(reader);
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    if (!reader.ok() || reader.remaining() || loaded.has_latched_framebuffer() || loaded.native_draw_frame()) {
+        std::fprintf(stderr, "portrait snapshot retained GPU presentation\n"); std::exit(1);
+    }
+    std::array<uint8_t,gba::GbaPpu::kFramebufferBytes> rebuilt{};
+    loaded.render(rebuilt.data(),dispcnt,f.io.data(),f.vram.data(),f.oam.data(),f.pal.data());
+    if (std::memcmp(rebuilt.data(),f.rgb.data(),f.rgb.size())) {
+        std::fprintf(stderr, "portrait snapshot reconstruction changed native pixels\n"); std::exit(1);
+    }
+#else
     if (!reader.ok() || reader.remaining() || std::memcmp(loaded.latched_framebuffer(), f.rgb.data(), f.rgb.size())) {
         std::fprintf(stderr, "portrait savestate did not preserve native payload\n"); std::exit(1);
     }
+#endif
     gba::g_ws_pillarbox = 1;
     f.ppu.render(image.data(), dispcnt, f.io.data(), f.vram.data(), f.oam.data(), f.pal.data());
     expect_pixel(image.data(), 0, 0, 0, "portrait native-scene fallback top");
@@ -306,7 +318,7 @@ void test_authored_ui_xy_uses_source_window_and_effects() {
 }
 
 void test_extended_view_geometry_and_clamp() {
-    gba::GbaPpu ppu;
+    test_gpu::Ppu ppu;
     ppu.set_view_margins(24, 24, 0, 0);
     if (ppu.render_width() != 288 || ppu.render_height() != 160 ||
         ppu.view_extra_left() != 24 || ppu.view_extra_right() != 24) {
@@ -592,9 +604,50 @@ void test_extended_view_snapshot_latch_policy() {
     constexpr std::size_t kSnapshotBytes =
         kPpuHeaderBytes + gba::GbaPpu::kFramebufferBytes;
 
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    const auto check=[](bool pass,const char* why) {
+        if (!pass) { std::fprintf(stderr,"%s\n",why); std::exit(1); }
+    };
+    for (unsigned width : {240u,480u}) {
+        Fixture f;
+        const unsigned left=(width-240u)/2u;
+        f.ppu.set_view_margins(left,left,0,0);
+        set_bg2_identity(f); disable_all_objects(f);
+        for (unsigned pixel=0;pixel<240u*160u;++pixel)
+            store16(f.vram.data()+pixel*2u,0x001Fu);
+        f.ppu.latch_framebuffer(0x0403,f.io.data(),f.vram.data(),f.oam.data(),f.pal.data());
+        check(f.ppu.has_latched_framebuffer(),"GPU snapshot fixture has no complete frame");
+        const auto reads=f.ppu.native_pixel_reads();
+        gbarecomp::debug::SnapshotWriter before;
+        f.ppu.serialize(before);
+        check(f.ppu.native_pixel_reads()==reads,"serialization requested GPU pixels");
+        expect_pixel(f.ppu.latched_framebuffer()+left*3u,255,0,0,"snapshot fixture native center");
+        const auto observed_reads=f.ppu.native_pixel_reads();
+        gbarecomp::debug::SnapshotWriter observed;
+        f.ppu.serialize(observed);
+        check(before.buffer()==observed.buffer() && f.ppu.native_pixel_reads()==observed_reads,
+              "GPU observation changed serialized guest state");
+        check(before.size()==kSnapshotBytes && before.buffer()[kPpuHeaderBytes-1u]==0,
+              "native snapshot presentation header changed");
+        check(std::all_of(before.buffer().begin()+kPpuHeaderBytes,before.buffer().end(),
+                          [](uint8_t byte){return byte==0;}),
+              "native snapshot retained RGB presentation bytes");
+
+        test_gpu::Ppu loaded;
+        loaded.set_view_margins(left,left,0,0);
+        gbarecomp::debug::SnapshotReader reader(before.buffer().data(),before.size());
+        loaded.deserialize(reader);
+        check(reader.ok() && reader.remaining()==0 && !loaded.has_latched_framebuffer() &&
+              !loaded.native_draw_frame() && loaded.native_pixel_reads()==0 && loaded.render_width()==width,
+              "native snapshot load retained presentation or changed view policy");
+        loaded.latch_framebuffer(0x0403,f.io.data(),f.vram.data(),f.oam.data(),f.pal.data());
+        check(loaded.has_latched_framebuffer(),"native snapshot image did not regenerate");
+        expect_pixel(loaded.latched_framebuffer()+left*3u,255,0,0,"snapshot reconstructed native center");
+    }
+#else
     // Native serialization remains the historical fixed header followed by the
     // contiguous 240x160 latch, byte for byte.
-    gba::GbaPpu native;
+    test_gpu::Ppu native;
     uint8_t* native_latch = const_cast<uint8_t*>(native.latched_framebuffer());
     for (std::size_t i = 0; i < gba::GbaPpu::kFramebufferBytes; ++i)
         native_latch[i] = static_cast<uint8_t>((i * 17u + 11u) & 0xFFu);
@@ -612,7 +665,7 @@ void test_extended_view_snapshot_latch_policy() {
 
     // A 480-wide latch must serialize the authentic center row-by-row, not the
     // first 240x160 bytes of its wider row-major allocation.
-    gba::GbaPpu wide;
+    test_gpu::Ppu wide;
     wide.set_view_margins(120, 120, 0, 0);
     uint8_t* wide_latch = const_cast<uint8_t*>(wide.latched_framebuffer());
     for (uint32_t y = 0; y < wide.render_height(); ++y) {
@@ -645,7 +698,7 @@ void test_extended_view_snapshot_latch_policy() {
 
     // Native loads retain the stored center latch. Wide loads consume the same
     // fixed payload but invalidate it because no serialized margin pixels exist.
-    gba::GbaPpu native_loaded;
+    test_gpu::Ppu native_loaded;
     gba::g_ws_pillarbox = 0;
     gba::g_ws_pillarbox_left = 7;
     gba::g_ws_pillarbox_right = 9;
@@ -665,7 +718,7 @@ void test_extended_view_snapshot_latch_policy() {
         std::exit(1);
     }
 
-    gba::GbaPpu wide_loaded;
+    test_gpu::Ppu wide_loaded;
     wide_loaded.set_view_margins(120, 120, 0, 0);
     gba::g_ws_authored_margin_layers = 0;
     gba::g_ws_pillarbox = 0;
@@ -685,7 +738,7 @@ void test_extended_view_snapshot_latch_policy() {
     // A self-sufficient game provider can explicitly authorize immediate
     // margin reconstruction from restored guest state. This must not weaken
     // the established default used by MMZ and the generic sidecar above.
-    gba::GbaPpu authored_loaded;
+    test_gpu::Ppu authored_loaded;
     authored_loaded.set_view_margins(120, 120, 0, 0);
     gba::g_ws_authored_margin_layers = 1;
     gba::g_ws_pillarbox = 0;
@@ -699,6 +752,7 @@ void test_extended_view_snapshot_latch_policy() {
         std::exit(1);
     }
     gba::g_ws_authored_margin_layers = 0;
+#endif
 }
 
 void test_extended_view_obj_x_is_explicitly_opt_in() {

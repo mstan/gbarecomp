@@ -1,4 +1,5 @@
 #include "gba_ppu.h"
+#include "gpu_fixture.h"
 #include "gba_ui_layers.h"
 #include <algorithm>
 #include <array>
@@ -22,7 +23,7 @@ int main() {
     std::array<unsigned char, 0x400> io{}, palette{}, oam{};
     std::vector<unsigned char> vram(0x18000), reference_ui(pixels * 3), reference_world(pixels * 3);
     std::vector<unsigned char> ui(pixels * 3), world(pixels * 3), opacity(pixels);
-    auto reference = std::make_unique<gba::GbaPpu>();
+    auto reference = std::make_unique<test_gpu::Ppu>();
     const std::array<gba::GbaUiLayerJob::Rect, 3> clipped{{{-7, -3, 93, 72}, {50, 40, 114, 93}, {197, 101, 43, 59}}};
     const std::array<gba::GbaUiLayerJob::Rect, 1> full{{{0, 0, 240, 160}}};
     for (unsigned scene = 0; scene < 96; ++scene) {

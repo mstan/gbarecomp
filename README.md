@@ -313,6 +313,20 @@ cmake --build build
 ctest --test-dir build
 ```
 
+The standalone suite registers shared-provider tests, but their targets are
+excluded from the default build. In particular, 28 provider cases report
+`Not Run` unless their executables have been built explicitly; this does not
+mean those cases passed or were deliberately skipped. The two mod-package
+Python fixtures also need their existing helper programs:
+
+```sh
+cmake --build build --target rmod_test rmod_qualified_api_test
+```
+
+Pixel tests use the native GPU renderer in a hidden SDL window. On Windows,
+the web packaging fixture needs MSYS2, Git or Cygwin's `bash` and `cygpath` on
+`PATH`; it does not use Windows' WSL launcher.
+
 Fresh HLE builds require native GPU graphics. Unsupported GPU startup,
 frame rendering or readback fails clearly instead of selecting a software
 renderer. The named `GBARECOMP_EXECUTION_PROFILE=lle` build retains the

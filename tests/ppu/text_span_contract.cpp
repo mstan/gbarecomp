@@ -2,6 +2,7 @@
 // against a frozen reference PPU; identical line hashes cover live byte edits,
 // text map sizes, flips, scroll seams, window/effect routing and providers.
 #include "gba_ppu.h"
+#include "gpu_fixture.h"
 #include "sha1.h"
 #include <array>
 #include <cstdio>
@@ -30,7 +31,7 @@ int main() {
     // Hide OBJ: this fixture isolates text row preparation from sprite rules.
     for(unsigned n=0;n<128;++n) put16(oam.data()+n*8,0x200);
     for(unsigned width : {240u,288u,576u,896u}) {
-        gba::GbaPpu ppu;
+        test_gpu::Ppu ppu;
         ppu.set_view_margins((width-240)/2,(width-240)/2,0,0);
         std::vector<uint8_t> image(width*160*3);
         for(unsigned providers=0;providers<4;++providers) {
