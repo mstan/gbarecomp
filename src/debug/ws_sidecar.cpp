@@ -8,6 +8,8 @@
 
 #include "runtime_arm.h"            // g_cpu, g_runtime_fn_entry_hook
 #include "runtime_bus_bridge.h"     // gbarecomp::active_bus()
+#include "runtime_stats.h"
+#include "self_heal.h"
 #include "gba_bus.h"                // GbaBus raw region pointers, io()
 #include "gba_io.h"                 // GbaIo::raw()
 #include "gba_ppu.h"                // gba::g_ws_tilemap_provider
@@ -15,6 +17,24 @@
 namespace gbarecomp {
 
 namespace {
+
+// Synthetic margin draws contribute no guest execution or service coverage.
+// Restore audit storage even when the synthetic scope exits exceptionally.
+struct DiscardSyntheticAudit {
+    gba::GbaBus& bus;
+    uint64_t compiled = g_runtime_compiled_guest_instructions;
+    uint64_t interpreted = self_heal_interpreted_insns();
+    GbaStageCounters stages = g_gba_stage;
+    gba::Mp2kNativeAudit sound;
+    explicit DiscardSyntheticAudit(gba::GbaBus& active)
+        : bus(active), sound(active.mp2k_native_audit()) {}
+    ~DiscardSyntheticAudit() {
+        g_runtime_compiled_guest_instructions = compiled;
+        self_heal_restore_interpreted_insns(interpreted);
+        g_gba_stage = stages;
+        bus.mp2k_native_audit() = sound;
+    }
+};
 
 // ── extended cache geometry ──────────────────────────────────────────
 // 64 tiles wide (512 px) is plenty for the central 256 px + widescreen margins
@@ -374,6 +394,7 @@ void ws_sidecar_active_fill() {
     // this is safe to call every frame during live play.
     const unsigned saved_shadow = g_runtime_shadow_tick;
     const unsigned long long saved_shadow_cyc = g_runtime_shadow_cycles;
+    const DiscardSyntheticAudit discard_audit(*bus);
     g_runtime_shadow_tick = 1u;
     // Preserve the VRAM scratch the synthetic draws overwrite (so VRAM stays
     // byte-identical to a non-sidecar run). Each draw touches offsets 0,1,0x20,

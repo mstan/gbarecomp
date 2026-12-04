@@ -104,12 +104,25 @@ provider, such as the existing hidden window/observer path. Logs report GPU
 presentations, readbacks and failures. Guest ARM interpreter fallback and its
 counters are independent of graphics and remain available.
 
-The producer derives supported native sound-driver bindings from original
-cartridge code and declared relocations. The shared SDK adapter handles the
-supported mono and stereo PCM families. Changed/unknown code, unsupported
+The producer derives native MP2K PCM-mixer bindings from original cartridge
+code and declared relocations. The adapter replaces the supported mono and
+stereo SoundMainRAM mixing operations. Sequencing, PSG control and other
+sound-driver work are outside this replacement. Changed/unknown code, unsupported
 channel formats and unsafe device windows remain explicitly counted guest
 coverage, never reported as successful native synthesis. Per-machine exit
 reports distinguish native calls and each guest reason.
+
+The `[GBA-NATIVE-SHARE]` exit line reports compiled versus interpreted guest
+instructions only when every executable generated domain declares instruction
+accounting. Missing metadata or an empty denominator produces `n/a`. Native HLE
+operations do not invent a guest-instruction equivalent. Host-only shadow runs
+are excluded, and the counters are independent of debug rings and saved state.
+Counts include all simulated machines and rollback re-runs, rather than unique
+game instructions. Straight-line runs charge once; yields and guarded exits
+refund their unexecuted suffix. Safe-point adapters also refund on exceptions.
+MP2K PCM entry-call coverage is named separately and describes the current
+machines' audit epochs. It is not a measure of all sound work; the latter is
+reported as unmeasured until both paths have a comparable work denominator.
 
 During engine integration, `--engine` and `--ui` explicitly select preview
 checkouts. Final title pins must name merged default-branch commits.

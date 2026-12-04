@@ -41,6 +41,8 @@ extern uint32_t g_cpsr_at_first_tick;
 
 extern uint32_t g_last_dispatch_target;
 extern bool     g_dispatch_called;
+// Optional real-interpreter fallback for authored guard tests; bus_reset clears it.
+extern void   (*g_dispatch_fallback)(uint32_t);
 extern uint32_t g_last_swi_imm;
 extern bool     g_swi_called;
 // Set by codegen_test_fellthrough(), which each generated tc_<idx> calls

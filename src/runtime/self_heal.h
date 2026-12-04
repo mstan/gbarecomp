@@ -38,6 +38,8 @@ std::uint32_t self_heal_distinct_misses();
 // Total guest instructions interpreted this session, including explicit forced
 // execution and reference runs which do not create a dispatch miss.
 std::uint64_t self_heal_interpreted_insns();
+// Discard synthetic/shadow audit work without clearing real dispatch misses.
+void self_heal_restore_interpreted_insns(std::uint64_t count);
 
 // Emit the coverage-honesty banner to stdout and, if any misses occurred and
 // frag_path is non-null, write the reviewed proposal fragment to frag_path:

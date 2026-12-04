@@ -31,6 +31,8 @@ struct RuntimeNativeProgram {
     const RuntimeNativeImageDependencies* image_dependencies = nullptr;
     const gba::Mp2kNativeBinding* mp2k_bindings = nullptr;
     uint32_t mp2k_binding_count = 0;
+    // Old generated aggregate initializers remain unavailable by default.
+    bool guest_instruction_accounting = false;
 };
 
 // Null restores the executable's original cart and RAM-template tables.
@@ -42,3 +44,5 @@ extern "C" const RuntimeNativeImageDependencies* runtime_native_image_dependenci
 extern "C" void runtime_register_native_mp2k_bindings(
     const gba::Mp2kNativeBinding* bindings, uint32_t count);
 extern "C" const gba::Mp2kNativeBinding* runtime_native_mp2k_bindings(uint32_t* count);
+extern "C" void runtime_register_compiled_guest_instruction_accounting(
+    bool bios, bool available);

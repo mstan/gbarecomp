@@ -14,6 +14,7 @@ function(gbarecomp_target_netplay_identity target game_root generated_root)
     # Implementation selection is fixed by the build. Keep different choices
     # distinct until a shared simulation profile is separately qualified.
     string(APPEND identity "scanline=${GBARECOMP_SCANLINE_IMPLEMENTATION}\n")
+    string(APPEND identity "picture=${GBARECOMP_PICTURE_BACKEND}\n")
     string(APPEND identity "hd-sampler=${GBARECOMP_HD_SAMPLER_IMPLEMENTATION}\n")
     string(APPEND identity "memory=${GBARECOMP_MEMORY_IMPLEMENTATION}\n")
     string(APPEND identity "mp2k-mono=${GBARECOMP_MP2K_IMPLEMENTATION}\n")

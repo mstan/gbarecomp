@@ -330,14 +330,16 @@ function(gbarecomp_stage_mingw_runtime target_name)
     endforeach()
 endfunction()
 
+# The public forwarding headers select this engine's pinned core. Reused build
+# trees must select the same implementation after switching engine checkouts.
 set(ARM_RECOMP_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/arm-recomp-core" CACHE PATH
-    "ARM frontend source root")
+    "Pinned ARM frontend source root" FORCE)
 set(RECOMP_SHARED_CORE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/external/shared-cores" CACHE PATH
-    "Pinned shared service source root (override for coordinated integration builds)")
+    "Pinned shared service source root" FORCE)
 foreach(provider IN ITEMS mod persistence audio input diagnostics presentation)
     set(provider_root "${RECOMP_SHARED_CORE_ROOT}/recomp-${provider}-core")
     if(NOT EXISTS "${provider_root}/CMakeLists.txt")
-        message(FATAL_ERROR "Missing shared provider ${provider_root}; initialize recursive submodules or set RECOMP_SHARED_CORE_ROOT")
+        message(FATAL_ERROR "Missing shared provider ${provider_root}; initialize recursive submodules")
     endif()
     add_subdirectory("${provider_root}" "${CMAKE_CURRENT_BINARY_DIR}/shared-${provider}" EXCLUDE_FROM_ALL)
 endforeach()
@@ -474,6 +476,7 @@ add_library(gbarecomp_runtime STATIC
     src/runtime/multiplayer_session.cpp
     src/runtime/multiplayer_slice.cpp
     src/runtime/runtime.cpp
+    src/runtime/execution_coverage.cpp
     src/runtime/mp2k_runtime.cpp
     src/runtime/host_capture.cpp
     src/runtime/mod_rom_data.cpp

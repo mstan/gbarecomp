@@ -889,6 +889,102 @@ const uint8_t* ram_fixture_view(uint32_t address, uint32_t size) {
         return nullptr;
     return codegen_test::bus_data() + (address-base);
 }
+
+uint32_t initialized_fallback_steps = 0;
+bool initialized_fallback_ok = true;
+void interpret_initialized_fixture(uint32_t target) {
+    const auto base = codegen_test::bus_base();
+    FlatBus bus(codegen_test::bus_size(), base);
+    std::memcpy(bus.mem.data(), codegen_test::bus_data(), bus.mem.size());
+    armv4t::CPUState cpu{};
+    for (unsigned r=0;r<16;++r) cpu.R[r]=g_cpu.R[r];
+    cpu.cpsr=unpack_cpsr(g_cpu.cpsr);
+    cpu.thumb=(g_cpu.cpsr&CPSR_T_BIT)!=0;
+    cpu.R[15]=target&~1u;
+    const uint32_t return_pc=cpu.R[14]&~1u;
+    // The existing miss recorder calls this only for this authored three-op
+    // fixture. Count actual interpreter steps, rather than dispatch attempts.
+    for (unsigned i=0;i<3 && cpu.R[15]>=base && cpu.R[15]<base+6u;++i) {
+        if (!cpu.thumb) { initialized_fallback_ok=false; break; }
+        const auto ins=armv4t::ThumbDecoder::decode(bus.read16(cpu.R[15]),cpu.R[15]);
+        uint32_t cycles=0;
+        if (armv4t::Interpreter::step(cpu,bus,ins,&cycles)==
+            armv4t::Interpreter::Result::NotImplemented) {
+            initialized_fallback_ok=false;
+            break;
+        }
+        ++initialized_fallback_steps;
+        runtime_tick(cycles);
+    }
+    for (unsigned r=0;r<16;++r) g_cpu.R[r]=cpu.R[r];
+    g_cpu.cpsr=pack_cpsr(cpu.cpsr);
+    for (uint32_t at=0;at<bus.mem.size();at+=4u)
+        codegen_test::bus_write_u32_direct(base+at,bus.read32(base+at));
+    initialized_fallback_ok &= !bus.oob && initialized_fallback_steps==3u &&
+        cpu.R[15]==return_pc && runtime_call_should_return(return_pc)!=0;
+}
+
+bool run_native_ram_initializer_case() {
+    // Original authored bytes contain MOV r2,#1. The guarded initializer word
+    // replaces that with the exact MOV r2,#2 bytes of ram_mutation_fixture_1.
+    const uint8_t source[]={0x01,0x80,0x01,0x22,0x70,0x47};
+    constexpr const char* source_sha1="dd4a4c75414bb9751e165c64842e3dc9570c6894";
+    constexpr uint32_t base=0x03001002u; // also has a deliberately stale fixed entry
+    const RuntimeNativeRamEntry entry={0x10003u,0,0};
+    const auto previous_view=g_runtime_ram_code_view;
+    const auto previous_fallback=codegen_test::g_dispatch_fallback;
+    g_runtime_ram_code_view=ram_fixture_view;
+    bool ok=true;
+    for (bool wrong_expected : {false,true}) {
+        codegen_test::bus_reset(base,32);
+        gba::waits_reset(codegen_test::g_waits);
+        codegen_test::bus_write_u32_direct(base,0x22018001u);
+        codegen_test::bus_write_u32_direct(base+4u,0x4770u);
+        const RuntimeNativeRamInitializerWord patch={0,
+            wrong_expected ? 0x22018000u : 0x22018001u,0x22028001u};
+        RuntimeNativeRamTemplate t{};
+        t.size=sizeof(source); t.thumb=1; t.fn=ram_mutation_fixture_1;
+        t.source_image_size=sizeof(source); t.source_image_sha1=source_sha1;
+        t.initializer_words=&patch; t.initializer_word_count=1;
+        runtime_register_native_ram_templates(&t,1,&entry,1);
+        ok &= runtime_bind_native_ram_image(source,sizeof(source),source_sha1)==
+            (wrong_expected ? 0 : 1);
+        // Even the valid binding must require the patched live bytes.
+        ok &= runtime_has_static_entry(base,1)==0;
+        codegen_test::bus_write_u32_direct(base,0x22028001u);
+        ok &= (runtime_has_static_entry(base,1)!=0)==!wrong_expected;
+
+        std::memset(&g_cpu,0,sizeof(g_cpu));
+        g_cpu.cpsr=CPSR_T_BIT|0x1Fu;
+        g_cpu.R[0]=base+16u; g_cpu.R[1]=0xBEEFu; g_cpu.R[2]=0xFEu;
+        g_cpu.R[14]=0x08000101u; g_cpu.R[15]=base;
+        runtime_init(nullptr);
+        runtime_call_push_return(0x08000100u);
+        initialized_fallback_steps=0; initialized_fallback_ok=true;
+        codegen_test::g_dispatch_fallback=interpret_initialized_fixture;
+        const auto compiled_before=g_runtime_compiled_guest_instructions;
+        runtime_dispatch(base);
+        ok &= g_cpu.R[2]==2u && g_cpu.R[15]==0x08000100u &&
+            (codegen_test::bus_read_u32_direct(base+16u)&0xFFFFu)==0xBEEFu &&
+            !codegen_test::g_named_sink_called && !codegen_test::bus_oob_seen() &&
+            runtime_call_stack_depth()==0 && codegen_test::g_ticked_cycles>0;
+        if (wrong_expected) {
+            ok &= codegen_test::g_dispatch_called &&
+                codegen_test::g_last_dispatch_target==base &&
+                initialized_fallback_ok && initialized_fallback_steps==3u &&
+                g_runtime_compiled_guest_instructions==compiled_before;
+        } else {
+            ok &= !codegen_test::g_dispatch_called && initialized_fallback_steps==0 &&
+                g_runtime_compiled_guest_instructions-compiled_before==3u;
+        }
+    }
+    runtime_register_native_ram_templates(nullptr,0,nullptr,0);
+    g_runtime_ram_code_view=previous_view;
+    codegen_test::g_dispatch_fallback=previous_fallback;
+    if (!ok) std::printf("FAIL startup initializer binding / compiled RAM / counted fallback\n");
+    return ok;
+}
+
 bool run_native_ram_mutation_cases() {
     const uint8_t a[] = {0x01,0x80,0x01,0x22,0x70,0x47};
     const uint8_t b[] = {0x01,0x80,0x02,0x22,0x70,0x47};
@@ -1070,6 +1166,7 @@ int main() {
     if (!run_runtime_trace_gate_cases()) ++failures;
     if (!run_overlay_runtime_trace_gate_cases()) ++failures;
     if (!run_native_ram_matching_cases()) ++failures;
+    if (!run_native_ram_initializer_case()) ++failures;
     if (!run_native_ram_mutation_cases()) ++failures;
     if (!run_live_immediate_cases()) ++failures;
     if (!run_native_parameter_cases()) ++failures;

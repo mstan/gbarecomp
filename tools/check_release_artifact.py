@@ -2,8 +2,8 @@
 """Check final GBA binaries for original-image data and build-machine paths.
 
 Artifact inspection only: no build, runtime launch or historical release scan.
-Instruction masks come from the exact emitted instruction comments; original
-RAM guard bytes qualify only where that same generated body decoded them.
+Instruction masks describe decoded original-input positions only. They never
+prove how a matching physical occurrence in the final binary is used.
 """
 from __future__ import annotations
 
@@ -259,10 +259,13 @@ def path_hits(blob: bytes, paths: list[Path]) -> list[str]:
     return sorted(set(hits))
 
 
-INSTRUCTION = re.compile(r'^\s*/\* ([0-9A-F]{8})\s+[0-9a-f]{8} ([AT]) ')
+INSTRUCTION = re.compile(r'^\s*/\* ([0-9A-F]{8})\s+([0-9a-f]{8}) ([AT]) ')
 FUNCTION = re.compile(r'^void (\w+)\(void\) \{')
 COPY = re.compile(r'^/\* Byte-verified ROM copy from 0x([0-9A-F]{8}) \*/')
 GUARD = re.compile(r'^const uint8_t ram_bytes_(\d+)\[\] = \{([\d,u]*)\};$')
+IMMUTABLE_GUARD = re.compile(r'^/\* Immutable source guard (\d+): offset=0x([0-9A-F]{8}), '
+                             r'size=(\d+), image_sha1=([0-9a-f]{40}) \*/$')
+UNBOUND_GUARD = re.compile(r'^/\* Unbound source guard (\d+): size=(\d+) \*/$')
 TEMPLATE = re.compile(r'^(.*?)ram_aot_(\d+)(?:_cart)?$')
 OTHER_PATH = re.compile(rb'(?i)(?:[FG]:[\\/](?:Temp|Projects)[\\/]|C:[\\/]Users[\\/])[\x20-\x7e]{3,160}')
 OTHER_PATH16 = re.compile(rb'(?i)(?:[FG]\x00:\x00[\\/]\x00|C\x00:\x00[\\/]\x00U\x00s\x00e\x00r\x00s\x00[\\/]\x00)(?:[\x20-\x7e]\x00){3,160}')
@@ -286,9 +289,10 @@ def runs(data, marked):
 
 
 def instruction_evidence(build, generated, parts):
-    """Use emitted instruction sites, never function/dependency bounding ranges."""
+    """Describe decoded input sites; never grant an artifact-use exemption."""
     import tomllib
-    guards, covered, origins = {}, {}, {}
+    guards, immutable, covered, origins = {}, {}, {}, {}
+    unbound = set()
     copies = set()
     source_files = set()
     validated = set()
@@ -314,6 +318,24 @@ def instruction_evidence(build, generated, parts):
                     values = [int(value.removesuffix('u')) for value in match[2].split(',') if value]
                     guards[key] = bytes(values)
                     covered[key] = bytearray(len(values))
+                match = IMMUTABLE_GUARD.match(line.rstrip())
+                if match:
+                    key = (dispatch.parent, prefix, int(match[1]))
+                    offset, size = int(match[2], 16), int(match[3])
+                    if size == 0 or offset > len(parts[0]['data']) or size > len(parts[0]['data']) - offset:
+                        raise ValueError('Immutable RAM source guard exceeds the original image bounds')
+                    descriptor = dict(offset=offset, size=size, sha1=match[4])
+                    if key in immutable and immutable[key] != descriptor:
+                        raise ValueError('Conflicting immutable RAM source guard descriptors')
+                    immutable[key] = descriptor
+                    covered[key] = bytearray(size)
+                match = UNBOUND_GUARD.match(line.rstrip())
+                if match:
+                    key, size = (dispatch.parent, prefix, int(match[1])), int(match[2])
+                    if size == 0 or size > len(parts[0]['data']):
+                        raise ValueError('Unbound RAM source guard has invalid span size')
+                    unbound.add(key)
+                    covered[key] = bytearray(size)
     if 0 not in validated:
         raise ValueError('Generated corpus lacks a verified original-image identity; regenerate through the shared recipe')
     for source in source_files:
@@ -339,9 +361,16 @@ def instruction_evidence(build, generated, parts):
                     current = (shard.parent, template[1], int(template[2])) if template else None
                     canonical = None
                     if current is not None:
-                        if current not in guards:
-                            raise ValueError('Generated RAM body has no corresponding byte guard')
-                        if pending_source is not None:
+                        if current not in covered:
+                            raise ValueError('Generated RAM body has no corresponding source guard')
+                        if current in unbound:
+                            origins[current] = None
+                        elif current in immutable:
+                            source = 0x08000000 + immutable[current]['offset']
+                            if pending_source is not None and pending_source != source:
+                                raise ValueError('RAM source comment disagrees with immutable descriptor')
+                            origins[current] = source
+                        if pending_source is not None and current not in unbound:
                             origins[current] = pending_source
                         if current not in origins:
                             raise ValueError('Generated RAM body has no ROM source mapping')
@@ -349,27 +378,30 @@ def instruction_evidence(build, generated, parts):
                 match = INSTRUCTION.match(line)
                 if not match:
                     continue
-                pc, width = int(match[1], 16), 2 if match[2] == 'T' else 4
+                pc, width = int(match[1], 16), 2 if match[3] == 'T' else 4
+                opcode = int(match[2], 16).to_bytes(4, 'little')[:width]
                 sites += 1
                 if current is not None:
                     if canonical is None:
                         canonical = pc
                     offset = pc - canonical
-                    raw = guards[current]
-                    if offset < 0 or offset + width > len(raw):
-                        raise ValueError('Generated RAM instruction exceeds its byte guard')
+                    if offset < 0 or offset + width > len(covered[current]):
+                        raise ValueError('Generated RAM instruction exceeds its source guard')
                     covered[current][offset:offset + width] = b'\x01' * width
-                    # Only actual original bytes gain original-image positions.
-                    # Initialized/prefixed variants contribute their own exact
-                    # compiled guard bytes below, never a blanket ROM allowance.
+                    # Prepared/prefixed images can differ from the original.
+                    # Only matching decoded opcodes describe original-input
+                    # positions; source descriptors do not whitelist payloads.
+                    if origins[current] is None:
+                        continue  # Explicitly untrusted: no original-input annotation.
                     origin = origins[current] - 0x08000000 + offset
                     image = parts[0]['data']
-                    if 0 <= origin <= len(image) - width and image[origin:origin + width] == raw[offset:offset + width]:
+                    if 0 <= origin <= len(image) - width and image[origin:origin + width] == opcode:
                         parts[0]['code'][origin:origin + width] = b'\x01' * width
                 elif bios_corpus and len(parts) > 1 and pc + width <= len(parts[1]['data']):
                     if 1 not in validated:
                         raise ValueError('BIOS instruction evidence lacks its generated input identity')
-                    parts[1]['code'][pc:pc + width] = b'\x01' * width
+                    if parts[1]['data'][pc:pc + width] == opcode:
+                        parts[1]['code'][pc:pc + width] = b'\x01' * width
                 elif original_corpus:
                     sources = {source + pc - address for address, source, size in copies
                                if address <= pc and pc + width <= address + size}
@@ -377,75 +409,94 @@ def instruction_evidence(build, generated, parts):
                         continue  # Ambiguous copies are explained by their exact RAM views.
                     source = next(iter(sources)) if sources else pc
                     offset = source - 0x08000000
-                    if 0 <= offset <= len(parts[0]['data']) - width:
+                    if (0 <= offset <= len(parts[0]['data']) - width and
+                            parts[0]['data'][offset:offset + width] == opcode):
                         parts[0]['code'][offset:offset + width] = b'\x01' * width
     if not sites:
-        raise ValueError('No emitted instruction evidence found; refusing a content exemption')
-    content = set()
-    def add(run):
-        content.update(run[index:index + WINDOW] for index in range(len(run) - WINDOW + 1))
-    for part in parts:
-        for run in runs(part['data'], part['code']):
-            add(run)
-    pad = bytes(WINDOW - 1)
-    for key, raw in guards.items():
+        raise ValueError('No emitted instruction provenance found')
+    for key in covered:
         if not any(covered[key]):
-            raise ValueError('Generated RAM guard has no translated instruction evidence')
-        for run in runs(raw, covered[key]):
-            add(pad + run + pad)
-    return content, sites
+            raise ValueError('Generated RAM guard has no decoded instruction provenance')
+    # Retain the old return slot for callers, but never construct a byte-value
+    # whitelist: decoded input bytes do not prove the use of a binary copy.
+    return set(), sites
 
 
 def classify_binary(blob, parts, content, fingerprints, source_ranges=()):
-    """NES classification with a compact candidate index; all matches verified.
+    """Report every unproved physical match, with input provenance separate.
 
     Hashes only select candidates. Exact original bytes and validated PE slots
-    decide every finding, so fingerprint collisions grant no exemption.
+    decide every finding, so fingerprint collisions grant no exemption. The
+    legacy ``content`` argument is ignored: it is not artifact-use evidence.
+    Consecutive window starts merge only under the same binary/input mapping;
+    each merged row therefore preserves every physical start and its origin.
     """
+    del content
     relocated = pe_relocation_bytes(blob)
-    seen = set()
-    explained = [bytearray(len(part['data'])) for part in parts]
-    bad = [bytearray(len(part['data'])) for part in parts]
+    positions_cache = {}
+    matched = [bytearray(len(part['data'])) for part in parts]
+    occurrences = [[] for _ in parts]
+    last_mapping = [{} for _ in parts]
     for at in range(len(blob) - WINDOW + 1):
         window = blob[at:at + WINDOW]
-        if hash(window) not in fingerprints or window in seen:
+        if hash(window) not in fingerprints:
             continue
         if independent_source_window(at, source_ranges):
-            # Do not add this window to seen: identical bytes outside a proved
-            # source-table occurrence still require ordinary classification.
+            # Proof belongs to this exact binary location. A second copy must
+            # receive its own classification, even when the bytes are equal.
             continue
         if any(index in relocated for index in range(at, at + WINDOW)):
-            continue  # Another occurrence outside pointer slots must still count.
-        if trivial(window):
-            seen.add(window)
-            continue
-        positions = []
-        for number, part in enumerate(parts):
-            offset = part['data'].find(window)
-            while offset >= 0:
-                positions.append((number, offset))
-                offset = part['data'].find(window, offset + 1)
-        if not positions:
-            continue
-        seen.add(window)
+            continue  # Pointer proof never exempts another physical copy.
+        if window not in positions_cache:
+            positions = []
+            if not trivial(window):
+                for number, part in enumerate(parts):
+                    offset = part['data'].find(window)
+                    while offset >= 0:
+                        positions.append((number, offset))
+                        offset = part['data'].find(window, offset + 1)
+            # Cache only value-derived facts. Never cache a location-dependent
+            # source/pointer exemption or omit later physical occurrences.
+            positions_cache[window] = positions
+        positions = positions_cache[window]
         for number, offset in positions:
-            code = parts[number]['code']
-            if window in content or (WINDOW - sum(code[offset:offset + WINDOW])) * 2 < WINDOW:
-                for index in range(offset, offset + WINDOW):
-                    if code[index] or window in content:
-                        explained[number][index] = 1
+            matched[number][offset:offset + WINDOW] = b'\x01' * WINDOW
+            mapping = offset - at
+            previous = last_mapping[number].get(mapping)
+            if previous is not None and at == previous['binary_offset'] + previous['matched_windows']:
+                previous['matched_windows'] += 1
+                previous['bytes'] += 1
             else:
-                for index in range(offset, offset + WINDOW):
-                    if not code[index]:
-                        bad[number][index] = 1
+                occurrence = dict(binary_offset=at, input_offset=offset,
+                                  bytes=WINDOW, matched_windows=1)
+                occurrences[number].append(occurrence)
+                last_mapping[number][mapping] = occurrence
     report = []
-    for part, good, wrong in zip(parts, explained, bad):
-        findings = bytearray(value and not good[index] for index, value in enumerate(wrong))
+    for part, findings, physical in zip(parts, matched, occurrences):
+        for occurrence in physical:
+            start, size = occurrence['input_offset'], occurrence['bytes']
+            occurrence.update(decoded_input_bytes=sum(part['code'][start:start + size]),
+                classification='original-image match without source-proven artifact use',
+                runtime_use='unknown; decoded input is not proof of binary use')
+        physical.sort(key=lambda occurrence: (occurrence['binary_offset'], occurrence['input_offset']))
+        # Count unique physical bytes without allocating another binary-sized
+        # bitmap. Different input origins may describe the same binary range.
+        binary_bytes, end = 0, 0
+        for occurrence in physical:
+            start, stop = occurrence['binary_offset'], occurrence['binary_offset'] + occurrence['bytes']
+            binary_bytes += max(0, stop - max(start, end))
+            end = max(end, stop)
+        decoded = sum(bool(value) and bool(part['code'][index])
+                      for index, value in enumerate(findings))
         report.append(dict(input=part['name'], sha1=part['sha1'], bytes=len(part['data']),
-            code_positions=sum(part['code']), code_bytes_found=sum(good), data_bytes_found=sum(findings),
+            code_positions=sum(part['code']), code_bytes_found=decoded,
+            code_evidence='decoded original-input positions only; no artifact-use exemption',
+            data_bytes_found=sum(findings), binary_bytes_found=binary_bytes,
+            binary_occurrences=physical,
             first_data_offsets=list(islice((index for index, value in enumerate(findings) if value), 16)),
             unexplained_runs=[dict(offset=start, bytes=end-start,
-                classification='original bytes without translated-instruction evidence',
+                decoded_input_bytes=sum(part['code'][start:end]),
+                classification='original-image match without source-proven artifact use',
                 runtime_use='not established by static artifact inspection')
                 for start, end in marked_runs(findings)]))
     return report

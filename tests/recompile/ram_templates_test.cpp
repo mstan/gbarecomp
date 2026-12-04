@@ -44,6 +44,13 @@ static bool initialized_instruction_slots(unsigned fault) {
         uint32_t raw=0;
         for (unsigned b=0;b<4;++b) raw |= uint32_t(t.bytes[offset+b])<<(8u*b);
         if (raw!=0xE48281E0u) continue;
+        if (t.initializer_words.size()!=1u ||
+            t.initializer_words[0].offset!=offset ||
+            t.initializer_words[0].expected!=0x12345678u ||
+            t.initializer_words[0].replacement!=0xE48281E0u) {
+            std::fprintf(stderr,"Initialized template lost its guarded patch metadata\n");
+            return false;
+        }
         const auto body=gbarecomp::emit_function_body_str(t.function,t.bytes.data(),
             t.bytes.size(),t.function.source_addr,{},nullptr,nullptr,true);
         initialized=body.find("bus_write_u32")!=std::string::npos;
@@ -53,7 +60,8 @@ static bool initialized_instruction_slots(unsigned fault) {
         for (const auto& fn : finder.functions())
             std::fprintf(stderr,"body %08x source %08x end %08x\n",fn.addr,fn.source_addr,fn.end_addr);
     }
-    return initialized==(fault==0);
+    return initialized==(fault==0) && image[0x204]==0x78u &&
+        image[0x205]==0x56u && image[0x206]==0x34u && image[0x207]==0x12u;
 }
 
 int main() {

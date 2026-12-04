@@ -25,6 +25,7 @@ extern const GbaOverlayCallbacks* g_ovl;
 // code reads/writes g_cpu.R[...] / g_cpu.cpsr exactly as in the static build.
 #define g_cpu (*g_ovl->cpu)
 #define g_runtime_insn_trace (*g_ovl->runtime_insn_trace)
+#define g_runtime_compiled_guest_instructions (*g_ovl->runtime_compiled_guest_instructions)
 #define g_runtime_cycles (*g_ovl->runtime_cycles)
 #define g_runtime_break_pc (*g_ovl->runtime_break_pc)
 #define g_runtime_resume_pc (*g_ovl->runtime_resume_pc)
@@ -82,6 +83,15 @@ static inline void runtime_call_cancel_return(uint32_t pc) { g_ovl->runtime_call
 // ── Timing / scheduling ──
 static inline void runtime_tick(uint32_t c) { g_ovl->runtime_tick(c); }
 static inline int  runtime_should_yield(void) { return g_ovl->runtime_should_yield(); }
+static inline int runtime_instruction_run_should_yield(uint64_t* count, uint32_t n) {
+    return g_ovl->runtime_instruction_run_should_yield(count, n);
+}
+static inline int runtime_instruction_run_block_boundary(uint32_t cycles, uint64_t* count, uint32_t n) {
+    return g_ovl->runtime_instruction_run_block_boundary(cycles, count, n);
+}
+static inline void runtime_instruction_run_tick(uint32_t cycles, uint64_t* count, uint32_t n) {
+    g_ovl->runtime_instruction_run_tick(cycles, count, n);
+}
 static inline void runtime_idle_backedge(uint32_t pc) { g_ovl->runtime_idle_backedge(pc); }
 static inline uint32_t runtime_mem_cycles(uint32_t a, uint32_t w, uint32_t s) { return g_ovl->runtime_mem_cycles(a, w, s); }
 static inline uint32_t runtime_mul_cycles(uint32_t rs, uint32_t sv, uint32_t ex) { return g_ovl->runtime_mul_cycles(rs, sv, ex); }

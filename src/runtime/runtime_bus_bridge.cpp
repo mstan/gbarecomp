@@ -1490,6 +1490,7 @@ void runtime_session_private_memory_end(RuntimeNativeRegion& region) {
         bus->set_bios_access_enabled(false);
         bus->note_pc(region.last_read_pc, (g_cpu.cpsr & CPSR_T_BIT) != 0);
     }
+    g_runtime_compiled_guest_instructions += region.instructions;
     region.owner_bus = nullptr;
     g_session_instruction_started = true;
     g_session_slice_stopped = true;
@@ -1541,6 +1542,25 @@ struct NativeRegionReport {
 } g_native_region_report;
 }
 #endif
+
+extern "C" int runtime_instruction_run_should_yield(uint64_t* counter,
+                                                    uint32_t remaining) {
+    try { return runtime_should_yield() ? 1 : 0; }
+    catch (...) { *counter -= remaining; throw; }
+}
+
+extern "C" int runtime_instruction_run_block_boundary(uint32_t pending_cycles,
+                                                       uint64_t* counter,
+                                                       uint32_t remaining) {
+    try { return runtime_block_boundary(pending_cycles) ? 1 : 0; }
+    catch (...) { *counter -= remaining; throw; }
+}
+
+extern "C" void runtime_instruction_run_tick(uint32_t cycles, uint64_t* counter,
+                                             uint32_t remaining_after) {
+    try { runtime_tick(cycles); }
+    catch (...) { *counter -= remaining_after; throw; }
+}
 
 extern "C" uint64_t runtime_native_region_instruction_count() {
 #if defined(GBARECOMP_NATIVE_REGIONS)
@@ -1613,6 +1633,7 @@ extern "C" void runtime_native_region_end(RuntimeNativeRegion* region) {
         bus->note_pc(region->last_read_pc,(g_cpu.cpsr&CPSR_T_BIT)!=0);
     }
     const uint32_t instructions=region->instructions;
+    g_runtime_compiled_guest_instructions += instructions;
 #if defined(GBARECOMP_NATIVE_REGIONS)
     g_native_region_instructions+=instructions;
 #endif

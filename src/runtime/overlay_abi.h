@@ -24,7 +24,7 @@
 extern "C" {
 #endif
 
-#define GBA_OVERLAY_ABI_VERSION 7u
+#define GBA_OVERLAY_ABI_VERSION 9u
 
 typedef struct GbaOverlayCallbacks {
     uint32_t abi_version;  // must equal GBA_OVERLAY_ABI_VERSION
@@ -116,6 +116,12 @@ typedef struct GbaOverlayCallbacks {
     // base anchors the native RAM-copy guards. Both are shared in place.
     uint32_t* runtime_resume_pc;
     uint32_t* runtime_native_ram_base;
+    // ABI v8: shared host audit storage; never copy it into guest state.
+    uint64_t* runtime_compiled_guest_instructions;
+    // ABI v9: exception-safe run boundaries, also callable by plain C overlays.
+    int (*runtime_instruction_run_should_yield)(uint64_t*, uint32_t);
+    int (*runtime_instruction_run_block_boundary)(uint32_t, uint64_t*, uint32_t);
+    void (*runtime_instruction_run_tick)(uint32_t, uint64_t*, uint32_t);
 } GbaOverlayCallbacks;
 
 // Exported by every overlay DLL:
