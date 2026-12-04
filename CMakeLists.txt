@@ -335,11 +335,11 @@ endfunction()
 set(ARM_RECOMP_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/arm-recomp-core" CACHE PATH
     "Pinned ARM frontend source root" FORCE)
 set(RECOMP_SHARED_CORE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/external/shared-cores" CACHE PATH
-    "Pinned shared service source root (override for coordinated integration builds)")
+    "Pinned shared service source root" FORCE)
 foreach(provider IN ITEMS mod persistence audio input diagnostics presentation)
     set(provider_root "${RECOMP_SHARED_CORE_ROOT}/recomp-${provider}-core")
     if(NOT EXISTS "${provider_root}/CMakeLists.txt")
-        message(FATAL_ERROR "Missing shared provider ${provider_root}; initialize recursive submodules or set RECOMP_SHARED_CORE_ROOT")
+        message(FATAL_ERROR "Missing shared provider ${provider_root}; initialize recursive submodules")
     endif()
     add_subdirectory("${provider_root}" "${CMAKE_CURRENT_BINARY_DIR}/shared-${provider}" EXCLUDE_FROM_ALL)
 endforeach()

@@ -70,6 +70,7 @@ void bus_reset(uint32_t base, uint32_t size) {
     g_mem_oob_seen = false;
     g_last_dispatch_target = 0;
     g_dispatch_called = false;
+    g_dispatch_fallback = nullptr;
     g_last_swi_imm = 0;
     g_swi_called = false;
     g_fellthrough = false;
@@ -120,6 +121,7 @@ uint32_t g_cpsr_at_first_tick   = UINT32_MAX;
 // Dispatch / SWI recorders.
 uint32_t g_last_dispatch_target = 0;
 bool     g_dispatch_called      = false;
+void   (*g_dispatch_fallback)(uint32_t) = nullptr;
 uint32_t g_last_swi_imm         = 0;
 bool     g_swi_called           = false;
 bool     g_fellthrough          = false;
@@ -242,6 +244,8 @@ extern "C" void codegen_test_fellthrough(void) {
 extern "C" void runtime_dispatch_miss(uint32_t target_pc) {
     codegen_test::g_dispatch_called = true;
     codegen_test::g_last_dispatch_target = target_pc;
+    if (codegen_test::g_dispatch_fallback)
+        codegen_test::g_dispatch_fallback(target_pc);
 }
 
 // Stage-2 self-heal third dispatch tier. The L1 harness links only
@@ -276,6 +280,32 @@ extern "C" void runtime_tick(uint32_t cycles) {
 
 extern "C" bool runtime_should_yield(void) {
     return false;
+}
+
+extern "C" bool runtime_block_boundary(uint32_t pending_cycles) {
+    if (pending_cycles) runtime_tick(pending_cycles);
+    return runtime_should_yield();
+}
+
+// Generated run accounting uses the same exception refunds as the production
+// bridge, while this runner retains its local cycle/yield implementations.
+extern "C" int runtime_instruction_run_should_yield(uint64_t* counter,
+                                                    uint32_t remaining) {
+    try { return runtime_should_yield() ? 1 : 0; }
+    catch (...) { *counter -= remaining; throw; }
+}
+
+extern "C" int runtime_instruction_run_block_boundary(uint32_t pending_cycles,
+                                                       uint64_t* counter,
+                                                       uint32_t remaining) {
+    try { return runtime_block_boundary(pending_cycles) ? 1 : 0; }
+    catch (...) { *counter -= remaining; throw; }
+}
+
+extern "C" void runtime_instruction_run_tick(uint32_t cycles, uint64_t* counter,
+                                             uint32_t remaining_after) {
+    try { runtime_tick(cycles); }
+    catch (...) { *counter -= remaining_after; throw; }
 }
 
 // The FlatBus on the interpreter side uses armv4t::Bus's default
