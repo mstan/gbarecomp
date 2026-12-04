@@ -26,6 +26,7 @@
 #include "runtime_arm.h"
 #include "runtime_bus_bridge.h"
 #include "self_heal.h"
+#include "sha1.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); std::exit(1); } } while (0)
 
@@ -91,6 +92,10 @@ int main(int argc, char** argv) {
     gbarecomp::set_active_bus(&bus);
     gbarecomp::set_active_ppu(&ppu);
     runtime_init(&bus);
+    // Bind the original input before the fixture copies code into writable RAM.
+    const auto source_sha1 = gba::sha1(rom.data(), rom.size()).hex();
+    CHECK(runtime_bind_native_ram_image(rom.data(), static_cast<uint32_t>(rom.size()),
+                                       source_sha1.c_str()) != 0);
 
     for (int i = 0; i < 16; ++i) g_cpu.R[i] = 0;
     g_cpu.R[15] = 0x08000000u;
