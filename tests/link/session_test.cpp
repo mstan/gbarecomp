@@ -202,6 +202,12 @@ int private_packet(std::uint32_t pc, int) {
             g_cpu.cpsr &= ~CPSR_I_BIT;
             CHECK(!runtime_session_private_memory_begin(region, 100));
             g_cpu.cpsr |= CPSR_I_BIT;
+            // Quick builds enable trace rings by default. An active trace is
+            // observable and must refuse this private compute interval.
+            const auto trace = g_runtime_trace_enabled;
+            g_runtime_trace_enabled = 1;
+            CHECK(!runtime_session_private_memory_begin(region, 100));
+            g_runtime_trace_enabled = trace;
             CHECK(runtime_session_private_memory_begin(region, 100));
             region.bus_write_u32(0x03000100, 0x6b617274);
             region.cpu.R[15] = pc + 4; region.cycles = 100;
@@ -595,8 +601,12 @@ int main() {
     bounded_sections();
     slice_classification_cache();
     return_yield_continuation();
+    const auto trace = g_runtime_trace_enabled;
+    std::fprintf(stderr, "private-memory fixture: default trace=%u; testing trace-on refusal and trace-off native admission\n", trace);
+    g_runtime_trace_enabled = 0;
     private_packet_interval();
     private_packet_caller_deadline();
+    g_runtime_trace_enabled = trace;
     exception_continuations(false); exception_continuations(true);
     native_exchange(); native_exchange_n(3); native_exchange_n(4); ram_dispatch_rendezvous();
     wireless_session_restore();

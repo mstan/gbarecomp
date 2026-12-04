@@ -335,7 +335,7 @@ endfunction()
 set(ARM_RECOMP_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/arm-recomp-core" CACHE PATH
     "Pinned ARM frontend source root" FORCE)
 set(RECOMP_SHARED_CORE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/external/shared-cores" CACHE PATH
-    "Pinned shared service source root" FORCE)
+    "Engine-pinned shared service source root; caller/cache overrides are ignored" FORCE)
 foreach(provider IN ITEMS mod persistence audio input diagnostics presentation)
     set(provider_root "${RECOMP_SHARED_CORE_ROOT}/recomp-${provider}-core")
     if(NOT EXISTS "${provider_root}/CMakeLists.txt")

@@ -37,6 +37,7 @@
 #include "runtime.h"
 #include "runtime_arm.h"
 #include "runtime_bus_bridge.h"
+#include "sha1.h"
 
 namespace {
 
@@ -90,6 +91,12 @@ int main(int argc, char** argv) {
     gbarecomp::set_active_bus(&bus);
     gbarecomp::set_active_ppu(&ppu);
     runtime_init(&bus);
+    const auto source_sha1 = gba::sha1(rom.data(), rom.size()).hex();
+    if (!runtime_bind_native_ram_image(rom.data(), static_cast<uint32_t>(rom.size()),
+                                       source_sha1.c_str())) {
+        std::fprintf(stderr, "test_rom_runner: cannot bind original image RAM guards\n");
+        return 2;
+    }
 
     // Inline reset (reset_recomp_cpu is internal to runtime.cpp;
     // we don't run run_game(), so we replicate its body here).
