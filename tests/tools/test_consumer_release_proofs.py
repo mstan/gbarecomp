@@ -87,6 +87,25 @@ class ReleaseProofContract(unittest.TestCase):
         self.assertEqual([entry['proof_id'] for entry in unused], ['upstream-binary:fixture.dll'])
         self.assertEqual(unused[0]['archive']['sha256'], 'a'*64)
 
+    def test_named_hex_zero_adjacency_is_bounded_and_requires_complete_digits(self):
+        data = b'0123456789abcdef\0'
+        arrays = [dict(values=list(data), source='authored.c', source_line=1,
+            literal='hex_lowercase', encoding='UTF-8', element_bytes=1, signed=False)]
+        prefix = b'MZ'+bytes(126)
+        blob = prefix + bytes(9) + data + bytes(9) + b'outside'
+        regions = artifact.independent_source_ranges(blob, arrays)
+        region = next(row for row in regions if row['proof_id'] == 'hex-zero:hex_lowercase')
+        self.assertEqual(region['offset'], len(prefix)+2)
+        self.assertEqual(region['bytes'], len(data)+14)
+        self.assertEqual((region['zero_prefix'], region['zero_suffix']), (7, 7))
+        partial = prefix+bytes(9)+data[:-2]+b'X\0'+bytes(9)
+        self.assertFalse(any(row['proof_id'] == 'hex-zero:hex_lowercase'
+                             for row in artifact.independent_source_ranges(partial, arrays)))
+        nonzero = prefix+b'X'+data+b'Y'
+        region = next(row for row in artifact.independent_source_ranges(nonzero, arrays)
+                      if row['proof_id'] == 'hex-zero:hex_lowercase')
+        self.assertEqual((region['zero_prefix'], region['zero_suffix']), (0, 0))
+
 
 if __name__ == '__main__':
     unittest.main()

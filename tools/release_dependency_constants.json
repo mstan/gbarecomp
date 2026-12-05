@@ -133,6 +133,20 @@
         "source_line": 1970,
         "license": "GPL-3.0-or-later WITH GCC-exception-3.1"
       }
+    },
+    {
+      "id": "mingw-gdtoa-tens",
+      "bytes": 184,
+      "prefix_hex": "000000000000f03f000000000000244000000000000059400000000000408f40",
+      "sha256": "54163634aebd5768e4be0af562cc018eb2e45008d13f13f14366be52c290193d",
+      "source": {
+        "url": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/40ab95d18/mingw-w64-crt/gdtoa/misc.c",
+        "file_sha256": "3d6949ad504d8587923256bb90693587fdf68200eb7fb50dd8f48707f75e52d6",
+        "source_line": 837,
+        "symbol": "tens[23]",
+        "derivation": "IEEE-754 binary64 little-endian encodings of 1e0 through 1e22",
+        "license": "Lucent permission notice (David M. Gay gdtoa)"
+      }
     }
   ],
   "padding_pairs": [

@@ -21,6 +21,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tomllib
 
 from require_release import read_cache
 from release_dependency_proofs import dependency_proof_entries, dependency_source_ranges
@@ -81,6 +82,18 @@ _REVIEWED_UI_UTF8_SOURCES = (
          'e75df37326ded821eba92285be7a8e3c1c41c38c6b8cbc52876ca6f2af164dc9'),
         ('launcher_retail_bios_prepare', 16159, 167,
          '96a1db8cf768627f324da2888c9825e182df168d91d20df695b5030dd94dd1f4'),
+        ('launcher_run_ahead_help', 2198, 249,
+         '50770785e3ca4d949baf9158fd480fbeccaac85df8aecef3de6dd805e70ffd13'),
+        ('launcher_track_image_extension', 15908, 5,
+         '19cbd0732b4d0d958b63df246c78f22d205148e02788ca616f31a9b85e382db7', 1),
+        ('launcher_track_image_help', 15911, 118,
+         '5b547d0d0cb59f25ef81987aa3b14f9a77a3af00659e8e638e6186c161e3c75a'),
+        ('launcher_online_unavailable', 12805, 44,
+         'c1d5b74b38eb4421efd703405e9f5465460255533b376cc4ea2d45651535f865'),
+        ('launcher_room_chat_unavailable', 12079, 36,
+         'fccd1214485dbd370e105516d4fa57d7cb2cf8dad65d6c0e1779d58f1c4977fb', 1),
+        ('launcher_server_chat_unavailable', 12100, 40,
+         'b11ec26af88fd48ce6a2d7783aed4c965e0ca8271a45ec5070215b5edb3fd6b4'),
     )),
     ('src/common/launcher_model.c',
      '8c053975e34b1b60623a318ffcd7ee0587cc7277a6af0ee695d08165d0e726ae',
@@ -100,7 +113,39 @@ _REVIEWED_UI_UTF8_SOURCES = (
         ('imgui_debug_break_warning', 15570, 133,
          'cd86813d0a4c67dceaf9185438cfb93d9cbebcf766523cf1e6139338ae367b79'),
     )),
+    ('src/common/backends/imgui/card_manager_imgui.hpp',
+     '49c8dcb9f875a64834969a326626f92a0659d3df68a035ffc2c808fb8c2693c3',
+     'LICENSE', '676252c9efb0849cc08cdba279318b4d62ae144c19a52a0aa7ab5ca845ae5ddc', (
+        ('launcher_card_empty_save_help', 142, 48,
+         '76892f97aa99e1e51a568237871415c9fe1908161d51e60af534ef79d6c151df'),
+    )),
+    ('src/common/recomp_runtime_settings.c',
+     'bd79693fc53a06da69433190efd9f1ccb802988279010ae78433c2d6d98ce5ab',
+     'LICENSE', '676252c9efb0849cc08cdba279318b4d62ae144c19a52a0aa7ab5ca845ae5ddc', (
+        ('launcher_resume_game_help', 164, 39,
+         'db5c35cf6563c35b8e3f01243a5ff17a8fe12a690a7fe914366310a637731205'),
+    )),
+    ('src/common/recomp_moderation.c',
+     'a327fb1a4d3c28425c44703d83546ec3cafcfe45889a0458d4da56c4c30b28f2',
+     'LICENSE', '676252c9efb0849cc08cdba279318b4d62ae144c19a52a0aa7ab5ca845ae5ddc', (
+        ('launcher_moderation_file_help', 92, 562,
+         'fdf238d028d2ca2dbffe9f4f983941cef3ae26b71ce439ae0da7c7156e45d07c'),
+    )),
+    ('src/common/launcher_directory_url.h',
+     '4b81c412ab69036a062a320f02ec9cf4770b48ada49a23607a7b3ffae178e0f9',
+     'LICENSE', '676252c9efb0849cc08cdba279318b4d62ae144c19a52a0aa7ab5ca845ae5ddc', (
+        ('hex_uppercase', 31, 17,
+         '15035c2b8a71a2cf05f146d7e149a0d0399298833e1394702fbaf2aaa822c08e'),
+    )),
+    ('src/common/sha1.c',
+     '3a611143e2944cc52413d25ec7cebd75e1dc49a877a3e836f2f27ee05c02fcee',
+     'LICENSE', '676252c9efb0849cc08cdba279318b4d62ae144c19a52a0aa7ab5ca845ae5ddc', (
+        ('hex_lowercase', 57, 17,
+         '70ca616894848c45de4e2792711f36c998413e0eab1c6621fe9761118b8fd51a'),
+    )),
 )
+_HEX_LITERAL_PAYLOADS = dict(hex_lowercase=b'0123456789abcdef\0',
+                             hex_uppercase=b'0123456789ABCDEF\0')
 
 def linear(run: bytes) -> bool:
     if len(run) < 3:
@@ -202,7 +247,13 @@ def independent_source_arrays(cache):
     # Only these two reviewed declarations supply byte-array proofs. Other
     # constants in this header, or similarly named binary symbols, do not.
     for name, size in (('std_ac_chrominance_values', 162),
-                       ('std_ac_chrominance_nrcodes', 17)):
+                       ('std_ac_chrominance_nrcodes', 17),
+                       ('std_dc_chrominance_values', 12),
+                       ('std_dc_chrominance_nrcodes', 17),
+                       ('std_ac_luminance_values', 162),
+                       ('std_ac_luminance_nrcodes', 17),
+                       ('std_dc_luminance_values', 12),
+                       ('std_dc_luminance_nrcodes', 17)):
         declaration = (r'static\s+const\s+unsigned\s+char\s+' + name +
                        r'\s*\[\s*\]\s*=\s*\{(.*?)\};')
         matches = list(re.finditer(declaration, text, re.S))
@@ -288,12 +339,14 @@ def independent_source_arrays(cache):
                 not license_blob.startswith((b'MIT License', b'The MIT License (MIT)'))):
             raise ValueError('Independent UI UTF-8 literal license changed; review before packaging')
         lines = raw.decode('utf-8').splitlines(keepends=True)
-        for name, line, size, payload_hash in literals:
+        for entry in literals:
+            name, line, size, payload_hash, *literal_index = entry
             if not 1 <= line <= len(lines) or '"' not in lines[line - 1]:
                 raise ValueError('Reviewed UI UTF-8 literal source line changed')
             tail = re.sub(r'\\\r?\n', '', ''.join(lines[line - 1:]))
-            match = re.search(r'"(?:\\.|[^"\\])*"(?:\s*"(?:\\.|[^"\\])*")*', tail, re.S)
-            if not match:
+            index = literal_index[0] if literal_index else 0
+            match = next(islice(re.finditer(r'"(?:\\.|[^"\\])*"(?:\s*"(?:\\.|[^"\\])*")*', tail, re.S), index, index+1), None)
+            if match is None:
                 raise ValueError('Reviewed UI UTF-8 literal is missing')
             chunks = re.findall(r'"(?:\\.|[^"\\])*"', match[0])
             payload = ''.join(ast.literal_eval(chunk) for chunk in chunks).encode('utf-8') + b'\0'
@@ -304,22 +357,105 @@ def independent_source_arrays(cache):
                 source_commit=revision, source_sha256=source_hash, source_line=line,
                 payload_sha256=payload_hash, license='MIT',
                 license_source='recomp-ui/' + license_source, license_sha256=license_hash))
+    arrays.extend(independent_engine_and_title_arrays(cache, title, git))
     return arrays
 
 
-def ui_source_proof(array):
+def independent_engine_and_title_arrays(cache, title, git):
+    """One pinned diagnostic and the exact metadata fields used as app names."""
+    arrays = []
+    revision = git(title, 'rev-parse', 'HEAD').decode('ascii').strip()
+    if git(title, 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none').strip():
+        raise ValueError('Application-name proofs require clean title source')
+    raw = git(title, 'show', revision+':release.json')
+    release = json.loads(raw)
+    config = release['variants'][cache['GBA_GAME_VARIANT']]['config']
+    if Path(config).is_absolute() or '..' in Path(config).parts:
+        raise ValueError('Application-name metadata must be a tracked title-relative path')
+    config_raw = git(title, 'show', revision+':'+Path(config).as_posix())
+    settings = tomllib.loads(config_raw.decode('utf-8'))
+    license_blob = git(title, 'show', revision+':LICENSE')
+    # The only automatic title-label route is a declared application name
+    # also assigned to the compiled runtime's builtin_game_name in its hook.
+    # Other title strings, arrays or metadata fields supply no proof.
+    hook_source = 'src/main.cpp'
+    hook_entry = git(title, 'ls-tree', 'HEAD', hook_source).split()
+    hook_raw = git(title, 'show', revision+':'+hook_source) if hook_entry else b''
+    hook = hook_raw.decode('utf-8')
+    hook_code = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/',
+        lambda match: match[0] if match[0].startswith('"') else re.sub(r'[^\n]', ' ', match[0]),
+        hook, flags=re.S)
+    declarations = {}
+    pattern = r'\b\w+\.builtin_game_name\s*=\s*("(?:\\.|[^"\\])*"(?:\s*"(?:\\.|[^"\\])*")*)\s*;'
+    for match in re.finditer(pattern, hook_code, re.S):
+        name = ''.join(ast.literal_eval(chunk) for chunk in re.findall(r'"(?:\\.|[^"\\])*"', match[1]))
+        declarations[name] = dict(source='title/'+hook_source, source_commit=revision,
+            source_sha256=hashlib.sha256(hook_raw).hexdigest(),
+            source_line=hook[:match.start()].count('\n')+1,
+            declaration='RunOptions.builtin_game_name')
+    names = [('release.json', raw, 'name', release.get('name'))]
+    names += [(config, config_raw, group+'.name', settings.get(group, {}).get('name'))
+              for group in ('game', 'program')]
+    for source, source_raw, field, name in names:
+        if not name or name not in declarations:
+            continue
+        if not isinstance(name, str) or '\0' in name or len(name) > 512:
+            raise ValueError('Application display name is not a bounded text label')
+        payload = name.encode('utf-8')+b'\0'
+        arrays.append(dict(values=list(payload), element_bytes=1, signed=False,
+            encoding='UTF-8', source='title/'+source, source_commit=revision,
+            source_sha256=hashlib.sha256(source_raw).hexdigest(), source_field=field,
+            payload_sha256=hashlib.sha256(payload).hexdigest(),
+            compiled_use=declarations[name],
+            license='title metadata; see pinned title LICENSE', license_source='title/LICENSE',
+            license_sha256=hashlib.sha256(license_blob).hexdigest()))
+    engine = Path(cache['GBARECOMP_ROOT']).resolve()
+    pin = git(title, 'ls-tree', 'HEAD', 'gbarecomp').split()
+    engine_revision = git(engine, 'rev-parse', 'HEAD').decode('ascii').strip()
+    if len(pin) != 4 or pin[0] != b'160000' or pin[2].decode('ascii') != engine_revision:
+        raise ValueError('Independent engine literal must use the title-pinned revision')
+    if git(engine, 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none').strip():
+        raise ValueError('Independent engine literal requires clean source')
+    source = 'src/runtime/runtime.cpp'
+    raw = git(engine, 'show', engine_revision+':'+source)
+    if hashlib.sha256(raw).hexdigest() != '8bcbd64aea1a8da3c51de27accbce183eedf066541afb02029f211f595bb492d':
+        raise ValueError('Reviewed engine diagnostic source changed')
+    license_blob = git(engine, 'show', engine_revision+':LICENSE')
+    if hashlib.sha256(license_blob).hexdigest() != 'ffcca38841adb694b6f380647e15f17c446a4d1656fed51a1e2041d064c94cc8':
+        raise ValueError('Reviewed engine diagnostic licence changed')
+    tail = ''.join(raw.decode('utf-8').splitlines(keepends=True)[3546:])
+    match = re.search(r'"(?:\\.|[^"\\])*"(?:\s*"(?:\\.|[^"\\])*")*', tail, re.S)
+    payload = ''.join(ast.literal_eval(chunk) for chunk in re.findall(r'"(?:\\.|[^"\\])*"', match[0])).encode('utf-8')+b'\0'
+    if len(payload) != 80 or hashlib.sha256(payload).hexdigest() != '42f8ccd323423675c8d23ca2d4b7b299c485908d2c455c77a1b97f890631c52a':
+        raise ValueError('Reviewed engine diagnostic payload changed')
+    arrays.append(dict(values=list(payload), element_bytes=1, signed=False, encoding='UTF-8',
+        literal='runtime_sdl_unavailable', source='gbarecomp/'+source, source_commit=engine_revision,
+        source_sha256=hashlib.sha256(raw).hexdigest(), source_line=3547,
+        payload_sha256=hashlib.sha256(payload).hexdigest(), license='PolyForm Noncommercial 1.0.0',
+        license_source='gbarecomp/LICENSE', license_sha256=hashlib.sha256(license_blob).hexdigest()))
+    return arrays
+
+
+def source_array_proof(array):
     proof = {key: value for key, value in array.items() if key != 'values'}
-    proof['proof_id'] = 'ui:'+array['source']+':'+str(array['source_line'])
-    proof['classification'] = ('independent permissive-source UTF-16 dialog literal'
+    proof['proof_id'] = 'pinned-source:'+array['source']+':'+str(array.get('source_field', array.get('source_line')))
+    proof['classification'] = ('complete application name from pinned title metadata'
+        if array.get('source_field')
+        else 'independent pinned-source UTF-16 dialog literal'
         if array.get('encoding') == 'UTF-16LE'
-        else 'independent permissive-source UTF-8 literal'
+        else 'independent pinned-source UTF-8 literal'
         if array.get('encoding') == 'UTF-8'
         else 'independent permissive-source integer table')
     return proof
 
 
 def independent_source_proof_entries(arrays):
-    entries = dependency_proof_entries() + [ui_source_proof(array) for array in arrays]
+    entries = dependency_proof_entries() + [source_array_proof(array) for array in arrays]
+    for array in arrays:
+        if array.get('literal') in _HEX_LITERAL_PAYLOADS:
+            entries.append(dict(proof_id='hex-zero:'+array['literal'],
+                classification='complete pinned-source hexadecimal digits with bounded zero adjacency',
+                max_zero_prefix=7, max_zero_suffix=7))
     if any(array.get('literal') == 'launcher_lobby_mods_heading' for array in arrays):
         entries.append(dict(proof_id='ui-pair:launcher-lobby-mods',
             classification='independent source literal pair with bounded zero alignment',
@@ -328,6 +464,21 @@ def independent_source_proof_entries(arrays):
         entries.append(dict(proof_id='ui-pair:stb-jpeg-chrominance',
             classification='independent source table pair with bounded zero alignment',
             tables=['std_ac_chrominance_values', 'std_ac_chrominance_nrcodes']))
+        for before, after in [('std_ac_chrominance_nrcodes', 'std_dc_chrominance_values'),
+                              ('std_dc_chrominance_values', 'std_dc_chrominance_nrcodes')]:
+            entries.append(dict(proof_id='ui-pair:'+before+'+'+after,
+                classification='independent source table pair with bounded zero alignment',
+                tables=[before, after]))
+        entries.append(dict(proof_id='ui-triple:stb-chrominance-dc',
+            classification='independent source table group with bounded zero alignment',
+            tables=['std_ac_chrominance_nrcodes', 'std_dc_chrominance_values', 'std_dc_chrominance_nrcodes']))
+        entries.append(dict(proof_id='ui-triple:stb-luminance-dc',
+            classification='independent source table group with bounded zero alignment',
+            tables=['std_ac_luminance_nrcodes', 'std_dc_luminance_values', 'std_dc_luminance_nrcodes']))
+    if any(array.get('literal') == 'launcher_track_image_extension' for array in arrays):
+        entries.append(dict(proof_id='ui-pair:track-image-help',
+            classification='independent source literal pair with bounded zero alignment',
+            literals=['launcher_track_image_extension', 'launcher_track_image_help']))
     return entries
 
 
@@ -347,8 +498,19 @@ def independent_source_ranges(blob, arrays):
             signed=array.get('signed', True)) for value in array['values'])
         at = blob.find(data)
         while at >= 0:
-            proof = ui_source_proof(array)
+            proof = source_array_proof(array)
             regions.append(dict(proof, offset=at, bytes=len(data), byte_order=order))
+            if _HEX_LITERAL_PAYLOADS.get(array.get('literal')) == data:
+                before = after = 0
+                while before < 7 and at > before and blob[at-before-1] == 0:
+                    before += 1
+                end = at+len(data)
+                while after < 7 and end+after < len(blob) and blob[end+after] == 0:
+                    after += 1
+                regions.append(dict(proof, offset=at-before, bytes=len(data)+before+after,
+                    proof_id='hex-zero:'+array['literal'], byte_order=order,
+                    zero_prefix=before, zero_suffix=after,
+                    classification='complete pinned-source hexadecimal digits with bounded zero adjacency'))
             at = blob.find(data, at + 1)
 
     # This reviewed heading/help pair can straddle its two zero alignment
@@ -378,6 +540,18 @@ def independent_source_ranges(blob, arrays):
                 alignment_gap=dict(offset=end, bytes=2, all_zero=True, right_alignment=8),
                 classification='independent source literal pair with bounded zero alignment'))
 
+    track = [region for region in lobby if region.get('literal') == 'launcher_track_image_extension']
+    help_text = [region for region in lobby if region.get('literal') == 'launcher_track_image_help']
+    for before in track:
+        end = before['offset']+before['bytes']
+        for after in help_text:
+            gap = after['offset']-end
+            if 0 <= gap <= 7 and after['offset'] % 8 == 0 and blob[end:after['offset']] == bytes(gap):
+                regions.append(dict(offset=before['offset'], bytes=after['offset']+after['bytes']-before['offset'],
+                    proof_id='ui-pair:track-image-help',
+                    classification='independent source literal pair with bounded zero alignment',
+                    source_proofs=[before, after], alignment_gap=dict(offset=end, bytes=gap, all_zero=True)))
+
     # A window may straddle this pair's linker alignment. Require both exact
     # complete tables at the physical sites and at most 31 intervening zero
     # bytes. This grants no general padding, symbol, section or binary proof.
@@ -400,6 +574,36 @@ def independent_source_ranges(blob, arrays):
                 tables=[before['table'], after['table']],
                 alignment_gap=dict(offset=end, bytes=gap, all_zero=True),
                 classification='independent source table pair with bounded zero alignment'))
+    for before_name, after_name in [('std_ac_chrominance_nrcodes', 'std_dc_chrominance_values'),
+                                     ('std_dc_chrominance_values', 'std_dc_chrominance_nrcodes')]:
+        for before in [region for region in jpeg if region.get('table') == before_name]:
+            end = before['offset']+before['bytes']
+            for after in [region for region in jpeg if region.get('table') == after_name]:
+                gap = after['offset']-end
+                if 0 <= gap <= 31 and blob[end:after['offset']] == bytes(gap):
+                    regions.append(dict(offset=before['offset'], bytes=after['offset']+after['bytes']-before['offset'],
+                        proof_id='ui-pair:'+before_name+'+'+after_name,
+                        classification='independent source table pair with bounded zero alignment',
+                        source_proofs=[before, after], alignment_gap=dict(offset=end, bytes=gap, all_zero=True)))
+    # A 16-byte window can cross both alignment gaps around the complete
+    # 12-byte DC value table. Require all three named standard JPEG tables.
+    for channel in ('chrominance', 'luminance'):
+        for middle in [region for region in jpeg if region.get('table') == 'std_dc_'+channel+'_values']:
+            middle_end = middle['offset']+middle['bytes']
+            for before in [region for region in jpeg if region.get('table') == 'std_ac_'+channel+'_nrcodes']:
+                left_end = before['offset']+before['bytes']
+                left_gap = middle['offset']-left_end
+                if not 0 <= left_gap <= 31 or blob[left_end:middle['offset']] != bytes(left_gap):
+                    continue
+                for after in [region for region in jpeg if region.get('table') == 'std_dc_'+channel+'_nrcodes']:
+                    right_gap = after['offset']-middle_end
+                    if 0 <= right_gap <= 31 and blob[middle_end:after['offset']] == bytes(right_gap):
+                        regions.append(dict(offset=before['offset'], bytes=after['offset']+after['bytes']-before['offset'],
+                            proof_id='ui-triple:stb-'+channel+'-dc',
+                            classification='independent source table group with bounded zero alignment',
+                            source_proofs=[before, middle, after],
+                            alignment_gaps=[dict(offset=left_end, bytes=left_gap, all_zero=True),
+                                            dict(offset=middle_end, bytes=right_gap, all_zero=True)]))
     return sorted(regions, key=lambda region: region['offset'])
 
 

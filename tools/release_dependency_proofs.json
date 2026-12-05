@@ -204,6 +204,49 @@
       "version": "0.9.27",
       "recipe": "tools/fetch_tcc.ps1",
       "recipe_sha256": "c4ff1ede4494c77d3a9d8f1c54c200c3d5ec04eccdb06bbc4e551fb19edf18bd"
+    },
+    {
+      "id": "libiconv-2.dll",
+      "binary": "libiconv-2.dll",
+      "bytes": 1136529,
+      "sha256": "ff31fa811f9c07cc7fdaa68c9e8bca3a7b4fdf6e0a079a58175ea58ba139c7ae",
+      "archive": {
+        "url": "https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-libiconv-1.18-1-any.pkg.tar.zst",
+        "sha256": "fda1cb18d83c363c73df1a836fe9ff5c830d28b8a3a693e1c05d1fdfea799119",
+        "member": "mingw64/bin/libiconv-2.dll",
+        "member_sha256": "ff31fa811f9c07cc7fdaa68c9e8bca3a7b4fdf6e0a079a58175ea58ba139c7ae"
+      },
+      "license": [
+        "spdx:LGPL-2.1-or-later",
+        "documentation:spdx:GPL-3.0-or-later"
+      ],
+      "license_evidence": {
+        "member": ".PKGINFO",
+        "sha256": "31926f682caafc0cc89db45b433a88cbbdcb4655e3a35421659b06b2b3e9faa6"
+      },
+      "package": "mingw-w64-x86_64-libiconv",
+      "version": "1.18-1"
+    },
+    {
+      "id": "liblzma-5.dll",
+      "binary": "liblzma-5.dll",
+      "bytes": 191836,
+      "sha256": "45d592ee4aeff26bbd3a4d579771a8708b512b4b39f3c57eb1ba02c2535d3fc6",
+      "archive": {
+        "url": "https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-xz-5.8.2-1-any.pkg.tar.zst",
+        "sha256": "139d6cb7d176a4525c591f5efc909f1f33f6ae01a0f63aaa44888954cd166e9b",
+        "member": "mingw64/bin/liblzma-5.dll",
+        "member_sha256": "45d592ee4aeff26bbd3a4d579771a8708b512b4b39f3c57eb1ba02c2535d3fc6"
+      },
+      "license": [
+        "spdx:0BSD AND LGPL-2.1-or-later AND GPL-2.0-or-later"
+      ],
+      "license_evidence": {
+        "member": ".PKGINFO",
+        "sha256": "72e18741b25aec0b10eef72b3777b234729fc30a4163dbde2d42ab1e6cbaafc4"
+      },
+      "package": "mingw-w64-x86_64-xz",
+      "version": "5.8.2-1"
     }
   ]
 }
