@@ -51,6 +51,56 @@ _REVIEWED_TINYFD_LITERALS = (
     ('tinyfd_inputBoxW_vbscript_handlers', 1476, 908,
      '2c89b6fb7434746eb923fc5edcfa79c8f8dda4a7adc637d19b51b34dcc7b98d2'),
 )
+# Complete reviewed UI literals, including their C terminators. Source hashes,
+# exact lines and payload hashes bound this list; arbitrary UI text does not
+# supply proofs. Adjacent C literals form one complete UTF-8 payload.
+_REVIEWED_LAUNCHER_IMGUI_SOURCE_SHA256 = '80ca8382c74315f283e13700be372a6bc19522712a4a89c15241eb5613ca3528'
+_REVIEWED_UI_UTF8_SOURCES = (
+    ('src/common/backends/imgui/launcher_imgui.cpp',
+     _REVIEWED_LAUNCHER_IMGUI_SOURCE_SHA256, 'LICENSE',
+     '676252c9efb0849cc08cdba279318b4d62ae144c19a52a0aa7ab5ca845ae5ddc', (
+        ('launcher_package_installed', 13613, 54,
+         '13ae6e06db25c4b8d5356c800a6d03b5c9173453d3b7acb92bd478cc3db89c95'),
+        ('launcher_automatch_declined', 9254, 69,
+         '0302496a1451e0642ca222708f8dd2d405a27d0535f1b920b73ee085012c6a48'),
+        ('launcher_netplay_mode_help', 12761, 75,
+         'e14423e8aed821ec49e7322ffd852b065e4492160af454e905dd57633f890023'),
+        ('launcher_lobby_pick_mods', 11676, 46,
+         '0b66c6ba54cbb9b319b2d5677fe51766355f53a656e8693bc2c3bc505c3510f8'),
+        ('launcher_bios_selection_remove', 6065, 70,
+         '5345b5099212a2565e767dadcd9d500fa9ff946b33ac0851fef452b3a4b3c314'),
+        ('launcher_disc_prepare_help', 15945, 203,
+         '7afdebadea75e4bf78c3bdba414c8357f49ca32f74ea7cdba096f2b922c10c0e'),
+        ('launcher_lobby_mods_heading', 11285, 11,
+         '1b1b526425311c4bf6573c83f41b3ec433745d38a5aa8ac7036b1a2a59fa2a46'),
+        ('launcher_lobby_mods_help', 11293, 52,
+         'b089364d679d4a6b31477a521f2e25d8f7a959b363ac59891a9225c31c789fd1'),
+        ('launcher_settings_saved', 6362, 61,
+         'cbb0acc5c7c7bf6e7ba6f0de9c2f9036eb91157bffd324791fc65c4055ca2dfb'),
+        ('launcher_retail_bios_prepare_openbios', 16153, 231,
+         'e75df37326ded821eba92285be7a8e3c1c41c38c6b8cbc52876ca6f2af164dc9'),
+        ('launcher_retail_bios_prepare', 16159, 167,
+         '96a1db8cf768627f324da2888c9825e182df168d91d20df695b5030dd94dd1f4'),
+    )),
+    ('src/common/launcher_model.c',
+     '8c053975e34b1b60623a318ffcd7ee0587cc7277a6af0ee695d08165d0e726ae',
+     'LICENSE',
+     '676252c9efb0849cc08cdba279318b4d62ae144c19a52a0aa7ab5ca845ae5ddc', (
+        ('launcher_file_open_failed', 1835, 66,
+         'be38cf8a3d6fa029943d97e72b9fdcba9cc3b13dc2e81f3df15a3d7f81854f5b'),
+        ('launcher_host_relay_spectators', 5995, 88,
+         'bb50e007e8a29642c70eb2751050566aea363e00d5be3378d2e6aad47353382c'),
+    )),
+    ('src/third_party/imgui/imgui.cpp',
+     '53c75988381cb52158ea6704d3e3060647258e9ed389780fb1f58b17bea14500',
+     'src/third_party/imgui/LICENSE.txt',
+     '55e058cc5899e6077a819ad1005d6d1f4528f65ae100795c9692f9fa6525a8ce', (
+        ('imgui_debug_break_tooltip', 16085, 122,
+         '4c1442f71a2b8eb7c07850381c29b65377f5ff5479a80e2472b1d6a7aa2140cd'),
+        ('imgui_debug_break_warning', 15570, 133,
+         'cd86813d0a4c67dceaf9185438cfb93d9cbebcf766523cf1e6139338ae367b79'),
+    )),
+)
 
 def linear(run: bytes) -> bool:
     if len(run) < 3:
@@ -229,6 +279,31 @@ def independent_source_arrays(cache):
             payload_sha256=payload_hash, license='Zlib',
             license_source='recomp-ui/' + source, license_line=1,
             license_sha256=source_hash))
+    for source, source_hash, license_source, license_hash, literals in _REVIEWED_UI_UTF8_SOURCES:
+        raw = git(ui, 'show', revision + ':' + source)
+        if hashlib.sha256(raw).hexdigest() != source_hash:
+            raise ValueError('Independent UI UTF-8 literal source changed; review before packaging')
+        license_blob = git(ui, 'show', revision + ':' + license_source)
+        if (hashlib.sha256(license_blob).hexdigest() != license_hash or
+                not license_blob.startswith((b'MIT License', b'The MIT License (MIT)'))):
+            raise ValueError('Independent UI UTF-8 literal license changed; review before packaging')
+        lines = raw.decode('utf-8').splitlines(keepends=True)
+        for name, line, size, payload_hash in literals:
+            if not 1 <= line <= len(lines) or '"' not in lines[line - 1]:
+                raise ValueError('Reviewed UI UTF-8 literal source line changed')
+            tail = re.sub(r'\\\r?\n', '', ''.join(lines[line - 1:]))
+            match = re.search(r'"(?:\\.|[^"\\])*"(?:\s*"(?:\\.|[^"\\])*")*', tail, re.S)
+            if not match:
+                raise ValueError('Reviewed UI UTF-8 literal is missing')
+            chunks = re.findall(r'"(?:\\.|[^"\\])*"', match[0])
+            payload = ''.join(ast.literal_eval(chunk) for chunk in chunks).encode('utf-8') + b'\0'
+            if len(payload) != size or hashlib.sha256(payload).hexdigest() != payload_hash:
+                raise ValueError('Reviewed UI UTF-8 literal payload changed')
+            arrays.append(dict(values=list(payload), element_bytes=1, signed=False,
+                literal=name, encoding='UTF-8', source='recomp-ui/' + source,
+                source_commit=revision, source_sha256=source_hash, source_line=line,
+                payload_sha256=payload_hash, license='MIT',
+                license_source='recomp-ui/' + license_source, license_sha256=license_hash))
     return arrays
 
 
@@ -252,8 +327,36 @@ def independent_source_ranges(blob, arrays):
             regions.append(dict(proof, offset=at, bytes=len(data), byte_order=order,
                 classification=('independent permissive-source UTF-16 dialog literal'
                     if array.get('encoding') == 'UTF-16LE'
+                    else 'independent permissive-source UTF-8 literal'
+                    if array.get('encoding') == 'UTF-8'
                     else 'independent permissive-source integer table')))
             at = blob.find(data, at + 1)
+
+    # This reviewed heading/help pair can straddle its two zero alignment
+    # bytes. Require both complete named payloads from the same pinned source,
+    # exactly that gap and an eight-byte-aligned help literal. No other literal
+    # receives a prefix/padding allowance.
+    lobby = [region for region in regions
+             if region.get('source') == 'recomp-ui/src/common/backends/imgui/launcher_imgui.cpp'
+             and region.get('source_sha256') == _REVIEWED_LAUNCHER_IMGUI_SOURCE_SHA256]
+    left = [region for region in lobby if region.get('literal') == 'launcher_lobby_mods_heading']
+    right = [region for region in lobby if region.get('literal') == 'launcher_lobby_mods_help']
+    for before in left:
+        end = before['offset'] + before['bytes']
+        for after in right:
+            if (after['offset'] - end != 2 or after['offset'] % 8 or
+                    blob[end:after['offset']] != b'\0\0'):
+                continue
+            proof = {key: value for key, value in before.items()
+                     if key not in ('literal', 'source_line', 'payload_sha256',
+                                    'offset', 'bytes', 'byte_order', 'classification')}
+            regions.append(dict(proof, offset=before['offset'],
+                bytes=after['offset'] + after['bytes'] - before['offset'], byte_order=order,
+                literals=[before['literal'], after['literal']],
+                source_lines=[before['source_line'], after['source_line']],
+                payload_sha256s=[before['payload_sha256'], after['payload_sha256']],
+                alignment_gap=dict(offset=end, bytes=2, all_zero=True, right_alignment=8),
+                classification='independent source literal pair with bounded zero alignment'))
 
     # A window may straddle this pair's linker alignment. Require both exact
     # complete tables at the physical sites and at most 31 intervening zero

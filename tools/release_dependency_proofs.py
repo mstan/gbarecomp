@@ -51,7 +51,7 @@ def dependency_source_ranges(blob):
                         before=before['id'], after=after['id'], padding_bytes=gap,
                         source_proofs=[before['source'], after['source']]))
     # These are fixed, reviewed package identities, not a DLL-name exclusion.
-    # Installation receipts establish independent distribution provenance;
+    # Installation/archive receipts establish independent distribution provenance;
     # they do not claim to identify each field's semantics or freshly verify
     # a package signature. Every other physical occurrence stays unproved.
     for dependency in catalog.get('distribution_occurrences', []):

@@ -35,3 +35,10 @@ validation flags are retained. These are local installation receipts; no fresh
 signature verification or knowledge of the individual field's use is claimed.
 They never exempt the entire DLL, another occurrence, a changed binary or an
 engine-built game executable. Remaining matches still require their own proof.
+
+TinyCC occurrences use the fixed public distribution archive named by the
+engine's existing fetch recipe. The cached archive digest and complete member
+comparison are recorded without claiming a fresh download or signature check.
+Additional owned-code proofs cover complete reviewed UTF-8 UI literals, one
+fixed literal pair, and the standard library's complete deque length-error
+message. Partial phrase matches alone never qualify.

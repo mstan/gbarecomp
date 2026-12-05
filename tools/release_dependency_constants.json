@@ -120,6 +120,19 @@
         "derivation": "bit_length(n), n=0..255",
         "license": "GPL-3.0-or-later WITH GCC-exception-3.1"
       }
+    },
+    {
+      "id": "gcc-deque-length-error",
+      "bytes": 48,
+      "prefix_hex": "63616e6e6f7420637265617465207374643a3a6465717565206c617267657220",
+      "sha256": "d09624e8db4fbfc0cf2579c51cefefd1000468034d0626d394968b7d7ee50517",
+      "source": {
+        "url": "https://github.com/gcc-mirror/gcc/blob/releases/gcc-15.2.0/libstdc%2B%2B-v3/include/bits/stl_deque.h",
+        "file_sha256": "8ee15f7e3c828b2ef73181ee9fcfaaeb51076988c3da32f218dda8c81bba7c20",
+        "symbol": "std::deque::_S_check_init_len exception literal",
+        "source_line": 1970,
+        "license": "GPL-3.0-or-later WITH GCC-exception-3.1"
+      }
     }
   ],
   "padding_pairs": [
@@ -157,14 +170,119 @@
           "sha256": "76335ab9b8d200b865c32b62af5657ccf136d9805d0855df4438511c17b36293"
         },
         {
+          "offset": 9157780,
+          "bytes": 18,
+          "sha256": "279038e38677ed5720f12447742566a6479d5898fa8b603c5005d07df17c9a27"
+        },
+        {
           "offset": 9198209,
           "bytes": 19,
           "sha256": "2ed195967d8e9771d9a587bcbe08ad3ada61fbd567e46d725fb9450e911a568b"
         },
         {
+          "offset": 9231654,
+          "bytes": 16,
+          "sha256": "0d39315010c1bc50f118e7740bfbfe3bc566a8ac045678c5d3f281815b66f6aa"
+        },
+        {
+          "offset": 9234966,
+          "bytes": 18,
+          "sha256": "57c85463b837aab4328b5be80d9f92b929cf5703a1f691b16943bad5a36d3826"
+        },
+        {
+          "offset": 9255006,
+          "bytes": 18,
+          "sha256": "279038e38677ed5720f12447742566a6479d5898fa8b603c5005d07df17c9a27"
+        },
+        {
+          "offset": 9257355,
+          "bytes": 17,
+          "sha256": "cb840e2a6eb36e30f8dce56e93a63a3f37248014e9625e86ad3a198fe5a49bb3"
+        },
+        {
+          "offset": 9262806,
+          "bytes": 18,
+          "sha256": "279038e38677ed5720f12447742566a6479d5898fa8b603c5005d07df17c9a27"
+        },
+        {
+          "offset": 9267699,
+          "bytes": 17,
+          "sha256": "cb840e2a6eb36e30f8dce56e93a63a3f37248014e9625e86ad3a198fe5a49bb3"
+        },
+        {
+          "offset": 9268758,
+          "bytes": 18,
+          "sha256": "279038e38677ed5720f12447742566a6479d5898fa8b603c5005d07df17c9a27"
+        },
+        {
+          "offset": 9273197,
+          "bytes": 16,
+          "sha256": "1a9912c517e384e27ebd98d14611b9f545464b970f48ab257a9c02f91db5a3cb"
+        },
+        {
+          "offset": 9274755,
+          "bytes": 17,
+          "sha256": "cb840e2a6eb36e30f8dce56e93a63a3f37248014e9625e86ad3a198fe5a49bb3"
+        },
+        {
+          "offset": 9283464,
+          "bytes": 16,
+          "sha256": "dcf89c4d8ad154a60f8e46d722c5d7c9877516af421758e1c3cec08441962a34"
+        },
+        {
           "offset": 9457015,
           "bytes": 19,
           "sha256": "c6aba1f82bf2966a4c2b85123921629373fc093381cc3dc94e64b2520c7ed87d"
+        },
+        {
+          "offset": 9743005,
+          "bytes": 17,
+          "sha256": "d83a9c0624c662d4095b4a78f2b6b8fd4b06a8b9b3e58c2e8f3a969b9e226cff"
+        },
+        {
+          "offset": 9748653,
+          "bytes": 16,
+          "sha256": "009167444b7e31a2536ce3acc74bb895b145b2aae9aeabcd6ea9ff59a6047f55"
+        },
+        {
+          "offset": 9799657,
+          "bytes": 17,
+          "sha256": "62ceb6c3daa5d29b652f368cdd7681776c3d176d6e5c1f9afd77968daeae456f"
+        },
+        {
+          "offset": 9836978,
+          "bytes": 18,
+          "sha256": "279038e38677ed5720f12447742566a6479d5898fa8b603c5005d07df17c9a27"
+        },
+        {
+          "offset": 9837050,
+          "bytes": 18,
+          "sha256": "279038e38677ed5720f12447742566a6479d5898fa8b603c5005d07df17c9a27"
+        },
+        {
+          "offset": 9838641,
+          "bytes": 17,
+          "sha256": "b73909bd0c1cfd3c804b493aa8f1760abbc9edd6a60cefad6f351a6be8177953"
+        },
+        {
+          "offset": 9838738,
+          "bytes": 17,
+          "sha256": "b73909bd0c1cfd3c804b493aa8f1760abbc9edd6a60cefad6f351a6be8177953"
+        },
+        {
+          "offset": 9838823,
+          "bytes": 17,
+          "sha256": "b73909bd0c1cfd3c804b493aa8f1760abbc9edd6a60cefad6f351a6be8177953"
+        },
+        {
+          "offset": 9840905,
+          "bytes": 17,
+          "sha256": "b73909bd0c1cfd3c804b493aa8f1760abbc9edd6a60cefad6f351a6be8177953"
+        },
+        {
+          "offset": 9853741,
+          "bytes": 16,
+          "sha256": "e0915ee266172174266fbbce4649c8749e75ab4bd53940f884a5a94274ca9cdb"
         },
         {
           "offset": 9866703,
@@ -177,6 +295,96 @@
           "sha256": "166b53fd13d59765f1bcbfa0b55c8485b7f0e844e6e07ababc1d16ee4f44c97c"
         },
         {
+          "offset": 10134389,
+          "bytes": 18,
+          "sha256": "279038e38677ed5720f12447742566a6479d5898fa8b603c5005d07df17c9a27"
+        },
+        {
+          "offset": 10134453,
+          "bytes": 18,
+          "sha256": "279038e38677ed5720f12447742566a6479d5898fa8b603c5005d07df17c9a27"
+        },
+        {
+          "offset": 10138128,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10138224,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10138320,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10138416,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10138528,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10138624,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10138728,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10138824,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10138920,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10139016,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10139128,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10139232,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10139344,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10139452,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10139984,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
+          "offset": 10142304,
+          "bytes": 17,
+          "sha256": "c35381586492e64dd4c6951876a4a705f921ac825b9efc45967ccf07cefdc1b2"
+        },
+        {
           "offset": 10153452,
           "bytes": 17,
           "sha256": "f0da746c13872fcc75ed8029c5179ae03e4bf0b75fdec06c81d8df7c20c158a5"
@@ -185,6 +393,21 @@
           "offset": 10153549,
           "bytes": 17,
           "sha256": "f0da746c13872fcc75ed8029c5179ae03e4bf0b75fdec06c81d8df7c20c158a5"
+        },
+        {
+          "offset": 10161938,
+          "bytes": 18,
+          "sha256": "279038e38677ed5720f12447742566a6479d5898fa8b603c5005d07df17c9a27"
+        },
+        {
+          "offset": 10163253,
+          "bytes": 17,
+          "sha256": "b0cd0b92fc86467a6a87ae44113c95f86b67a4e879891fe9ead9836ec3b163a1"
+        },
+        {
+          "offset": 10165145,
+          "bytes": 16,
+          "sha256": "8f3515cdbe1b606909a725a2c1467d6ba7c4b5804dbcfc7e8d6ca65f33cb4b10"
         },
         {
           "offset": 10174472,
@@ -197,9 +420,34 @@
           "sha256": "cde1f426d12c4b080155c54659e03014ce57e03bb73fcd527c860ce800a57e45"
         },
         {
+          "offset": 10181870,
+          "bytes": 16,
+          "sha256": "8f3515cdbe1b606909a725a2c1467d6ba7c4b5804dbcfc7e8d6ca65f33cb4b10"
+        },
+        {
+          "offset": 10185241,
+          "bytes": 16,
+          "sha256": "237ead6fc3ec50ce45fc1c5a8017bf467e1f02db7490def3142878bff6793a88"
+        },
+        {
+          "offset": 10199767,
+          "bytes": 16,
+          "sha256": "237ead6fc3ec50ce45fc1c5a8017bf467e1f02db7490def3142878bff6793a88"
+        },
+        {
+          "offset": 10203978,
+          "bytes": 17,
+          "sha256": "703f098905de13e6696c505f3b216e238d602faa34b4ef1ba6b0a1009f251ddc"
+        },
+        {
           "offset": 10205781,
           "bytes": 17,
           "sha256": "f0da746c13872fcc75ed8029c5179ae03e4bf0b75fdec06c81d8df7c20c158a5"
+        },
+        {
+          "offset": 10206451,
+          "bytes": 16,
+          "sha256": "8f3515cdbe1b606909a725a2c1467d6ba7c4b5804dbcfc7e8d6ca65f33cb4b10"
         },
         {
           "offset": 10215144,
@@ -360,14 +608,54 @@
           "sha256": "b37caeb05c3153689d223f3bb1adc822b87012364c2acb5afdc0c570826c8ca7"
         },
         {
+          "offset": 2078969,
+          "bytes": 19,
+          "sha256": "89da83048877bd7da9f515f0c2763720a34ce76a2cab94d9a969c7045693618c"
+        },
+        {
+          "offset": 2079077,
+          "bytes": 17,
+          "sha256": "b73909bd0c1cfd3c804b493aa8f1760abbc9edd6a60cefad6f351a6be8177953"
+        },
+        {
+          "offset": 2154940,
+          "bytes": 17,
+          "sha256": "b73909bd0c1cfd3c804b493aa8f1760abbc9edd6a60cefad6f351a6be8177953"
+        },
+        {
+          "offset": 2155077,
+          "bytes": 17,
+          "sha256": "b73909bd0c1cfd3c804b493aa8f1760abbc9edd6a60cefad6f351a6be8177953"
+        },
+        {
+          "offset": 2155556,
+          "bytes": 16,
+          "sha256": "a50cfad219abca558f076f00ab4f3159dad5025beb96ddc56f3275b1ca8071b7"
+        },
+        {
           "offset": 2157541,
           "bytes": 19,
           "sha256": "2ed195967d8e9771d9a587bcbe08ad3ada61fbd567e46d725fb9450e911a568b"
         },
         {
+          "offset": 2158816,
+          "bytes": 19,
+          "sha256": "6eba5f77ec35a0f9f196acd29308e78325b95c38a8ae272e7488a9bb4726e4f0"
+        },
+        {
           "offset": 2171205,
           "bytes": 23,
           "sha256": "b39ae47b2b4aa84bd78911380c13ea9700417102cc149a4771a608129eb5516d"
+        },
+        {
+          "offset": 2174834,
+          "bytes": 16,
+          "sha256": "40e5451115364f49b695ab94b20d0c30427aa23518b6b09929cd5065c78cd912"
+        },
+        {
+          "offset": 2174866,
+          "bytes": 16,
+          "sha256": "40e5451115364f49b695ab94b20d0c30427aa23518b6b09929cd5065c78cd912"
         },
         {
           "offset": 2184829,
@@ -446,6 +734,11 @@
       },
       "ranges": [
         {
+          "offset": 1466096,
+          "bytes": 16,
+          "sha256": "e0915ee266172174266fbbce4649c8749e75ab4bd53940f884a5a94274ca9cdb"
+        },
+        {
           "offset": 1494493,
           "bytes": 17,
           "sha256": "9fd9a4db9b95c56d85934ae91783f1d3a763bdc28916262695a819c455b37252"
@@ -502,14 +795,14 @@
       },
       "ranges": [
         {
-          "offset": 99317,
-          "bytes": 17,
-          "sha256": "cf4b486f78084ab8026932de7e61e87a08bdbbf66192ced8db56f4520cbad455"
+          "offset": 99304,
+          "bytes": 30,
+          "sha256": "6f1f665f179d1b7add88081fd8ea908ee7f23af942a48ff5c78b432cd7267ec7"
         },
         {
-          "offset": 99555,
-          "bytes": 22,
-          "sha256": "3ca7fe75f4ae0632b29203785be1b48cec18c0b16d247e3aadcf0c3464d268a1"
+          "offset": 99552,
+          "bytes": 25,
+          "sha256": "228a87113054f2e9ff2f7eafda498167e1912beeb21dee78165cb811167650f5"
         }
       ]
     },
@@ -538,6 +831,48 @@
           "offset": 128072,
           "bytes": 18,
           "sha256": "973bc4d05f0d2687f2d3034a97255971185aee135d69ca19b2ad2a01d6ba1b70"
+        }
+      ]
+    },
+    {
+      "binary": "overlay_toolchain/tcc/i386-win32-tcc.exe",
+      "binary_sha256": "fec8d9e6ff9430f6a58b8dbf3dd5c320501275cd999ebd47cb92021653565bed",
+      "package": {
+        "name": "TinyCC win64 binary distribution",
+        "version": "0.9.27",
+        "archive_url": "https://download.savannah.gnu.org/releases/tinycc/tcc-0.9.27-win64-bin.zip",
+        "cached_archive_sha256": "34a721949a2583fdff725312da092fa0f5f1f284b702e6f811c6954714faabb2",
+        "member": "tcc/i386-win32-tcc.exe",
+        "recipe": "tools/fetch_tcc.ps1",
+        "recipe_sha256": "c4ff1ede4494c77d3a9d8f1c54c200c3d5ec04eccdb06bbc4e551fb19edf18bd",
+        "receipt_scope": "Whole shipped binary equals the member of the locally cached archive named by the engine recipe. SHA-256 records observed local archive/member identity; no fresh download or signature verification; individual field semantics not inferred."
+      },
+      "ranges": [
+        {
+          "offset": 142994,
+          "bytes": 19,
+          "sha256": "ba391bf7fda5b194a0b03902dda666edc75401c369f94070356c73935cf7fcb3"
+        }
+      ]
+    },
+    {
+      "binary": "overlay_toolchain/tcc/libtcc.dll",
+      "binary_sha256": "e08569d34baf5c546c9a19c5e6d0b5993f196f41e5eaebb10e54c71b591092bc",
+      "package": {
+        "name": "TinyCC win64 binary distribution",
+        "version": "0.9.27",
+        "archive_url": "https://download.savannah.gnu.org/releases/tinycc/tcc-0.9.27-win64-bin.zip",
+        "cached_archive_sha256": "34a721949a2583fdff725312da092fa0f5f1f284b702e6f811c6954714faabb2",
+        "member": "tcc/libtcc.dll",
+        "recipe": "tools/fetch_tcc.ps1",
+        "recipe_sha256": "c4ff1ede4494c77d3a9d8f1c54c200c3d5ec04eccdb06bbc4e551fb19edf18bd",
+        "receipt_scope": "Whole shipped binary equals the member of the locally cached archive named by the engine recipe. SHA-256 records observed local archive/member identity; no fresh download or signature verification; individual field semantics not inferred."
+      },
+      "ranges": [
+        {
+          "offset": 142050,
+          "bytes": 19,
+          "sha256": "ba391bf7fda5b194a0b03902dda666edc75401c369f94070356c73935cf7fcb3"
         }
       ]
     }
