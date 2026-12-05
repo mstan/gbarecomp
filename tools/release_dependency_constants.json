@@ -1,0 +1,164 @@
+{
+  "format_version": 2,
+  "byte_order": "little",
+  "tables": [
+    {
+      "id": "ryu-min-block-2",
+      "bytes": 69,
+      "prefix_hex": "00000000000001010203030404050506060707080809090a0b0b0c0c0d0d0e0e",
+      "sha256": "2ec90fef7ef2931c1b214e4a91cb4f505a84ee9039d5167b36c7324e44e92f4a",
+      "source": {
+        "url": "https://github.com/gcc-mirror/gcc/blob/releases/gcc-15.2.0/libstdc%2B%2B-v3/src/c%2B%2B17/ryu/d2fixed_full_table.h",
+        "file_sha256": "6582e6b058ae40371b730dfcdfe4e2fccea314e21a9ab592d703428a781581a1",
+        "symbol": "MIN_BLOCK_2",
+        "license": "Apache-2.0 OR BSL-1.0"
+      }
+    },
+    {
+      "id": "ryu-digit-table",
+      "bytes": 200,
+      "prefix_hex": "3030303130323033303430353036303730383039313031313132313331343135",
+      "sha256": "bedfbc17dfedc3a783c817da8b2eec13baff8e36c4e6a61c346332973895315a",
+      "source": {
+        "url": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-15.2.0/libstdc%2B%2B-v3/src/c%2B%2B17/ryu/digit_table.h",
+        "file_sha256": "8b782573abc0b8554d74163ae6c02f0beb5c30d1e63eaebdb0ddf2c98d817e01",
+        "symbol": "DIGIT_TABLE",
+        "license": "Apache-2.0 OR BSL-1.0"
+      }
+    },
+    {
+      "id": "angle-yytable",
+      "bytes": 7134,
+      "prefix_hex": "870091009b00b1009a001301a300a4001b0176007700630164011e01e600b900",
+      "sha256": "e21f11051e3cbf4b61d95452d3e03236888fe9cfd473996fad71209a5dc1da3a",
+      "source": {
+        "url": "https://github.com/google/angle/blob/890b5d8f/src/compiler/translator/glslang_tab_autogen.cpp",
+        "file_sha256": "27df0339149705b869613b545cebd7618d39b56a4b95d287830dcfddde58df81",
+        "symbol": "yytable",
+        "license": "BSD-3-Clause; Bison skeleton exception"
+      }
+    },
+    {
+      "id": "angle-yyr1",
+      "bytes": 660,
+      "prefix_hex": "0000b900ba00ba00bb00bc00bc00bc00bc00bc00bc00bc00bd00bd00bd00bd00",
+      "sha256": "44dc57a9a81d64b1017f29460b53399b1b04007139f96e329557fc501aed9b69",
+      "source": {
+        "url": "https://github.com/google/angle/blob/890b5d8f/src/compiler/translator/glslang_tab_autogen.cpp",
+        "file_sha256": "27df0339149705b869613b545cebd7618d39b56a4b95d287830dcfddde58df81",
+        "symbol": "yyr1",
+        "license": "BSD-3-Clause; Bison skeleton exception"
+      }
+    },
+    {
+      "id": "angle-yycheck",
+      "bytes": 7134,
+      "prefix_hex": "000034007a0094007a00b8007f007f00be000000000009011101c900a5009f00",
+      "sha256": "7e264701de64adaf702bc531f7decf062f27cceb768f6b14c316abbf2b74117f",
+      "source": {
+        "url": "https://github.com/google/angle/blob/890b5d8f/src/compiler/translator/glslang_tab_autogen.cpp",
+        "file_sha256": "27df0339149705b869613b545cebd7618d39b56a4b95d287830dcfddde58df81",
+        "symbol": "yycheck",
+        "license": "BSD-3-Clause; Bison skeleton exception"
+      }
+    },
+    {
+      "id": "sdl-gl-blend-factors",
+      "bytes": 40,
+      "prefix_hex": "0000000001000000000300000103000002030000030300000603000007030000",
+      "sha256": "532d6ce0732ed3752d684abcb5f5cfaaa9a3868ffe28bfd9c65e530de4819dfb",
+      "source": {
+        "url": "https://github.com/libsdl-org/SDL/blob/release-2.32.10/src/render/opengl/SDL_render_gl.c",
+        "file_sha256": "b363b66e314329dd240a0ca72e8ae1ed1564a102b6cfb0505ac8c1ae3c548337",
+        "symbol": "GetBlendFunc(SDL_BlendFactor)",
+        "license": "Zlib",
+        "also_defined_by": {
+          "url": "https://github.com/libsdl-org/SDL/blob/release-2.32.10/src/render/opengles2/SDL_render_gles2.c",
+          "file_sha256": "c1abcd90549d4f40afb2b9cf10783c7ecc1727b680fdf78daf18bfd87ff6f5cb",
+          "symbol": "GetBlendFunc(SDL_BlendFactor)",
+          "license": "Zlib"
+        },
+        "enum_definitions": {
+          "url": "https://github.com/libsdl-org/SDL/blob/release-2.32.10/include/SDL_opengl.h",
+          "file_sha256": "c4d2857e757b2b2a83d7531cbeda19c383ad6d16648ab9b7544fc0a74eb2ff13",
+          "symbol": "GL_ZERO, GL_ONE, GL_SRC_*, GL_DST_*",
+          "license": "Zlib"
+        }
+      }
+    },
+    {
+      "id": "sdl-joystick-events",
+      "bytes": 32,
+      "prefix_hex": "0006000001060000020600000306000004060000050600000606000007060000",
+      "sha256": "bb3009d792f9be681676bc1dc69e90ddee79919df2f8ce6aebdd9310100d4cd6",
+      "source": {
+        "url": "https://github.com/libsdl-org/SDL/blob/release-2.32.10/src/joystick/SDL_joystick.c",
+        "file_sha256": "f0fc796182edc9d4c80e0259d758f39a7038c344c2a8260b9d85974f6cf9fa39",
+        "symbol": "SDL_JoystickEventState::event_list",
+        "license": "Zlib",
+        "enum_definitions": {
+          "url": "https://github.com/libsdl-org/SDL/blob/release-2.32.10/include/SDL_events.h",
+          "file_sha256": "ceb7bc717342e652e2c432fd1dd08a5508575cea6bd8615fb4ddea63c071ddc4",
+          "symbol": "SDL_JOYAXISMOTION..SDL_JOYBATTERYUPDATED",
+          "license": "Zlib"
+        }
+      },
+      "reviewed_zero_prefix": {
+        "bytes": 3,
+        "binary_sha256": "47a3b27654832d9f7e5719c88078210a3dbfd6407b559c5a3c4eb8ab7d0ebdb6"
+      }
+    },
+    {
+      "id": "gcc-clz-tab",
+      "bytes": 256,
+      "prefix_hex": "0001020203030303040404040404040405050505050505050505050505050505",
+      "sha256": "14a5d850c255623f9472e3c650abce0c78d32f0276b315b3a276a0462d97a1ac",
+      "source": {
+        "url": "https://github.com/gcc-mirror/gcc/blob/releases/gcc-15.2.0/libgcc/libgcc2.c",
+        "file_sha256": "00bd4be43efbd9f70f6c8918cfaf7453d5bc1516c469ecb38da8777da4850fcc",
+        "symbol": "__clz_tab",
+        "derivation": "bit_length(n), n=0..255",
+        "license": "GPL-3.0-or-later WITH GCC-exception-3.1"
+      }
+    },
+    {
+      "id": "gcc-deque-length-error",
+      "bytes": 48,
+      "prefix_hex": "63616e6e6f7420637265617465207374643a3a6465717565206c617267657220",
+      "sha256": "d09624e8db4fbfc0cf2579c51cefefd1000468034d0626d394968b7d7ee50517",
+      "source": {
+        "url": "https://github.com/gcc-mirror/gcc/blob/releases/gcc-15.2.0/libstdc%2B%2B-v3/include/bits/stl_deque.h",
+        "file_sha256": "8ee15f7e3c828b2ef73181ee9fcfaaeb51076988c3da32f218dda8c81bba7c20",
+        "symbol": "std::deque::_S_check_init_len exception literal",
+        "source_line": 1970,
+        "license": "GPL-3.0-or-later WITH GCC-exception-3.1"
+      }
+    },
+    {
+      "id": "mingw-gdtoa-tens",
+      "bytes": 184,
+      "prefix_hex": "000000000000f03f000000000000244000000000000059400000000000408f40",
+      "sha256": "54163634aebd5768e4be0af562cc018eb2e45008d13f13f14366be52c290193d",
+      "source": {
+        "url": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/40ab95d18/mingw-w64-crt/gdtoa/misc.c",
+        "file_sha256": "3d6949ad504d8587923256bb90693587fdf68200eb7fb50dd8f48707f75e52d6",
+        "source_line": 837,
+        "symbol": "tens[23]",
+        "derivation": "IEEE-754 binary64 little-endian encodings of 1e0 through 1e22",
+        "license": "Lucent permission notice (David M. Gay gdtoa)"
+      }
+    }
+  ],
+  "padding_pairs": [
+    {
+      "before": "ryu-digit-table",
+      "after": "ryu-min-block-2",
+      "max_zero_bytes": 31
+    },
+    {
+      "before": "angle-yyr1",
+      "after": "angle-yycheck",
+      "max_zero_bytes": 31
+    }
+  ]
+}

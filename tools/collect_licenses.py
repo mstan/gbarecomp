@@ -130,7 +130,8 @@ def collect(args):
         packages = {"gcc-libs", "libwinpthread", "SDL2"}
         for library, package in (("zlib1.dll", "zlib"), ("libEGL.dll", "angleproject"),
                                  ("libGLESv2.dll", "angleproject"), ("libpng16-16.dll", "libpng"),
-                                 ("libbrotlidec.dll", "brotli"), ("libbrotlicommon.dll", "brotli")):
+                                 ("libbrotlidec.dll", "brotli"), ("libbrotlicommon.dll", "brotli"),
+                                 ("libxml2-16.dll", "libxml2")):
             if (shipped / library).is_file():
                 packages.add(package)
         for package in sorted(packages):
@@ -157,6 +158,8 @@ def collect(args):
         tinycc_source(archive, output / "TinyCC")
 
     if getattr(args, 'archive_root', None):
+        # Includes the pinned LZ4 notice as well as archive/codec source inputs;
+        # MinGW does not install a separate share/licenses/lz4 directory.
         archive_notices(args)
 
     identities = []
