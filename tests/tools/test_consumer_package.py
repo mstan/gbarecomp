@@ -66,6 +66,11 @@ class PackageContract(unittest.TestCase):
                                  if any(str(part).endswith("collect_licenses.py") for part in call.args)]
                 self.assertEqual(len(license_calls), 1)
                 self.assertIn("--title-root", license_calls[0])
+                # The title executable is declared as the project's own program;
+                # any other shipped binary needs a notice mapping of its own.
+                program = list(map(str, license_calls[0]))
+                self.assertEqual(program[program.index("--program") + 1],
+                                 "Fixture.exe" if os.name == "nt" else "Fixture")
                 self.assertTrue(any(str(part).endswith("check_release_artifact.py")
                                     for call in notices.call_args_list for part in call.args))
             stage = next(path for path in (root / "out").iterdir() if path.is_dir())

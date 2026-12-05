@@ -177,3 +177,23 @@ TinyCC 0.9.27 recipe for the complete overlay compiler and headers. Packaging
 caches remain in the build tree. Linux AppImages accept committed PNG or SVG
 icons, or the supported filled-path Android vector XML used by an existing
 title; the shared packager performs that existing XML-to-PNG conversion.
+
+Notices are fail-closed. `tools/collect_licenses.py` maps every shipped
+binary, statically linked runtime and font to its notice before staging, and
+stops packaging when one has no mapping or a mapped text is missing:
+- the title executable is the project's own program (`--program`);
+- toolchain DLLs must be unmodified files of the MinGW toolchain and take its
+  MSYS2 `share/licenses` folder; archive DLLs need the archive recipe; the
+  HQx module needs its staged source and notices; overlay binaries need TinyCC;
+- a binary that carries the MinGW-w64 startup code (detected in the binary)
+  adds the toolchain's `share/licenses/crt` notices; a GNU-linked binary without
+  that runtime is refused;
+- the bundled ANGLE libraries must be a reviewed build: their compiled-in
+  third-party code is listed, with binary evidence per component, in
+  `tools/notices/catalog.json`, and its upstream texts ship under
+  `licenses/angleproject/third_party` with `THIRD_PARTY.md`;
+- fonts and the flag sheet must match reviewed files, whose full licence texts
+  ship under `licenses/fonts` and `licenses/images`.
+Texts under `tools/notices` are byte-exact upstream files (or a named line
+range of one), each with its source URL and SHA-256 in the catalog. A new
+toolchain DLL, ANGLE build or font is added there after review.
