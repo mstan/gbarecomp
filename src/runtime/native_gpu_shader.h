@@ -281,7 +281,7 @@ void main() {
     }
     ivec4 authored_primitive=policy(5,physical_x);
     if((authored_primitive.z&1)!=0 && ((authored_primitive.z&8)!=0 || (control&16)!=0))
-        insert_pixel(top,second,Pixel(uint(authored_primitive.x),authored_primitive.y,4,(authored_primitive.z&2)!=0 && (control&32)!=0,(authored_primitive.z&4)!=0,true));
+        insert_pixel(top,second,Pixel(uint(authored_primitive.x),authored_primitive.y,4,(authored_primitive.z&2)!=0,(authored_primitive.z&4)!=0,true));
     if(w.w!=0)insert_pixel(top,second,Pixel(uint(authored_primitive.w),-1,0,false,false,true));
     uint color=top.color;
     if((effect==1 || top.layer==4) && top.t1 && second.valid && second.t2 && !(top.layer==4 && second.layer==4))color=blend(color,second.color,alpha&31,(alpha>>8)&31);

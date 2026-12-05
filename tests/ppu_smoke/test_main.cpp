@@ -932,6 +932,14 @@ void test_authored_margin_objects_preserve_center_and_depth() {
     f.ppu.render(wide.data(),0x1100,f.io.data(),f.vram.data(),f.oam.data(),f.pal.data());
     expect_pixel(wide.data(),132,0,132,"authored semitransparent OBJ lost alpha");
     expect_pixel(wide.data()+24*3,0,0,255,"authored alpha changed native center");
+    // Authored weather remains semi-transparent when the native window
+    // disables color effects and OBJ visibility outside the stock viewport.
+    gba::g_ws_authored_margin_layers = 1;
+    f.ppu.render(wide.data(),0x3100,f.io.data(),f.vram.data(),f.oam.data(),f.pal.data());
+    expect_pixel(wide.data(),132,0,132,"window mask made authored left OBJ opaque");
+    expect_pixel(wide.data()+264*3,132,0,132,"window mask made authored right OBJ opaque");
+    expect_pixel(wide.data()+24*3,0,0,255,"authored window alpha changed native center");
+    gba::g_ws_authored_margin_layers = 0;
     margin_object_semitransparent = false;
     f.ppu.render(wide.data(),0x0100,f.io.data(),f.vram.data(),f.oam.data(),f.pal.data());
     expect_pixel(wide.data(),0,0,255,"authored NPC ignored OBJ disable");
