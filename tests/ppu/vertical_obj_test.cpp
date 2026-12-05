@@ -1,4 +1,5 @@
 #include "gba_ppu.h"
+#include "gpu_fixture.h"
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -32,7 +33,7 @@ void periodic_objects() {
     put(io,0x40,0x2878);put(io,0x44,0x00a0);
     put(io,0x48,0x003f);put(io,0x4a,0x003f);
     put(io,0x50,0x0140);put(io,0x52,0x0808);
-    auto reference=std::make_unique<gba::GbaPpu>();
+    auto reference=std::make_unique<test_gpu::Ppu>();
     std::vector<std::uint8_t> native(240*160*3);
     for(unsigned scene=0;scene<5;++scene) {
         // The game already publishes the two pieces at the native seam.
@@ -50,7 +51,7 @@ void periodic_objects() {
         gba::g_ws_obj_x_period_provider=repeat_world;
         reference->render(native.data(),display,io.data(),vram.data(),oam.data(),pal.data());
         for(unsigned width : {288u,480u}) {
-            auto wide=std::make_unique<gba::GbaPpu>();
+            auto wide=std::make_unique<test_gpu::Ppu>();
             const unsigned left=(width-240)/2;
             wide->set_view_margins(left,left,0,0);
             for(unsigned y=0;y<160;++y)
@@ -73,7 +74,7 @@ void periodic_objects() {
     // HUD objects keep ordinary placement even while the world repeats.
     object(2,0x0200,0,0);object(3,0x0200,0,0);object(4,24,70,0);
     put(io,0x4a,0x003f);
-    auto wide=std::make_unique<gba::GbaPpu>();wide->set_view_margins(120,120,0,0);
+    auto wide=std::make_unique<test_gpu::Ppu>();wide->set_view_margins(120,120,0,0);
     for(unsigned y=0;y<160;++y)wide->render_scanline(y,0x1140,io.data(),vram.data(),oam.data(),pal.data());
     wide->mark_framebuffer_latched();const auto* rgb=wide->latched_framebuffer();
     CHECK(rgb[(24*480+190)*3]>200 && rgb[(24*480+430)*3]==0);
@@ -84,7 +85,7 @@ void periodic_objects() {
 }
 int main() {
     periodic_objects();
-    auto ppu=std::make_unique<gba::GbaPpu>();
+    auto ppu=std::make_unique<test_gpu::Ppu>();
     ppu->set_view_margins(65,65,12,36);
     std::array<std::uint8_t,0x400> io{},oam{},pal{};
     std::array<std::uint8_t,0x18000> vram{};

@@ -1,4 +1,5 @@
 #include "gba_ppu.h"
+#include "gpu_fixture.h"
 #include "gba_bus.h"
 #include "gba_color.h"
 #include "gba_simulation_state.h"
@@ -69,8 +70,8 @@ void filter_precision() {
 }
 void run(unsigned scale, bool wide, bool effects) {
     auto bus = std::make_unique<gba::GbaBus>();
-    auto native = std::make_unique<gba::GbaPpu>();
-    auto enhanced = std::make_unique<gba::GbaPpu>();
+    auto native = std::make_unique<test_gpu::Ppu>();
+    auto enhanced = std::make_unique<test_gpu::Ppu>();
     bus->rtc().set_emulated_clock(0);
     enhanced->set_internal_resolution(scale, authorize);
     if (wide) for (auto* p : {native.get(), enhanced.get()}) p->set_view_margins(42, 43, 0, 0);
@@ -117,10 +118,18 @@ void run(unsigned scale, bool wide, bool effects) {
     // Whole-session snapshots intentionally reject a widened canonical PPU.
     // Netplay exercises expansion through its separate native-state mirror.
     if (!wide) CHECK(gba::save_device_state(*bus,*native)==gba::save_device_state(*bus,*enhanced));
+    const unsigned width = native->render_width(), left = native->view_extra_left();
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    const auto hd_pixels=test_gpu::scaled_pixels(*enhanced);
+    const auto* hd=hd_pixels.data();
+    CHECK(enhanced->native_draw_frame() && enhanced->native_draw_rows()>0);
+    CHECK(enhanced->native_draw_frame()->sampled_width()==width*scale);
+    CHECK(hd_pixels.size()==size_t(width)*160u*scale*scale*3u);
+#else
     const auto* hd = enhanced->high_resolution_framebuffer();
     CHECK(hd && enhanced->high_resolution()->samples() > 0);
-    const unsigned width = native->render_width(), left = native->view_extra_left();
     CHECK(enhanced->high_resolution()->width()==width*scale);
+#endif
     // Every original sample still reproduces the native compositor exactly,
     // including HUD occlusion, palette precision, alpha and negative margins.
     const auto* canonical = native->latched_framebuffer();
@@ -138,12 +147,19 @@ void run(unsigned scale, bool wide, bool effects) {
         CHECK(std::memcmp(subpixel,expected,3)==0);
         CHECK(std::memcmp(subpixel,canonical+(size_t(13)*width+left+13)*3,3)!=0);
     }
-    enhanced->reset(); CHECK(!enhanced->high_resolution_framebuffer());
+    const auto has_picture=[&] {
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+        return enhanced->native_draw_frame()!=nullptr;
+#else
+        return enhanced->high_resolution_framebuffer()!=nullptr;
+#endif
+    };
+    enhanced->reset(); CHECK(!has_picture());
     enhanced->render_scanline(40,0x0501,io.data(),bus->vram_ptr(),bus->oam_ptr(),bus->pal_ptr());
-    enhanced->mark_framebuffer_latched(); CHECK(!enhanced->high_resolution_framebuffer());
-    frame(); CHECK(enhanced->high_resolution_framebuffer());
-    enhanced->set_view_margins(5,6,0,0); CHECK(!enhanced->high_resolution_framebuffer());
-    enhanced->set_internal_resolution(1); CHECK(!enhanced->high_resolution_framebuffer());
+    enhanced->mark_framebuffer_latched(); CHECK(!has_picture());
+    frame(); CHECK(has_picture());
+    enhanced->set_view_margins(5,6,0,0); CHECK(!has_picture());
+    enhanced->set_internal_resolution(1); CHECK(!has_picture());
 }
 }
 int main() {

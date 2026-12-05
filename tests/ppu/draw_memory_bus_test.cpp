@@ -15,8 +15,8 @@ int main() {
     auto bus = std::make_unique<gba::GbaBus>();
     auto ppu = std::make_unique<gba::GbaPpu>();
     bus->rtc().set_emulated_clock(0); // Canonical device snapshots require the session RTC timeline.
-    CHECK(!bus->draw_memory_supported());
-    bus->enable_draw_memory(); CHECK(bus->draw_memory_supported());
+    CHECK(bus->draw_memory_supported());
+    CHECK(bus->enable_draw_memory()); // Re-enabling the native journal is idempotent.
     std::vector<std::uint8_t> replica(gba::GbaDrawMemory::kVramBytes);
     std::uint64_t sequence = 0;
     auto publish = [&] {
@@ -49,7 +49,7 @@ int main() {
             CHECK(region==gba::BusWriteRegion::Vram); ++calls; return suppress;
         }
     } observer;
-    bus->set_write_observer(&observer); CHECK(!bus->draw_memory());
+    bus->set_write_observer(&observer); CHECK(bus->draw_memory());
     CHECK(!bus->try_write_draw_vram(0,std::span(before).first(1)));
     bus->write8(0x06000123,0x5a); bus->write16(0x06000234,0x5678);
     bus->write32(0x06000345,0xabcdef01); CHECK(observer.calls==3);
@@ -68,10 +68,16 @@ int main() {
     bus->write32(0x06000000,0x2468ace0); publish();
     CHECK(gba::load_device_state(*bus,*ppu,canonical)); CHECK(publish().reset);
 
-    auto* escaped = bus->vram_ptr(); CHECK(!bus->draw_memory_supported());
-    escaped[0]=0xcc; bus->enable_draw_memory(); CHECK(!bus->draw_memory());
+    auto* escaped = bus->vram_ptr(); CHECK(bus->draw_memory_supported());
+    escaped[0]=0xcc; CHECK(bus->enable_draw_memory()); CHECK(bus->draw_memory());
+    publish(); CHECK(replica[0]==0xcc);
     auto early_alias = std::make_unique<gba::GbaBus>();
-    auto* retained=early_alias->vram_ptr(); early_alias->enable_draw_memory();
-    retained[0]=0xdd; CHECK(!early_alias->draw_memory_supported());
+    auto* retained=early_alias->vram_ptr(); CHECK(early_alias->enable_draw_memory());
+    retained[0]=0xdd; CHECK(early_alias->draw_memory_supported());
+    // Escaped aliases stay on the same native consumer; publication compares
+    // the blocks that can change outside the bus's tracked store methods.
+    auto alias_delta=early_alias->draw_memory()->publish(early_alias->vram_read_view());
+    CHECK(gba::GbaDrawMemory::apply(alias_delta,replica,sequence));
+    CHECK(replica[0]==0xdd);
     std::puts("draw memory real bus: stores/mirrors/bulk overlap/observer/suppression/native and canonical restore/escaped aliases passed");
 }
