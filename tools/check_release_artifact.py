@@ -12,6 +12,7 @@ from __future__ import annotations
 # https://github.com/mstan/nesrecomp/blob/master/tools/check_embedded_data.py
 # Keep the compiled-code/data distinction; no whole-image/function exemption.
 import argparse
+import ast
 import hashlib
 from itertools import islice
 import json
@@ -36,6 +37,20 @@ _SIGNED_SQUARE_DELTAS = bytes((n * n if n < 8 else -(16 - n) ** 2) & 255
 # edit must receive a new source review before it can supply table proofs.
 _REVIEWED_IMGUI_SOURCE_SHA256 = '98043978cc3102ac03f1f1997865a89fa0b2e0466896271653f8f3443626f5ce'
 _REVIEWED_STB_WRITE_SOURCE_SHA256 = 'cbd5f0ad7a9cf4468affb36354a1d2338034f2c12473cf1a8e32053cb6914a05'
+_REVIEWED_STB_IMAGE_SOURCE_SHA256 = '866095d4107665b4f2ac84e5aa25c7b4bd2f89c5408348c87fdec8891661cace'
+_REVIEWED_TINYFD_SOURCE_SHA256 = '08a6f1e82c2dc88e90e21f279ccf75c96ad6ae860e60f5cdbc7c6e0419e35e54'
+# Four complete Windows dialog literals, including their UTF-16 terminators.
+# These are reviewed source locations and payloads, never matching ROM text.
+_REVIEWED_TINYFD_LITERALS = (
+    ('tinyfd_notifyPopupW_hta_template', 1302, 978,
+     '4284cfa996485849d6efc5ee6f742a14ebc07b3a1d384223b68a6f6dbdb8e4d6'),
+    ('tinyfd_inputBoxW_quote_guard', 1392, 140,
+     '319e914cce3e312c38e15e0192754a3996510422bcb2b9f67d1a5606c975ac4d'),
+    ('tinyfd_inputBoxW_hta_template', 1451, 908,
+     '6b0575f3fb4c187f5b17f28dd10797769cafb894cb219abf606f089fcc5a4128'),
+    ('tinyfd_inputBoxW_vbscript_handlers', 1476, 908,
+     '2c89b6fb7434746eb923fc5edcfa79c8f8dda4a7adc637d19b51b34dcc7b98d2'),
+)
 
 def linear(run: bytes) -> bool:
     if len(run) < 3:
@@ -78,7 +93,7 @@ def trivial(window: bytes) -> bool:
 
 
 def independent_source_arrays(cache):
-    """Literal integer tables from the pinned permissive UI dependency.
+    """Reviewed complete constants from the pinned permissive UI dependency.
 
     Read committed Git blobs, not arbitrary local data or original images.
     A complete table must occur in a binary before any of its windows qualify.
@@ -156,11 +171,69 @@ def independent_source_arrays(cache):
             source_sha256=source_hash, source_line=text[:match.start()].count('\n') + 1,
             license='MIT (stb alternative A)', license_source='recomp-ui/' + source,
             license_line=text[:license_at].count('\n') + 1, license_sha256=source_hash))
+
+    source = 'src/third_party/stb_image.h'
+    raw = git(ui, 'show', revision + ':' + source)
+    source_hash = hashlib.sha256(raw).hexdigest()
+    if source_hash != _REVIEWED_STB_IMAGE_SOURCE_SHA256:
+        raise ValueError('Independent UI DEFLATE-table source changed; review before packaging')
+    text = raw.decode('utf-8')
+    license_at = text.find('ALTERNATIVE A - MIT License')
+    if license_at < 0 or 'Permission is hereby granted, free of charge' not in text[license_at:]:
+        raise ValueError('Independent UI DEFLATE-table license requires review')
+    declaration = r'static\s+const\s+int\s+stbi__zlength_extra\s*\[31\]\s*=\s*\{(.*?)\};'
+    matches = list(re.finditer(declaration, text, re.S))
+    if len(matches) != 1:
+        raise ValueError('Reviewed UI DEFLATE table declaration is missing or ambiguous')
+    match = matches[0]
+    body = re.sub(r'/\*.*?\*/|//[^\n]*', '', match[1], flags=re.S)
+    if not re.fullmatch(r'\s*(?:[0-9]+\s*,\s*)*[0-9]+\s*,?\s*', body):
+        raise ValueError('Reviewed UI DEFLATE table must contain decimal elements')
+    values = [int(value.strip()) for value in body.split(',') if value.strip()]
+    if (len(values) != 31 or any(not 0 <= value <= 255 for value in values) or
+            hashlib.sha256(bytes(values)).hexdigest() !=
+            '340c10c3d5cad8ac3bbcdce66c2405c1816e712a2742bdaf84662b640c2a0af0'):
+        raise ValueError('Reviewed UI DEFLATE table payload changed')
+    # The observed representation stores every source element in one byte.
+    # Require all 31 elements, with no allowance for following alignment.
+    arrays.append(dict(values=values, element_bytes=1, signed=False,
+        table='stbi__zlength_extra', source='recomp-ui/' + source,
+        source_commit=revision, source_sha256=source_hash,
+        source_line=text[:match.start()].count('\n') + 1,
+        license='MIT (stb alternative A)', license_source='recomp-ui/' + source,
+        license_line=text[:license_at].count('\n') + 1, license_sha256=source_hash))
+
+    source = 'src/third_party/tinyfiledialogs.c'
+    raw = git(ui, 'show', revision + ':' + source)
+    source_hash = hashlib.sha256(raw).hexdigest()
+    if source_hash != _REVIEWED_TINYFD_SOURCE_SHA256:
+        raise ValueError('Independent UI dialog-literal source changed; review before packaging')
+    if not raw.startswith(b'/* SPDX-License-Identifier: Zlib'):
+        raise ValueError('Independent UI dialog-literal license requires review')
+    lines = raw.decode('utf-8').splitlines(keepends=True)
+    for name, line, size, payload_hash in _REVIEWED_TINYFD_LITERALS:
+        if line > len(lines) or 'L"' not in lines[line - 1]:
+            raise ValueError('Reviewed UI dialog-literal source line changed')
+        # C translation-phase 2 removes physical backslash-newline pairs.
+        # Decode only the first wide literal on this exact reviewed line.
+        tail = re.sub(r'\\\r?\n', '', ''.join(lines[line - 1:]))
+        match = re.search(r'\bL("(?:\\.|[^"\\])*")', tail, re.S)
+        if not match:
+            raise ValueError('Reviewed UI dialog wide literal is missing')
+        payload = ast.literal_eval(match[1]).encode('utf-16-le') + b'\0\0'
+        if len(payload) != size or hashlib.sha256(payload).hexdigest() != payload_hash:
+            raise ValueError('Reviewed UI dialog-literal payload changed')
+        arrays.append(dict(values=list(payload), element_bytes=1, signed=False,
+            literal=name, encoding='UTF-16LE', source='recomp-ui/' + source,
+            source_commit=revision, source_sha256=source_hash, source_line=line,
+            payload_sha256=payload_hash, license='Zlib',
+            license_source='recomp-ui/' + source, license_line=1,
+            license_sha256=source_hash))
     return arrays
 
 
 def independent_source_ranges(blob, arrays):
-    """Complete source tables and their bounded, source-proven alignment."""
+    """Complete source constants and their bounded, source-proven alignment."""
     if len(blob) < 6:
         return []
     if blob[:2] == b'MZ' or blob[:4] == b'\x7fELF' and blob[5] == 1:
@@ -177,7 +250,9 @@ def independent_source_ranges(blob, arrays):
         while at >= 0:
             proof = {key: value for key, value in array.items() if key != 'values'}
             regions.append(dict(proof, offset=at, bytes=len(data), byte_order=order,
-                classification='independent permissive-source integer table'))
+                classification=('independent permissive-source UTF-16 dialog literal'
+                    if array.get('encoding') == 'UTF-16LE'
+                    else 'independent permissive-source integer table')))
             at = blob.find(data, at + 1)
 
     # A window may straddle this pair's linker alignment. Require both exact

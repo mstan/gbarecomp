@@ -107,6 +107,19 @@
         "bytes": 3,
         "binary_sha256": "47a3b27654832d9f7e5719c88078210a3dbfd6407b559c5a3c4eb8ab7d0ebdb6"
       }
+    },
+    {
+      "id": "gcc-clz-tab",
+      "bytes": 256,
+      "prefix_hex": "0001020203030303040404040404040405050505050505050505050505050505",
+      "sha256": "14a5d850c255623f9472e3c650abce0c78d32f0276b315b3a276a0462d97a1ac",
+      "source": {
+        "url": "https://github.com/gcc-mirror/gcc/blob/releases/gcc-15.2.0/libgcc/libgcc2.c",
+        "file_sha256": "00bd4be43efbd9f70f6c8918cfaf7453d5bc1516c469ecb38da8777da4850fcc",
+        "symbol": "__clz_tab",
+        "derivation": "bit_length(n), n=0..255",
+        "license": "GPL-3.0-or-later WITH GCC-exception-3.1"
+      }
     }
   ],
   "padding_pairs": [
@@ -119,6 +132,414 @@
       "before": "angle-yyr1",
       "after": "angle-yycheck",
       "max_zero_bytes": 31
+    }
+  ],
+  "distribution_occurrences": [
+    {
+      "binary": "libGLESv2.dll",
+      "binary_sha256": "50ec0a8e4b060fa3a965bf922dd244752122c794bff2b0a851a5f4780e254add",
+      "package": {
+        "name": "mingw-w64-x86_64-angleproject",
+        "version": "2.1.r25748.890b5d8f-3",
+        "archive_url": "https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-angleproject-2.1.r25748.890b5d8f-3-any.pkg.tar.zst",
+        "member": "mingw64/bin/libGLESv2.dll",
+        "source_url": "https://github.com/google/angle/tree/890b5d8f",
+        "installed_package_validation": [
+          "sha256",
+          "pgp"
+        ],
+        "receipt_scope": "Local installed package .MTREE and validation flags; no fresh signature verification"
+      },
+      "ranges": [
+        {
+          "offset": 8891909,
+          "bytes": 16,
+          "sha256": "76335ab9b8d200b865c32b62af5657ccf136d9805d0855df4438511c17b36293"
+        },
+        {
+          "offset": 9198209,
+          "bytes": 19,
+          "sha256": "2ed195967d8e9771d9a587bcbe08ad3ada61fbd567e46d725fb9450e911a568b"
+        },
+        {
+          "offset": 9457015,
+          "bytes": 19,
+          "sha256": "c6aba1f82bf2966a4c2b85123921629373fc093381cc3dc94e64b2520c7ed87d"
+        },
+        {
+          "offset": 9866703,
+          "bytes": 17,
+          "sha256": "59ae5228392ff39843f523a8723f608a474c07ac729d7b972a344bb596c65dd1"
+        },
+        {
+          "offset": 9920023,
+          "bytes": 16,
+          "sha256": "166b53fd13d59765f1bcbfa0b55c8485b7f0e844e6e07ababc1d16ee4f44c97c"
+        },
+        {
+          "offset": 10153452,
+          "bytes": 17,
+          "sha256": "f0da746c13872fcc75ed8029c5179ae03e4bf0b75fdec06c81d8df7c20c158a5"
+        },
+        {
+          "offset": 10153549,
+          "bytes": 17,
+          "sha256": "f0da746c13872fcc75ed8029c5179ae03e4bf0b75fdec06c81d8df7c20c158a5"
+        },
+        {
+          "offset": 10174472,
+          "bytes": 16,
+          "sha256": "cde1f426d12c4b080155c54659e03014ce57e03bb73fcd527c860ce800a57e45"
+        },
+        {
+          "offset": 10174592,
+          "bytes": 16,
+          "sha256": "cde1f426d12c4b080155c54659e03014ce57e03bb73fcd527c860ce800a57e45"
+        },
+        {
+          "offset": 10205781,
+          "bytes": 17,
+          "sha256": "f0da746c13872fcc75ed8029c5179ae03e4bf0b75fdec06c81d8df7c20c158a5"
+        },
+        {
+          "offset": 10215144,
+          "bytes": 16,
+          "sha256": "cde1f426d12c4b080155c54659e03014ce57e03bb73fcd527c860ce800a57e45"
+        },
+        {
+          "offset": 10219749,
+          "bytes": 16,
+          "sha256": "cde1f426d12c4b080155c54659e03014ce57e03bb73fcd527c860ce800a57e45"
+        },
+        {
+          "offset": 10233014,
+          "bytes": 16,
+          "sha256": "cde1f426d12c4b080155c54659e03014ce57e03bb73fcd527c860ce800a57e45"
+        },
+        {
+          "offset": 10233744,
+          "bytes": 16,
+          "sha256": "cde1f426d12c4b080155c54659e03014ce57e03bb73fcd527c860ce800a57e45"
+        },
+        {
+          "offset": 10619557,
+          "bytes": 19,
+          "sha256": "1c8869cacbf2c12b2d8415c5f5458577bbcf69e9bcead31196e32c5219f66055"
+        },
+        {
+          "offset": 10619653,
+          "bytes": 19,
+          "sha256": "1c8869cacbf2c12b2d8415c5f5458577bbcf69e9bcead31196e32c5219f66055"
+        },
+        {
+          "offset": 10619749,
+          "bytes": 19,
+          "sha256": "1c8869cacbf2c12b2d8415c5f5458577bbcf69e9bcead31196e32c5219f66055"
+        },
+        {
+          "offset": 10619845,
+          "bytes": 19,
+          "sha256": "1c8869cacbf2c12b2d8415c5f5458577bbcf69e9bcead31196e32c5219f66055"
+        },
+        {
+          "offset": 10619941,
+          "bytes": 19,
+          "sha256": "1c8869cacbf2c12b2d8415c5f5458577bbcf69e9bcead31196e32c5219f66055"
+        },
+        {
+          "offset": 10620069,
+          "bytes": 19,
+          "sha256": "1c8869cacbf2c12b2d8415c5f5458577bbcf69e9bcead31196e32c5219f66055"
+        },
+        {
+          "offset": 10620639,
+          "bytes": 25,
+          "sha256": "25214fa6735d7262f666f7cf44396ed2eab07b96b92093e18c74b07d0eda2eb1"
+        },
+        {
+          "offset": 10623143,
+          "bytes": 23,
+          "sha256": "27a19aff9af28400d207b14da89600abb62dc724a28266632aa3973cdb19b8c2"
+        },
+        {
+          "offset": 10623235,
+          "bytes": 23,
+          "sha256": "27a19aff9af28400d207b14da89600abb62dc724a28266632aa3973cdb19b8c2"
+        },
+        {
+          "offset": 10623341,
+          "bytes": 19,
+          "sha256": "bad38bc6b68c2170c21dc597845b25ffbb1c9843c579047ddc404d7de1b01de5"
+        },
+        {
+          "offset": 10625217,
+          "bytes": 23,
+          "sha256": "27a19aff9af28400d207b14da89600abb62dc724a28266632aa3973cdb19b8c2"
+        },
+        {
+          "offset": 10625521,
+          "bytes": 23,
+          "sha256": "27a19aff9af28400d207b14da89600abb62dc724a28266632aa3973cdb19b8c2"
+        },
+        {
+          "offset": 10625769,
+          "bytes": 23,
+          "sha256": "27a19aff9af28400d207b14da89600abb62dc724a28266632aa3973cdb19b8c2"
+        },
+        {
+          "offset": 10625963,
+          "bytes": 21,
+          "sha256": "86ca97715d1bdb960ecb35d464cb695a4940ac9308f1a1d6f01644f452a8bd32"
+        },
+        {
+          "offset": 10626059,
+          "bytes": 21,
+          "sha256": "86ca97715d1bdb960ecb35d464cb695a4940ac9308f1a1d6f01644f452a8bd32"
+        },
+        {
+          "offset": 10626155,
+          "bytes": 21,
+          "sha256": "86ca97715d1bdb960ecb35d464cb695a4940ac9308f1a1d6f01644f452a8bd32"
+        },
+        {
+          "offset": 10626501,
+          "bytes": 17,
+          "sha256": "fe5229a65f2cc58e8a1881224388a88da361dd197e355894ac94c05db763a8b2"
+        },
+        {
+          "offset": 10626591,
+          "bytes": 19,
+          "sha256": "9b6fc5fd0fe35ddda630f5cd0a72c04bc1b45543375307acecdf9adfd91d0c40"
+        },
+        {
+          "offset": 10626737,
+          "bytes": 17,
+          "sha256": "fe5229a65f2cc58e8a1881224388a88da361dd197e355894ac94c05db763a8b2"
+        },
+        {
+          "offset": 11571899,
+          "bytes": 27,
+          "sha256": "8c64e3ef7e5234d0a6b580e80734c1509f740c7c411d9fa3d36e1dd82debf934"
+        },
+        {
+          "offset": 11572493,
+          "bytes": 17,
+          "sha256": "3e77d6a99f2e3449a01ab984de2907953beac38c5216a88a69e9fa713fb81cd2"
+        },
+        {
+          "offset": 11572645,
+          "bytes": 17,
+          "sha256": "76f50e9e8de6fd46950a80d70ea2eff1964d4af0ffaaa43a2ce6327efd2bb6b7"
+        }
+      ]
+    },
+    {
+      "binary": "SDL2.dll",
+      "binary_sha256": "47a3b27654832d9f7e5719c88078210a3dbfd6407b559c5a3c4eb8ab7d0ebdb6",
+      "package": {
+        "name": "mingw-w64-x86_64-SDL2",
+        "version": "2.32.10-1",
+        "archive_url": "https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-SDL2-2.32.10-1-any.pkg.tar.zst",
+        "member": "mingw64/bin/SDL2.dll",
+        "source_url": "https://github.com/libsdl-org/SDL/tree/release-2.32.10",
+        "installed_package_validation": [
+          "sha256",
+          "pgp"
+        ],
+        "receipt_scope": "Local installed package .MTREE and validation flags; no fresh signature verification"
+      },
+      "ranges": [
+        {
+          "offset": 1913693,
+          "bytes": 16,
+          "sha256": "a23ef9af99571b01eef3656f8714272d4503d4b6367712f8a42fafd1435f4d50"
+        },
+        {
+          "offset": 2078536,
+          "bytes": 16,
+          "sha256": "b37caeb05c3153689d223f3bb1adc822b87012364c2acb5afdc0c570826c8ca7"
+        },
+        {
+          "offset": 2157541,
+          "bytes": 19,
+          "sha256": "2ed195967d8e9771d9a587bcbe08ad3ada61fbd567e46d725fb9450e911a568b"
+        },
+        {
+          "offset": 2171205,
+          "bytes": 23,
+          "sha256": "b39ae47b2b4aa84bd78911380c13ea9700417102cc149a4771a608129eb5516d"
+        },
+        {
+          "offset": 2184829,
+          "bytes": 17,
+          "sha256": "7f46558ac0c5ddf1844f29d19a73227dedb034965d6e5da1f8c98a4786677d1d"
+        },
+        {
+          "offset": 2189229,
+          "bytes": 24,
+          "sha256": "815f10bb067e161b90750ea043ced3f455448a95d82e683fd70e936b1b3a80d1"
+        },
+        {
+          "offset": 2219205,
+          "bytes": 19,
+          "sha256": "56f1d394510fe312e3f011a0feafd2d935d7d558da05773ecb01f94aa8985318"
+        },
+        {
+          "offset": 2387333,
+          "bytes": 17,
+          "sha256": "3e77d6a99f2e3449a01ab984de2907953beac38c5216a88a69e9fa713fb81cd2"
+        },
+        {
+          "offset": 2387473,
+          "bytes": 17,
+          "sha256": "76f50e9e8de6fd46950a80d70ea2eff1964d4af0ffaaa43a2ce6327efd2bb6b7"
+        },
+        {
+          "offset": 2387557,
+          "bytes": 17,
+          "sha256": "8ffe88e074858f0219552121da5b8fa8ee632e2121778210c2fd10b503c70e4d"
+        }
+      ]
+    },
+    {
+      "binary": "libEGL.dll",
+      "binary_sha256": "da93c851b7e2e1614787dcd59bcebb61126e3905fa8e196ba57de44811ce251b",
+      "package": {
+        "name": "mingw-w64-x86_64-angleproject",
+        "version": "2.1.r25748.890b5d8f-3",
+        "archive_url": "https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-angleproject-2.1.r25748.890b5d8f-3-any.pkg.tar.zst",
+        "member": "mingw64/bin/libEGL.dll",
+        "source_url": "https://github.com/google/angle/tree/890b5d8f",
+        "installed_package_validation": [
+          "sha256",
+          "pgp"
+        ],
+        "receipt_scope": "Local installed package .MTREE and validation flags; no fresh signature verification"
+      },
+      "ranges": [
+        {
+          "offset": 260037,
+          "bytes": 17,
+          "sha256": "3e77d6a99f2e3449a01ab984de2907953beac38c5216a88a69e9fa713fb81cd2"
+        },
+        {
+          "offset": 260185,
+          "bytes": 17,
+          "sha256": "76f50e9e8de6fd46950a80d70ea2eff1964d4af0ffaaa43a2ce6327efd2bb6b7"
+        }
+      ]
+    },
+    {
+      "binary": "libstdc++-6.dll",
+      "binary_sha256": "dc352127b8f399f95536d75745fcbc76c5b498d44d8fc55469fba1d8abac1823",
+      "package": {
+        "name": "mingw-w64-x86_64-gcc-libs",
+        "version": "15.2.0-9",
+        "archive_url": "https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-gcc-libs-15.2.0-9-any.pkg.tar.zst",
+        "member": "mingw64/bin/libstdc++-6.dll",
+        "source_url": "https://github.com/gcc-mirror/gcc/tree/releases/gcc-15.2.0",
+        "installed_package_validation": [
+          "sha256",
+          "pgp"
+        ],
+        "receipt_scope": "Local installed package .MTREE and validation flags; no fresh signature verification"
+      },
+      "ranges": [
+        {
+          "offset": 1494493,
+          "bytes": 17,
+          "sha256": "9fd9a4db9b95c56d85934ae91783f1d3a763bdc28916262695a819c455b37252"
+        }
+      ]
+    },
+    {
+      "binary": "libwinpthread-1.dll",
+      "binary_sha256": "b0d84f7b6346cf835ef19ecc95991cdaa6272bb8ad6fee43f446c07aa97fcbd9",
+      "package": {
+        "name": "mingw-w64-x86_64-libwinpthread",
+        "version": "13.0.0.r354.g40ab95d18-1",
+        "archive_url": "https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-libwinpthread-13.0.0.r354.g40ab95d18-1-any.pkg.tar.zst",
+        "member": "mingw64/bin/libwinpthread-1.dll",
+        "source_url": "https://github.com/mingw-w64/mingw-w64/tree/master/mingw-w64-libraries/winpthreads",
+        "installed_package_validation": [
+          "sha256",
+          "pgp"
+        ],
+        "receipt_scope": "Local installed package .MTREE and validation flags; no fresh signature verification"
+      },
+      "ranges": [
+        {
+          "offset": 59853,
+          "bytes": 17,
+          "sha256": "3e77d6a99f2e3449a01ab984de2907953beac38c5216a88a69e9fa713fb81cd2"
+        },
+        {
+          "offset": 59913,
+          "bytes": 17,
+          "sha256": "76f50e9e8de6fd46950a80d70ea2eff1964d4af0ffaaa43a2ce6327efd2bb6b7"
+        },
+        {
+          "offset": 60171,
+          "bytes": 17,
+          "sha256": "a9838d4bd371c3b97ac6042dcbf60a47d2c0bbcb886cc7a9f6a8d12faea27beb"
+        }
+      ]
+    },
+    {
+      "binary": "zlib1.dll",
+      "binary_sha256": "cb7ab3788d10940df874acd97b1821bbb5ee4a91f3eec11982bb5bf7a3c96443",
+      "package": {
+        "name": "mingw-w64-x86_64-zlib",
+        "version": "1.3.1-1",
+        "archive_url": "https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-zlib-1.3.1-1-any.pkg.tar.zst",
+        "member": "mingw64/bin/zlib1.dll",
+        "source_url": "https://github.com/madler/zlib",
+        "installed_package_validation": [
+          "sha256",
+          "pgp"
+        ],
+        "receipt_scope": "Local installed package .MTREE and validation flags; no fresh signature verification"
+      },
+      "ranges": [
+        {
+          "offset": 99317,
+          "bytes": 17,
+          "sha256": "cf4b486f78084ab8026932de7e61e87a08bdbbf66192ced8db56f4520cbad455"
+        },
+        {
+          "offset": 99555,
+          "bytes": 22,
+          "sha256": "3ca7fe75f4ae0632b29203785be1b48cec18c0b16d247e3aadcf0c3464d268a1"
+        }
+      ]
+    },
+    {
+      "binary": "libgcc_s_seh-1.dll",
+      "binary_sha256": "54549c2946c3ccee5d8bd3680fd351539c30018acedea64568e474c40d0900db",
+      "package": {
+        "name": "mingw-w64-x86_64-gcc-libs",
+        "version": "15.2.0-9",
+        "archive_url": "https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-gcc-libs-15.2.0-9-any.pkg.tar.zst",
+        "installed_package_validation": [
+          "sha256",
+          "pgp"
+        ],
+        "member": "mingw64/bin/libgcc_s_seh-1.dll",
+        "source_url": "https://github.com/gcc-mirror/gcc/tree/releases/gcc-15.2.0",
+        "receipt_scope": "Local installed package .MTREE and validation flags; no fresh signature verification"
+      },
+      "ranges": [
+        {
+          "offset": 125728,
+          "bytes": 16,
+          "sha256": "13fb5b44e17dcb4ded3c0c1a5bc9859029bb1df18f80e4bd28b56b6688bac673"
+        },
+        {
+          "offset": 128072,
+          "bytes": 18,
+          "sha256": "973bc4d05f0d2687f2d3034a97255971185aee135d69ca19b2ad2a01d6ba1b70"
+        }
+      ]
     }
   ]
 }

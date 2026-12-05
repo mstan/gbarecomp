@@ -19,8 +19,19 @@ intervening all-zero alignment gap, capped at 31 bytes. SDL's three preceding
 zero bytes additionally require the exact reviewed SDL2 2.32.10-1 binary hash;
 that rule covers only the complete event table and those three bytes.
 
-The pinned UI source supplies the existing ImGui arrays and two named STB JPEG
-arrays. Its recorded Git revision, clean tree, source hashes and licences are
-checked before complete-array matching. Only the two reviewed JPEG arrays can
-prove their bounded zero alignment. Changed dependencies require source review
-and new proofs, rather than a larger general exclusion.
+The pinned UI source supplies the existing ImGui arrays, two named STB JPEG
+arrays, the complete STB DEFLATE extra-length table and four complete TinyFD
+Windows dialog literals. Its recorded Git revision, clean tree, source hashes
+and licences are checked before complete-payload matching. Only the two
+reviewed JPEG arrays can prove their bounded zero alignment. Changed
+dependencies require source review and new proofs, rather than a larger
+general exclusion.
+
+The catalog also records specific physical occurrences in independently
+packaged runtime dependencies. Each requires the exact complete DLL SHA-256
+recorded by its installed package's `.MTREE`, as well as that occurrence's
+offset, size and digest. The package identity, archive URL and installed
+validation flags are retained. These are local installation receipts; no fresh
+signature verification or knowledge of the individual field's use is claimed.
+They never exempt the entire DLL, another occurrence, a changed binary or an
+engine-built game executable. Remaining matches still require their own proof.

@@ -50,4 +50,21 @@ def dependency_source_ranges(blob):
                         classification='complete independent dependency constants and bounded zero alignment',
                         before=before['id'], after=after['id'], padding_bytes=gap,
                         source_proofs=[before['source'], after['source']]))
+    # These are fixed, reviewed package identities, not a DLL-name exclusion.
+    # Installation receipts establish independent distribution provenance;
+    # they do not claim to identify each field's semantics or freshly verify
+    # a package signature. Every other physical occurrence stays unproved.
+    for dependency in catalog.get('distribution_occurrences', []):
+        if binary_hash is None:
+            binary_hash = hashlib.sha256(blob).hexdigest()
+        if binary_hash != dependency['binary_sha256']:
+            continue
+        for occurrence in dependency['ranges']:
+            at, size = occurrence['offset'], occurrence['bytes']
+            if (0 <= at and size >= 16 and at + size <= len(blob) and
+                    hashlib.sha256(blob[at:at+size]).hexdigest() == occurrence['sha256']):
+                regions.append(dict(occurrence, binary_sha256=binary_hash,
+                    distribution_receipt=dependency['package'],
+                    classification='independently packaged dependency bytes',
+                    runtime_use='individual field semantics not inferred'))
     return sorted(regions, key=lambda value: value['offset'])
