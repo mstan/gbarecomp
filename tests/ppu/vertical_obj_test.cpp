@@ -68,7 +68,9 @@ void periodic_objects() {
             }
             if(scene==0 && width==480) {
                 gba::g_ws_obj_x_period_provider=nullptr;
-                wide->render_scanline(60,display,io.data(),vram.data(),oam.data(),pal.data());
+                // GPU latches publish complete owned frames, not one-row edits.
+                for (unsigned y = 0; y < 160; ++y)
+                    wide->render_scanline(y,display,io.data(),vram.data(),oam.data(),pal.data());
                 wide->mark_framebuffer_latched();
                 CHECK(wide->latched_framebuffer()[(60*width+424)*3+2]==0);
                 gba::g_ws_obj_x_period_provider=repeat_world;

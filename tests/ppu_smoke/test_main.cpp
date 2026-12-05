@@ -2081,6 +2081,10 @@ void test_affine_reference_reload_overrides_scanline_accumulation() {
     // correctly begins at green tile 1.
     f.ppu.render_scanline(2, dispcnt, f.io.data(), f.vram.data(),
                           f.oam.data(), f.pal.data());
+    // Retain the three observed lines in a complete owned GPU frame.
+    for (unsigned y = 3; y < 160; ++y)
+        f.ppu.render_scanline(y, dispcnt, f.io.data(), f.vram.data(),
+                              f.oam.data(), f.pal.data());
     f.ppu.mark_framebuffer_latched();
     const uint8_t* frame = f.ppu.latched_framebuffer();
     expect_pixel(frame + (0 * 240) * 3, 255, 0, 0,
