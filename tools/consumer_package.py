@@ -103,6 +103,57 @@ def stage_windows_dependencies(stage, mingw):
             if not local.exists() and source.is_file(): shutil.copy2(source, local)
             if local.is_file(): pending.append(local)
 
+def stage_windows_rom_archive(stage, cache, mingw):
+    """Stage the configured archive DLL before the SDK dependency search."""
+    if cache.get('GBARECOMP_ROM_ARCHIVES', 'OFF').upper() not in ('ON', 'TRUE', 'YES', '1'):
+        return None
+    library = Path(cache.get('LibArchive_LIBRARY', '')).resolve()
+    include = Path(cache.get('LibArchive_INCLUDE_DIR', '')).resolve()
+    if not library.is_file() or library.parent.name.lower() not in ('lib', 'bin'):
+        raise ValueError('Archive packaging requires the configured LibArchive_LIBRARY in its install prefix')
+    prefix = library.parent.parent
+    header = include/'archive.h'
+    if header != prefix/'include/archive.h' or not header.is_file():
+        raise ValueError('Configured archive library and header must belong to the same install prefix')
+    version = re.search(r'^\s*#define\s+ARCHIVE_VERSION_NUMBER\s+(\d+)\s*$',
+                        header.read_text(encoding='utf-8'), re.MULTILINE)
+    if not version or int(version[1]) != 3008011:
+        raise ValueError('The Windows archive runtime and notices recipe requires libarchive 3.8.11')
+    names = set()
+    for exe in stage.glob('*.exe'):
+        imports = subprocess.check_output([str(mingw/'bin/objdump.exe'), '-p', str(exe)],
+                                          text=True, errors='replace')
+        names.update(name for name in re.findall(r'DLL Name:\s*(\S+)', imports)
+                     if re.fullmatch(r'(?:lib)?archive[-\w.]*\.dll', name, re.IGNORECASE))
+    if not names:
+        return prefix  # A static archive link still needs its matching notices.
+    if len(names) != 1:
+        raise ValueError('Archive-enabled Windows executable must import one configured libarchive DLL')
+    name = names.pop()
+    candidates = [path for path in (prefix/'bin'/name, prefix/'lib'/name) if path.is_file()]
+    if not candidates:
+        raise ValueError(f'Configured archive runtime {name} is missing from its install prefix')
+    dll = candidates[0]
+    if any(sha(path) != sha(dll) for path in candidates[1:]):
+        raise ValueError('Conflicting archive DLLs exist in the configured install prefix')
+    # A fresh process cannot accidentally verify an older DLL already loaded by
+    # packaging. Its dependency search is limited to the prefix and chosen SDK.
+    loader = '''import ctypes, os, sys
+handles = [os.add_dll_directory(path) for path in sys.argv[2:] if os.path.isdir(path)]
+library = ctypes.CDLL(sys.argv[1])
+library.archive_version_number.argtypes = []
+library.archive_version_number.restype = ctypes.c_int
+print(library.archive_version_number())
+'''
+    result = subprocess.run([sys.executable, '-B', '-c', loader, str(dll),
+                             str(prefix/'bin'), str(prefix/'lib'), str(mingw/'bin')],
+                            capture_output=True, text=True)
+    if result.returncode or result.stdout.strip() != version[1]:
+        reason = result.stderr.strip() or result.stdout.strip()
+        raise ValueError(f'Configured archive DLL does not match its header version: {reason}')
+    shutil.copy2(dll, stage/name)
+    return prefix
+
 def stage_build_runtime_files(build, stage, meta):
     files = meta.get('build_runtime_files', {})
     if not isinstance(files, dict):
@@ -311,12 +362,18 @@ def main():
         if not required.is_file(): raise SystemExit('Missing game-owned mod catalog')
     if artwork and (stage/'assets/img/boxart.tga').read_bytes()!=artwork.read_bytes():
         raise SystemExit('Wrong title boxart staged')
+    archive_root = None
     if windows:
-        for dll in ('SDL2.dll','libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll','zlib1.dll','libEGL.dll','libGLESv2.dll'):
-            shutil.copy2(a.mingw_root/'bin'/dll,stage/dll)
-        stage_windows_dependencies(stage, a.mingw_root)
+        try:
+            archive_root = stage_windows_rom_archive(stage, cache, a.mingw_root)
+            for dll in ('SDL2.dll','libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll','zlib1.dll','libEGL.dll','libGLESv2.dll'):
+                shutil.copy2(a.mingw_root/'bin'/dll,stage/dll)
+            stage_windows_dependencies(stage, a.mingw_root)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            p.error(str(error))
     notices=[sys.executable,Path(__file__).with_name('collect_licenses.py'),engine,a.ui or ROOT/'recomp-ui',stage/'licenses','--title-root',ROOT,'--build-dir',build,'--shipped-dir',stage,'--cache-dir',build/'release-license-cache']
     if windows: notices+=['--mingw',a.mingw_root]
+    if archive_root: notices+=['--archive-root',archive_root]
     run(*notices)
     # Opt-in source catalog; the owner QA copy is pre-enabled separately.
     for file in stage.rglob('*'):
