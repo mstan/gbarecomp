@@ -11,3 +11,5 @@
 # Pin them so the bytes on disk match the bytes committed, whatever the
 # consumer's git config.
 tests/symbol_import/golden/* -text
+# Upstream notice texts ship byte-exact; catalog.json records their SHA-256.
+tools/notices/** -text

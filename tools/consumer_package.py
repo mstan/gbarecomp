@@ -371,7 +371,7 @@ def main():
             stage_windows_dependencies(stage, a.mingw_root)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             p.error(str(error))
-    notices=[sys.executable,Path(__file__).with_name('collect_licenses.py'),engine,a.ui or ROOT/'recomp-ui',stage/'licenses','--title-root',ROOT,'--build-dir',build,'--shipped-dir',stage,'--cache-dir',build/'release-license-cache']
+    notices=[sys.executable,Path(__file__).with_name('collect_licenses.py'),engine,a.ui or ROOT/'recomp-ui',stage/'licenses','--title-root',ROOT,'--build-dir',build,'--shipped-dir',stage,'--cache-dir',build/'release-license-cache','--program',exe]
     if windows: notices+=['--mingw',a.mingw_root]
     if archive_root: notices+=['--archive-root',archive_root]
     run(*notices)

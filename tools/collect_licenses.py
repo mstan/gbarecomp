@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -13,6 +14,30 @@ import urllib.request
 CORE_NAMES = ("audio", "diagnostics", "input", "mod", "persistence", "presentation")
 TCC_URL = "https://download.savannah.gnu.org/releases/tinycc/tcc-0.9.27.tar.bz2"
 TCC_SHA256 = "de23af78fca90ce32dff2dd45b3432b2334740bb9bb7b05bf60fdbfc396ceb9c"
+# Committed upstream texts (byte-exact, sources and SHA-256 in catalog.json) for
+# code compiled into bundled binaries and for bundled fonts and images.
+NOTICE_ROOT = Path(__file__).resolve().parent / "notices"
+# DLLs taken from the MinGW toolchain's bin directory, by the MSYS2 package whose
+# share/licenses folder carries their notice.
+MINGW_DLL_PACKAGES = {
+    "sdl2.dll": "SDL2", "libgcc_s_seh-1.dll": "gcc-libs", "libstdc++-6.dll": "gcc-libs",
+    "libwinpthread-1.dll": "libwinpthread", "zlib1.dll": "zlib", "libegl.dll": "angleproject",
+    "libglesv2.dll": "angleproject", "libpng16-16.dll": "libpng", "libbrotlidec.dll": "brotli",
+    "libbrotlicommon.dll": "brotli", "libxml2-16.dll": "libxml2",
+}
+# Codec DLLs of the archive reader; their notices are staged by archive_notices().
+ARCHIVE_DLL_NOTICES = {
+    "libb2-1.dll": "libb2", "libbz2-1.dll": "bzip2", "libiconv-2.dll": "libiconv",
+    "liblzma-5.dll": "xz", "libzstd.dll": "zstd", "liblz4.dll": "libarchive/lz4-LICENSE",
+}
+ARCHIVE_DLL = re.compile(r"(?:lib)?archive[-\w.]*\.dll", re.IGNORECASE)
+# A literal of mingw-w64-crt/crt/pseudo-reloc.c, reached from the crtexe.c and
+# crtdll.c startup code that every MinGW-w64 program and DLL links statically.
+MINGW_RUNTIME_MARKER = b"Mingw-w64 runtime failure:"
+MINGW_RUNTIME_NOTICE = "COPYING.MinGW-w64-runtime.txt"
+GNU_LD_MAJOR = 2  # GNU ld records the binutils major version as the PE linker version
+FONT_SUFFIXES = {".ttf", ".otf", ".ttc", ".woff", ".woff2"}
+FONT_MAGIC = (b"\x00\x01\x00\x00", b"OTTO", b"ttcf", b"wOFF", b"wOF2")
 
 
 def revision(root):
@@ -103,6 +128,218 @@ def archive_notices(a):
     (archive_out / 'SOURCES.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        while block := stream.read(1 << 20):
+            result.update(block)
+    return result.hexdigest()
+
+
+def load_catalog():
+    return json.loads((NOTICE_ROOT / "catalog.json").read_text(encoding="utf-8"))
+
+
+def catalog_text(catalog, name):
+    """A committed upstream notice text, refused when uncatalogued, absent or changed."""
+    record, path = catalog["texts"].get(name), NOTICE_ROOT / name
+    if record is None:
+        raise RuntimeError(f"notice text {name} is not catalogued")
+    if not path.is_file() or digest(path) != record["sha256"]:
+        raise RuntimeError(f"catalogued notice text {name} is missing or changed")
+    return path
+
+
+def pe_linker_major(path):
+    """MajorLinkerVersion of a PE image, or None for any other file."""
+    with path.open("rb") as stream:
+        dos = stream.read(64)
+        if len(dos) < 64 or not dos.startswith(b"MZ"):
+            return None
+        stream.seek(int.from_bytes(dos[0x3c:0x40], "little"))
+        header = stream.read(27)  # PE signature, COFF header, optional-header magic, linker version
+    return header[26] if len(header) == 27 and header.startswith(b"PE\0\0") else None
+
+
+def contained(path, needles):
+    """The byte strings among needles that occur in the file."""
+    needles, found, tail = set(needles), set(), b""
+    keep = max(map(len, needles), default=1) - 1
+    with path.open("rb") as stream:
+        while block := stream.read(1 << 22):
+            window = tail + block
+            found.update(needle for needle in needles - found if needle in window)
+            tail = window[len(window) - keep:] if keep else b""
+    return found
+
+
+def marker_bytes(marker):
+    return bytes.fromhex(marker["hex"]) if "hex" in marker else marker["text"].encode("utf-8")
+
+
+def is_font(path):
+    if path.suffix.lower() in FONT_SUFFIXES:
+        return True
+    with path.open("rb") as stream:
+        return stream.read(4).startswith(FONT_MAGIC)
+
+
+def toolchain_package(mingw, relative):
+    """The installed MSYS2 package owning a toolchain file, when a pacman database exists."""
+    prefix = mingw.resolve()
+    database = prefix.parent / "var/lib/pacman/local"
+    if not database.is_dir():
+        return None
+    wanted = f"{prefix.name}/{relative}"
+    for entry in sorted(database.iterdir()):
+        files = entry / "files"
+        if files.is_file() and wanted in files.read_text(encoding="utf-8", errors="replace").splitlines():
+            return entry.name
+    return None
+
+
+def notice_plan(args, shipped, output, catalog, tcc):
+    """Map every shipped binary, statically linked runtime, font and catalogued image
+    to its notice before anything is staged. Anything without one stops packaging."""
+    problems, packages, binaries, runtime_users = [], set(), {}, []
+    angle, fonts, images, texts = {}, {}, {}, set()
+    mingw = getattr(args, "mingw", None)
+    archive_root = getattr(args, "archive_root", None)
+    programs = {Path(path).as_posix() for path in (getattr(args, "program", None) or ())}
+
+    def same_as(path, candidates):
+        return any(candidate.is_file() and digest(candidate) == digest(path) for candidate in candidates)
+
+    def require_texts(names, what):
+        for name in names:
+            try:
+                catalog_text(catalog, name)
+                texts.add(name)
+            except RuntimeError as error:
+                problems.append(f"{what}: {error}")
+
+    for path in sorted(shipped.rglob("*")):
+        if not path.is_file() or path.is_relative_to(output):
+            continue
+        rel, name = path.relative_to(shipped).as_posix(), path.name.lower()
+        if is_font(path):
+            entry = catalog["fonts"].get(path.name)
+            if entry is None or digest(path) != entry["sha256"]:
+                problems.append(f"{rel}: font has no reviewed notice mapping (add it to tools/notices/catalog.json)")
+            else:
+                require_texts(entry["texts"], rel)
+                fonts[rel] = entry
+            continue
+        if path.name in catalog["images"]:
+            entry = catalog["images"][path.name]
+            if digest(path) != entry["sha256"]:
+                problems.append(f"{rel}: differs from the reviewed third-party image of that name")
+            else:
+                require_texts(entry["texts"], rel)
+                images[rel] = entry
+            continue
+        linker = pe_linker_major(path)
+        if linker is None:
+            continue
+        if contained(path, [MINGW_RUNTIME_MARKER]):
+            runtime_users.append(rel)
+        elif linker == GNU_LD_MAJOR:
+            problems.append(f"{rel}: GNU-linked binary without a recognised MinGW-w64 runtime")
+        if rel in programs:
+            binaries[rel] = "project notices"
+        elif rel.startswith("overlay_toolchain/"):
+            if tcc:
+                binaries[rel] = "TinyCC"
+            else:
+                problems.append(f"{rel}: overlay toolchain binary without the TinyCC compiler and its source")
+        elif name == "gbarecomp-hqx.dll":
+            if (shipped / "third-party/hqx/COPYING").is_file():
+                binaries[rel] = "third-party/hqx/COPYING"
+            else:
+                problems.append(f"{rel}: HQx module without third-party/hqx/COPYING")
+        elif ARCHIVE_DLL.fullmatch(path.name):
+            if archive_root and same_as(path, (archive_root / "bin" / path.name, archive_root / "lib" / path.name)):
+                binaries[rel] = "libarchive"
+            else:
+                problems.append(f"{rel}: archive DLL is not the configured libarchive build (--archive-root)")
+        elif name in ARCHIVE_DLL_NOTICES or name in MINGW_DLL_PACKAGES:
+            notice = ARCHIVE_DLL_NOTICES.get(name) or MINGW_DLL_PACKAGES[name]
+            if name in ARCHIVE_DLL_NOTICES and not archive_root:
+                problems.append(f"{rel}: archive codec DLL without the archive notices recipe (--archive-root)")
+            elif not mingw or not same_as(path, (mingw / "bin" / path.name,)):
+                problems.append(f"{rel}: not an unmodified file of the MinGW toolchain (--mingw); "
+                                f"its {notice} notice cannot be attributed")
+            else:
+                binaries[rel] = notice
+                if name in MINGW_DLL_PACKAGES:
+                    packages.add(notice)
+                if notice == "angleproject":
+                    angle[rel] = path
+        else:
+            problems.append(f"{rel}: no notice mapping for this binary")
+
+    if runtime_users:
+        if not mingw:
+            problems.append(f"MinGW-w64 runtime is linked into {runtime_users[0]} but no MinGW toolchain "
+                            "(--mingw) supplies its notice")
+        elif not (mingw / "share/licenses/crt" / MINGW_RUNTIME_NOTICE).is_file():
+            problems.append(f"MinGW-w64 runtime notice is missing from the toolchain: "
+                            f"share/licenses/crt/{MINGW_RUNTIME_NOTICE}")
+    for package in sorted(packages):
+        if not (mingw / "share/licenses" / package).is_dir():
+            problems.append(f"MinGW toolchain notice folder is missing: share/licenses/{package}")
+
+    components = {}
+    for rel, path in sorted(angle.items()):
+        sha = digest(path)
+        build = next((entry for entry in catalog["angleproject"]["reviewed_builds"]
+                      if entry["file"].lower() == path.name.lower() and entry["sha256"] == sha), None)
+        if build is None:
+            problems.append(f"{rel}: ANGLE build {sha} has not been reviewed for compiled-in third-party code "
+                            "(add its components to tools/notices/catalog.json)")
+            continue
+        for component, markers in build["evidence"].items():
+            wanted = [marker_bytes(marker) for marker in markers]
+            found = contained(path, wanted)
+            if len(found) != len(set(wanted)):
+                problems.append(f"{rel}: evidence for compiled-in {component} is missing")
+                continue
+            require_texts(catalog["angleproject"]["components"][component]["texts"], f"{rel} {component}")
+            components.setdefault(component, []).append(path.name)
+
+    if problems:
+        raise RuntimeError("Refusing packaging, notices are incomplete:\n  - " + "\n  - ".join(problems))
+    return {"packages": packages, "binaries": binaries, "runtime_users": runtime_users,
+            "angle": components, "fonts": fonts, "images": images, "texts": texts}
+
+
+def stage_angle_notices(catalog, plan, output):
+    angle, base = catalog["angleproject"], output / "angleproject"
+    rows, sources = [], []
+    for component, libraries in sorted(plan["angle"].items()):
+        entry = angle["components"][component]
+        for name in entry["texts"]:
+            destination = base / "third_party" / name.removeprefix("angleproject/")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(catalog_text(catalog, name), destination)
+            record = catalog["texts"][name]
+            excerpt = f", lines {record['lines']}" if "lines" in record else ""
+            sources.append(f"- {destination.relative_to(base).as_posix()}: {record['url']}{excerpt} "
+                           f"(SHA-256 {record['sha256']})")
+        rows.append(f"| {component} | {', '.join(sorted(libraries))} | {entry['license']} | "
+                    f"{entry['source']} | {entry['revision']} |")
+    lines = ["# Third-party code compiled into the bundled ANGLE libraries", "",
+             f"The ANGLE libraries are the unmodified MSYS2 package {angle['package']}",
+             f"(recipe: {angle['recipe']}).",
+             "ANGLE's own licence is LICENSE in this folder. The components below are compiled",
+             "into those libraries; each folder under third_party holds the upstream notice.", "",
+             "| Component | Library | Licence | Source | Revision |", "|---|---|---|---|---|", *rows, "",
+             "Checked and not compiled in: " + "; ".join(f"{name} ({why})" for name, why in
+                                                    angle["not_compiled_in"].items()) + ".", "",
+             "Notice texts (byte-exact upstream files; an excerpt names its line range):", *sources]
+    (base / "THIRD_PARTY.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def collect(args):
     engine, ui, output = args.engine.resolve(), args.ui.resolve(), args.output.resolve()
     cache = {}
@@ -122,10 +359,15 @@ def collect(args):
     for name, source in sources.items():
         if not source.is_file():
             raise FileNotFoundError(f"Required {name} notice is missing: {source}")
-    output.mkdir(parents=True, exist_ok=True)
     shipped = (args.shipped_dir or output.parent).resolve()
+    tcc = any((shipped / "overlay_toolchain" / path).is_file()
+              for path in ("tcc.exe", "tcc", "tcc/tcc.exe", "tcc/tcc", "bin/tcc.exe", "bin/tcc"))
+    catalog = load_catalog()
+    plan = notice_plan(args, shipped, output, catalog, tcc)
+    output.mkdir(parents=True, exist_ok=True)
     for name, source in sources.items():
         shutil.copyfile(source, output / f"{name}.txt")
+    runtime = None
     if args.mingw:
         packages = {"gcc-libs", "libwinpthread", "SDL2"}
         for library, package in (("zlib1.dll", "zlib"), ("libEGL.dll", "angleproject"),
@@ -134,16 +376,26 @@ def collect(args):
                                  ("libxml2-16.dll", "libxml2")):
             if (shipped / library).is_file():
                 packages.add(package)
-        for package in sorted(packages):
+        for package in sorted(packages | plan["packages"]):
             shutil.copytree(args.mingw / "share/licenses" / package,
                             output / package, dirs_exist_ok=True)
+        if plan["runtime_users"]:
+            # The CRT startup and support code is linked statically into every
+            # MinGW-w64 binary; its licence requires these notices in binary form.
+            shutil.copytree(args.mingw / "share/licenses/crt", output / "crt", dirs_exist_ok=True)
+            runtime = {"notice": "crt", "binaries": plan["runtime_users"],
+                       "toolchain_package": toolchain_package(args.mingw, "share/licenses/crt/" + MINGW_RUNTIME_NOTICE)}
     elif not args.skip_system:
         shutil.copyfile(engine / "platform/android/third_party/SDL/LICENSE.txt", output / "SDL2.txt")
         for package in ("libfreetype6", "libharfbuzz0b", "libpng16-16", "libbrotli1", "libgraphite2-3"):
             shutil.copyfile(args.system_doc / package / "copyright", output / f"{package}.txt")
+    if plan["angle"]:
+        stage_angle_notices(catalog, plan, output)
+    for entry in [*plan["fonts"].values(), *plan["images"].values()]:
+        for name in entry["texts"]:
+            (output / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(catalog_text(catalog, name), output / name)
 
-    tcc = any((shipped / "overlay_toolchain" / path).is_file()
-              for path in ("tcc.exe", "tcc", "tcc/tcc.exe", "tcc/tcc", "bin/tcc.exe", "bin/tcc"))
     if tcc:
         archive = args.tcc_source
         if archive is None:
@@ -169,7 +421,6 @@ def collect(args):
             supplied_revision = getattr(args, ("ui" if label == "Launcher" else label.lower()) + "_revision", None)
             url = getattr(args, "title_url", None) if label == "Title" else None
             if supplied:
-                import re
                 match = re.fullmatch(r"(https://github\.com/[^/]+/[^/]+)/tree/([0-9a-f]{40})", supplied)
                 if not match: raise RuntimeError("Source URL must identify an exact public Git commit")
                 url, supplied_revision = match.groups()
@@ -188,8 +439,15 @@ def collect(args):
         lines.extend(("", f"TinyCC 0.9.27 source: TinyCC/tcc-0.9.27.tar.bz2; upstream: {TCC_URL}",
                       f"TinyCC source SHA256: {TCC_SHA256}"))
     (output / "SOURCES.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    (output / "dependencies.json").write_text(json.dumps({"dependencies": sorted(sources), "sources": identities,
-                                                          "tinycc_source_included": tcc}, indent=2) + "\n")
+    staged_texts = sorted(plan["texts"])
+    notices = [{"path": (f"angleproject/third_party/{name.removeprefix('angleproject/')}"
+                         if name.startswith("angleproject/") else name),
+                **catalog["texts"][name]} for name in staged_texts]
+    receipt = {"dependencies": sorted(sources), "sources": identities, "tinycc_source_included": tcc,
+               "binary_notices": plan["binaries"], "third_party_notices": notices}
+    if runtime:
+        receipt["static_runtimes"] = {"MinGW-w64-runtime": runtime}
+    (output / "dependencies.json").write_text(json.dumps(receipt, indent=2) + "\n")
 
 
 def main(argv=None):
@@ -203,6 +461,8 @@ def main(argv=None):
     parser.add_argument("--dependencies", nargs="+")
     parser.add_argument("--tcc-source", type=Path)
     parser.add_argument("--archive-root", type=Path)
+    parser.add_argument("--program", action="append", default=[],
+                        help="Shipped-relative binary built from the project sources listed above")
     parser.add_argument("--title-url")
     for label in ("title", "engine", "ui"):
         parser.add_argument(f"--{label}-revision")
