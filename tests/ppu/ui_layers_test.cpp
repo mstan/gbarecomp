@@ -77,7 +77,15 @@ int main() {
                   "UI pixels differ", scene, pixel);
             check(std::equal(world.data() + pixel * 3, world.data() + pixel * 3 + 3, reference_world.data() + pixel * 3),
                   "world pixels differ", scene, pixel);
-            const unsigned tx = (x + u16(io.data() + 0x10)) & 255, ty = (y + u16(io.data() + 0x12)) & 255;
+            // BG mosaic groups screen coordinates before applying scroll.
+            unsigned sample_x = x, sample_y = y;
+            if (cnt & 0x40) {
+                const unsigned mosaic = u16(io.data() + 0x4c);
+                sample_x -= sample_x % ((mosaic & 15) + 1);
+                sample_y -= sample_y % (((mosaic >> 4) & 15) + 1);
+            }
+            const unsigned tx = (sample_x + u16(io.data() + 0x10)) & 255;
+            const unsigned ty = (sample_y + u16(io.data() + 0x12)) & 255;
             const unsigned entry = u16(vram.data() + screen + ((ty / 8) * 32 + tx / 8) * 2);
             const unsigned px = entry & 0x400 ? 7 - (tx & 7) : tx & 7;
             const unsigned py = entry & 0x800 ? 7 - (ty & 7) : ty & 7;

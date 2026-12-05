@@ -276,7 +276,7 @@ void main() {
         if((control&16)==0 && !bypass)continue;
         uint color;int mode,key;
         if(object_pixel(index,hx,native_y,dispcnt,false,color,mode,key) && mode!=2)
-            insert_pixel(top,second,Pixel(color,key,4,(control&32)!=0 && (mode==1 || (bldcnt&16)!=0),(bldcnt&4096)!=0,true));
+            insert_pixel(top,second,Pixel(color,key,4,mode==1 || ((control&32)!=0 && (bldcnt&16)!=0),(bldcnt&4096)!=0,true));
     }
     ivec4 authored_primitive=policy(5,physical_x);
     if((authored_primitive.z&1)!=0 && ((authored_primitive.z&8)!=0 || (control&16)!=0))

@@ -40,6 +40,7 @@ int main(int argc,char** argv) {
         set_env("GBARECOMP_AUDIO_DEVICE",file.c_str());
         set_env("GBARECOMP_AUDIO_DIRECT",queued?"1":"0");
         gbarecomp::HostWindow window;
+        window.prefer_gpu_hd(true); // Match the player runtime renderer selection.
         if(!window.open(1,240,160,"audio fixture",nullptr,false,false,false,false,host_rate))return 3;
         window.set_volume(50);
         std::array<int16_t,4096> pcm{};

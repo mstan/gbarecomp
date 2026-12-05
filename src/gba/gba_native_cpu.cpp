@@ -174,7 +174,9 @@ std::vector<std::uint8_t> render_ui_snapshot(const Frame& frame, unsigned scale 
                     auto candidate = native_object_pixel(memory, object, source_x, line.native_y, ox, oy,
                         placement.captured ? placement.scale_q8 : 256, &mode);
                     if (mode == 2) continue;
-                    candidate.target1 = candidate.target1 && (control & 32);
+                    // Semi-transparent OBJ forces alpha even when the window
+                    // disables ordinary color effects. OBJ visibility is separate.
+                    candidate.target1 = mode == 1 || (candidate.target1 && (control & 32));
                     native_insert_pixel(top, second, candidate);
                 }
                 if (!policy.margin_objects.empty() && policy.margin_objects[x].valid) {
