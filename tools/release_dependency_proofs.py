@@ -1,18 +1,55 @@
-"""Locate complete, reviewed dependency constants without exempting a binary.
+"""Locate complete constants and byte-identical upstream distribution members.
 
 The catalog contains hashes derived from the named upstream source tables,
 never from a cartridge. Each match must reproduce the complete table. Padding
 proofs either join two complete constants or name one exact reviewed binary.
+Only a complete member identity from a pinned public distribution archive can
+prove an entire binary. Names, sections and observed ROM ranges do not qualify.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 from pathlib import Path
+import re
+
+
+def read_catalogs():
+    constants = json.loads(Path(__file__).with_name('release_dependency_constants.json').read_text())
+    distributions = json.loads(Path(__file__).with_name('release_dependency_proofs.json').read_text())
+    return constants, distributions
+
+
+def dependency_proof_entries(catalogs=None):
+    """Named prospective proofs, including those unused by the current package."""
+    constants, distributions = catalogs if catalogs is not None else read_catalogs()
+    entries = []
+    for table in constants['tables']:
+        entries.append(dict(proof_id='dependency-table:'+table['id'],
+            classification='complete independently sourced dependency constant',
+            source=table['source'], sha256=table['sha256'], bytes=table['bytes']))
+        if table.get('reviewed_zero_prefix'):
+            entries.append(dict(proof_id='dependency-zero-prefix:'+table['id'],
+                classification='complete dependency constant and exact-binary zero alignment',
+                source=table['source'], **table['reviewed_zero_prefix']))
+    for pair in constants.get('padding_pairs', []):
+        entries.append(dict(proof_id='dependency-padding:'+pair['before']+'+'+pair['after'],
+            classification='complete independent dependency constants and bounded zero alignment',
+            **pair))
+    for binary in distributions['distribution_binaries']:
+        entries.append(dict(binary, proof_id='upstream-binary:'+binary['id'],
+            classification='upstream distribution binary'))
+    return entries
+
+
+def unused_proof_entries(regions, catalogs=None):
+    used = {region['proof_id'] for region in regions if 'proof_id' in region}
+    return [entry for entry in dependency_proof_entries(catalogs)
+            if entry['proof_id'] not in used]
 
 
 def dependency_source_ranges(blob):
-    catalog = json.loads(Path(__file__).with_name('release_dependency_constants.json').read_text())
+    catalog, distributions = read_catalogs()
     if len(blob) < 6:
         return []
     if blob[:2] != b'MZ' and not (blob[:4] == b'\x7fELF' and blob[5] == 1):
@@ -25,7 +62,8 @@ def dependency_source_ranges(blob):
         at = blob.find(prefix)
         while at >= 0:
             if at + size <= len(blob) and hashlib.sha256(blob[at:at + size]).hexdigest() == table['sha256']:
-                region = dict(table, offset=at, classification='complete independently sourced dependency constant')
+                region = dict(table, offset=at, proof_id='dependency-table:'+table['id'],
+                    classification='complete independently sourced dependency constant')
                 region.pop('prefix_hex')
                 regions.append(region)
                 found.setdefault(table['id'], []).append(region)
@@ -37,6 +75,7 @@ def dependency_source_ranges(blob):
                     if (binary_hash == padding['binary_sha256'] and at >= count and
                             blob[at - count:at] == bytes(count)):
                         regions.append(dict(region, offset=at-count, bytes=size+count,
+                            proof_id='dependency-zero-prefix:'+table['id'],
                             classification='complete dependency constant and exact-binary zero alignment',
                             padding_bytes=count))
             at = blob.find(prefix, at + 1)
@@ -47,24 +86,27 @@ def dependency_source_ranges(blob):
                 gap = after['offset'] - end
                 if 0 <= gap <= pair['max_zero_bytes'] and blob[end:after['offset']] == bytes(gap):
                     regions.append(dict(offset=before['offset'], bytes=after['offset']+after['bytes']-before['offset'],
+                        proof_id='dependency-padding:'+pair['before']+'+'+pair['after'],
                         classification='complete independent dependency constants and bounded zero alignment',
                         before=before['id'], after=after['id'], padding_bytes=gap,
                         source_proofs=[before['source'], after['source']]))
-    # These are fixed, reviewed package identities, not a DLL-name exclusion.
-    # Installation/archive receipts establish independent distribution provenance;
-    # they do not claim to identify each field's semantics or freshly verify
-    # a package signature. Every other physical occurrence stays unproved.
-    for dependency in catalog.get('distribution_occurrences', []):
+    # A complete file identical to a fixed public archive member cannot contain
+    # player-input bytes added by this build. The checked-in archive URL/hash,
+    # member/hash and licence permit reproduction without any game inputs.
+    # All locally built or changed binaries retain only complete-table proofs.
+    for dependency in distributions['distribution_binaries']:
+        archive = dependency['archive']
+        if (not all(re.fullmatch(r'[0-9a-f]{64}', value)
+                    for value in (dependency['sha256'], archive['sha256'], archive['member_sha256']))
+                or dependency['sha256'] != archive['member_sha256']
+                or not archive['url'].startswith('https://') or not archive['member']
+                or not dependency['license'] or dependency['bytes'] < 6):
+            raise ValueError('Incomplete upstream distribution identity: '+dependency['id'])
         if binary_hash is None:
             binary_hash = hashlib.sha256(blob).hexdigest()
-        if binary_hash != dependency['binary_sha256']:
+        if binary_hash != dependency['sha256'] or len(blob) != dependency['bytes']:
             continue
-        for occurrence in dependency['ranges']:
-            at, size = occurrence['offset'], occurrence['bytes']
-            if (0 <= at and size >= 16 and at + size <= len(blob) and
-                    hashlib.sha256(blob[at:at+size]).hexdigest() == occurrence['sha256']):
-                regions.append(dict(occurrence, binary_sha256=binary_hash,
-                    distribution_receipt=dependency['package'],
-                    classification='independently packaged dependency bytes',
-                    runtime_use='individual field semantics not inferred'))
+        regions.append(dict(dependency, offset=0, proof_id='upstream-binary:'+dependency['id'],
+            classification='upstream distribution binary',
+            runtime_use='exact upstream member identity; individual field semantics not inferred'))
     return sorted(regions, key=lambda value: value['offset'])

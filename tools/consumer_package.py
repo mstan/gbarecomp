@@ -391,6 +391,10 @@ def main():
         '--stage-dir',stage,'--owned',stage/exe,'--json',build/'release-artifact-check.json']
     hqx=stage/('gbarecomp-hqx'+('.dll' if windows else '.dylib' if sys.platform=='darwin' else '.so'))
     if hqx.is_file(): inspection+=['--owned',hqx]
+    if windows and archive_root:
+        for archive_dll in stage.iterdir():
+            if archive_dll.is_file() and re.fullmatch(r'(?:lib)?archive[-\w.]*\.dll', archive_dll.name, re.IGNORECASE):
+                inspection+=['--owned',archive_dll]
     run(*inspection)
     try:
         release_sources(ROOT,engine,ui,expected=sources)

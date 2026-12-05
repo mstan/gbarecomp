@@ -23,7 +23,7 @@ import subprocess
 import sys
 
 from require_release import read_cache
-from release_dependency_proofs import dependency_source_ranges
+from release_dependency_proofs import dependency_proof_entries, dependency_source_ranges
 
 WINDOW = 16
 # Independently derived masks used by ordinary bitstream/math algorithms.
@@ -307,6 +307,30 @@ def independent_source_arrays(cache):
     return arrays
 
 
+def ui_source_proof(array):
+    proof = {key: value for key, value in array.items() if key != 'values'}
+    proof['proof_id'] = 'ui:'+array['source']+':'+str(array['source_line'])
+    proof['classification'] = ('independent permissive-source UTF-16 dialog literal'
+        if array.get('encoding') == 'UTF-16LE'
+        else 'independent permissive-source UTF-8 literal'
+        if array.get('encoding') == 'UTF-8'
+        else 'independent permissive-source integer table')
+    return proof
+
+
+def independent_source_proof_entries(arrays):
+    entries = dependency_proof_entries() + [ui_source_proof(array) for array in arrays]
+    if any(array.get('literal') == 'launcher_lobby_mods_heading' for array in arrays):
+        entries.append(dict(proof_id='ui-pair:launcher-lobby-mods',
+            classification='independent source literal pair with bounded zero alignment',
+            literals=['launcher_lobby_mods_heading', 'launcher_lobby_mods_help']))
+    if any(array.get('table') == 'std_ac_chrominance_values' for array in arrays):
+        entries.append(dict(proof_id='ui-pair:stb-jpeg-chrominance',
+            classification='independent source table pair with bounded zero alignment',
+            tables=['std_ac_chrominance_values', 'std_ac_chrominance_nrcodes']))
+    return entries
+
+
 def independent_source_ranges(blob, arrays):
     """Complete source constants and their bounded, source-proven alignment."""
     if len(blob) < 6:
@@ -323,13 +347,8 @@ def independent_source_ranges(blob, arrays):
             signed=array.get('signed', True)) for value in array['values'])
         at = blob.find(data)
         while at >= 0:
-            proof = {key: value for key, value in array.items() if key != 'values'}
-            regions.append(dict(proof, offset=at, bytes=len(data), byte_order=order,
-                classification=('independent permissive-source UTF-16 dialog literal'
-                    if array.get('encoding') == 'UTF-16LE'
-                    else 'independent permissive-source UTF-8 literal'
-                    if array.get('encoding') == 'UTF-8'
-                    else 'independent permissive-source integer table')))
+            proof = ui_source_proof(array)
+            regions.append(dict(proof, offset=at, bytes=len(data), byte_order=order))
             at = blob.find(data, at + 1)
 
     # This reviewed heading/help pair can straddle its two zero alignment
@@ -351,6 +370,7 @@ def independent_source_ranges(blob, arrays):
                      if key not in ('literal', 'source_line', 'payload_sha256',
                                     'offset', 'bytes', 'byte_order', 'classification')}
             regions.append(dict(proof, offset=before['offset'],
+                proof_id='ui-pair:launcher-lobby-mods',
                 bytes=after['offset'] + after['bytes'] - before['offset'], byte_order=order,
                 literals=[before['literal'], after['literal']],
                 source_lines=[before['source_line'], after['source_line']],
@@ -375,6 +395,7 @@ def independent_source_ranges(blob, arrays):
             proof = {key: value for key, value in before.items()
                      if key not in ('table', 'offset', 'bytes', 'byte_order', 'classification')}
             regions.append(dict(proof, offset=before['offset'],
+                proof_id='ui-pair:stb-jpeg-chrominance',
                 bytes=after['offset'] + after['bytes'] - before['offset'], byte_order=order,
                 tables=[before['table'], after['table']],
                 alignment_gap=dict(offset=end, bytes=gap, all_zero=True),
@@ -382,9 +403,10 @@ def independent_source_ranges(blob, arrays):
     return sorted(regions, key=lambda region: region['offset'])
 
 
-def independent_source_window(at, regions):
-    return any(region['offset'] <= at and at + WINDOW <= region['offset'] + region['bytes']
-               for region in regions)
+def independent_source_region(at, regions):
+    """The first proof containing this whole window at this physical location."""
+    return next((region for region in regions
+                 if region['offset'] <= at and at + WINDOW <= region['offset'] + region['bytes']), None)
 
 
 def pe_relocation_bytes(blob: bytes) -> set[int]:
@@ -672,15 +694,16 @@ def classify_binary(blob, parts, content, fingerprints, source_ranges=()):
     matched = [bytearray(len(part['data'])) for part in parts]
     occurrences = [[] for _ in parts]
     last_mapping = [{} for _ in parts]
+    accepted = [[] for _ in parts]
+    last_accepted = [{} for _ in parts]
     for at in range(len(blob) - WINDOW + 1):
         window = blob[at:at + WINDOW]
         if hash(window) not in fingerprints:
             continue
-        if independent_source_window(at, source_ranges):
-            # Proof belongs to this exact binary location. A second copy must
-            # receive its own classification, even when the bytes are equal.
-            continue
-        if any(index in relocated for index in range(at, at + WINDOW)):
+        # Proof belongs to this exact binary location. A second copy must
+        # receive its own classification, even when the bytes are equal.
+        proof = independent_source_region(at, source_ranges)
+        if proof is None and any(index in relocated for index in range(at, at + WINDOW)):
             continue  # Pointer proof never exempts another physical copy.
         if window not in positions_cache:
             positions = []
@@ -694,6 +717,22 @@ def classify_binary(blob, parts, content, fingerprints, source_ranges=()):
             # source/pointer exemption or omit later physical occurrences.
             positions_cache[window] = positions
         positions = positions_cache[window]
+        if proof is not None:
+            # Accepted, but still reported: each original-image run names the
+            # proof class and the proof region that accepted it.
+            for number, offset in positions:
+                key = (offset - at, proof['offset'], proof['classification'])
+                previous = last_accepted[number].get(key)
+                if previous is not None and at == previous['binary_offset'] + previous['bytes'] - WINDOW + 1:
+                    previous['bytes'] += 1
+                else:
+                    row = dict(binary_offset=at, input_offset=offset, bytes=WINDOW,
+                               classification=proof['classification'],
+                               proof_id=proof['proof_id'],
+                               proof_offset=proof['offset'], proof_bytes=proof['bytes'])
+                    accepted[number].append(row)
+                    last_accepted[number][key] = row
+            continue
         for number, offset in positions:
             matched[number][offset:offset + WINDOW] = b'\x01' * WINDOW
             mapping = offset - at
@@ -707,7 +746,7 @@ def classify_binary(blob, parts, content, fingerprints, source_ranges=()):
                 occurrences[number].append(occurrence)
                 last_mapping[number][mapping] = occurrence
     report = []
-    for part, findings, physical in zip(parts, matched, occurrences):
+    for part, findings, physical, proven in zip(parts, matched, occurrences, accepted):
         for occurrence in physical:
             start, size = occurrence['input_offset'], occurrence['bytes']
             occurrence.update(decoded_input_bytes=sum(part['code'][start:start + size]),
@@ -728,6 +767,9 @@ def classify_binary(blob, parts, content, fingerprints, source_ranges=()):
             code_evidence='decoded original-input positions only; no artifact-use exemption',
             data_bytes_found=sum(findings), binary_bytes_found=binary_bytes,
             binary_occurrences=physical,
+            accepted_occurrences=proven,
+            accepted_by_class={name: sum(row['bytes'] for row in proven if row['classification'] == name)
+                               for name in sorted({row['classification'] for row in proven})},
             first_data_offsets=list(islice((index for index, value in enumerate(findings) if value), 16)),
             unexplained_runs=[dict(offset=start, bytes=end-start,
                 decoded_input_bytes=sum(part['code'][start:end]),
@@ -795,11 +837,17 @@ def main():
                 recorded = Path(cache[key])
                 paths += [recorded, recorded.parent]
         output = []
+        matched_proofs = set()
+        accepted_bytes_by_class = {}
         failed = False
         for binary in sorted(binaries):
             with binary.open('rb') as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as blob:
                 source_ranges = independent_source_ranges(blob, source_arrays)
+                matched_proofs.update(region['proof_id'] for region in source_ranges)
                 report = classify_binary(blob, parts, content, fingerprints, source_ranges)
+                for row in report:
+                    for classification, count in row['accepted_by_class'].items():
+                        accepted_bytes_by_class[classification] = accepted_bytes_by_class.get(classification, 0) + count
                 hits = path_hits(blob, paths)
                 other = sorted({match.group().decode('ascii', 'replace') for match in OTHER_PATH.finditer(blob)})
                 other += sorted({match.group().decode('utf-16-le', 'replace') for match in OTHER_PATH16.finditer(blob)})
@@ -811,10 +859,17 @@ def main():
                 output.append(result)
                 failed |= bool(hits) or any(row['data_bytes_found'] for row in report) or (binary in owned and bool(other))
                 print(name, 'original-data-bytes='+str(sum(row['data_bytes_found'] for row in report)),
+                      'proven-accepted-bytes='+str(sum(sum(row['accepted_by_class'].values()) for row in report)),
                       'build-paths='+str(len(hits)), 'other-paths='+str(len(other)), flush=True)
+        unused = [entry for entry in independent_source_proof_entries(source_arrays)
+                  if entry['proof_id'] not in matched_proofs]
         if args.json:
             args.json.parent.mkdir(parents=True, exist_ok=True)
-            args.json.write_text(json.dumps(dict(window=WINDOW, instruction_sites=sites, binaries=output), indent=2)+'\n', encoding='utf-8')
+            args.json.write_text(json.dumps(dict(window=WINDOW, instruction_sites=sites, binaries=output,
+                proven_accepted_bytes_by_class=accepted_bytes_by_class,
+                unused_proof_entries=unused), indent=2)+'\n', encoding='utf-8')
+        print('proven-accepted-bytes-by-class='+json.dumps(accepted_bytes_by_class, sort_keys=True),
+              'unused-proof-entries='+str(len(unused)), flush=True)
         if failed:
             print('FAIL: original data or build-machine paths require review', file=sys.stderr)
             return 1
