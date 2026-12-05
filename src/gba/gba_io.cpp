@@ -663,6 +663,9 @@ uint8_t GbaIo::read8(uint32_t off) {
     // POSTFLG: low bit is the boot flag. We're always "first boot"
     // for now, so return 0.
     if (off == IoReg::POSTFLG) return io_[IoReg::POSTFLG] & 0x01u;
+    // SOUNDCNT_X bits 0-3 are read-only hardware channel-status flags,
+    // not whatever the CPU last wrote there — see GbaAudio::soundcnt_x().
+    if (off == IoReg::SOUNDCNT_X && audio_) return audio_->soundcnt_x();
     // VCOUNT is a 16-bit register at 0x006; byte access reads its
     // low byte (which IS the scanline value, since VCOUNT only
     // populates bits 0..7).
@@ -702,6 +705,10 @@ uint16_t GbaIo::read16(uint32_t off) {
     if (off >= 0x100u && off <= 0x10Cu && ((off - 0x100u) % 4u) == 0) {
         int timer = static_cast<int>((off - 0x100u) / 4u);
         return timer_counter_[timer];
+    }
+    if (off == IoReg::SOUNDCNT_X && audio_) {
+        uint16_t hi = io_[IoReg::SOUNDCNT_X + 1];
+        return static_cast<uint16_t>(audio_->soundcnt_x() | (hi << 8));
     }
     return load_u16(&io_[off]);
 }

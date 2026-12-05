@@ -72,6 +72,7 @@ constexpr uint32_t BG0CNT    = 0x008;
 constexpr uint32_t BG1CNT    = 0x00A;
 constexpr uint32_t BG2CNT    = 0x00C;
 constexpr uint32_t BG3CNT    = 0x00E;
+constexpr uint32_t SOUNDCNT_X = 0x084;  // u16 (bits 0-3 read-only channel status)
 constexpr uint32_t SOUNDBIAS = 0x088;  // u16
 constexpr uint32_t SIODATA32 = 0x120;  // u32 (also SIOMULTI0..3)
 constexpr uint32_t SIOCNT    = 0x128;  // u16 (SIO control)
