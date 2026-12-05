@@ -268,6 +268,8 @@ extern "C" void runtime_unimplemented_op(const char* op_name,
     // Don't abort — let the runner report the failure cleanly.
 }
 
+extern "C" void runtime_irq_check(void) {}
+
 extern "C" void runtime_tick(uint32_t cycles) {
     // Accumulate so the runner can diff the recompiled instruction's
     // total cycle cost against the interpreter's per-instruction count.

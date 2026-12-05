@@ -1386,6 +1386,7 @@ target_link_libraries(native_region_tests PRIVATE gbarecomp_armv4t)
 add_test(NAME native_region_contract COMMAND native_region_tests)
 
 add_gbarecomp_runtime_stack_test(bridge_iret_tests tests/runtime/bridge_iret_test.cpp)
+add_gbarecomp_runtime_stack_test(irq_return_pending_tests tests/runtime/irq_return_pending_test.cpp)
 if(GBARECOMP_NATIVE_REGIONS)
     add_gbarecomp_runtime_stack_test(native_region_admission_tests tests/runtime/native_region_admission_test.cpp)
     set_tests_properties(native_region_admission_tests PROPERTIES SKIP_RETURN_CODE 77)

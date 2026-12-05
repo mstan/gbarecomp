@@ -563,6 +563,9 @@ extern uint32_t g_runtime_break_pc;
 
 void runtime_swi(uint32_t swi_imm);
 void runtime_irq(uint32_t return_address);
+// runtime_tick's IRQ eligibility check without advancing the clock. For the
+// points that unmask IRQs after their instruction has already ticked.
+void runtime_irq_check(void);
 
 // ── BIOS HLE hook (opt-in alternative to the recompiled/LLE BIOS) ──────
 // nullptr (the default) = pure LLE: runtime_swi always enters SVC mode and

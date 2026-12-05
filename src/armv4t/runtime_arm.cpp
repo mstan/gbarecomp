@@ -1786,6 +1786,10 @@ extern "C" void runtime_exception_return(uint32_t new_pc) {
             gbarecomp::runtime_suspend_dispatch();
             return;
         }
+        // The return ticked its cycles while the handler still masked IRQs.
+        // A source that is already pending is taken now, before the next
+        // instruction of the interrupted code, as the ARM7TDMI does.
+        runtime_irq_check();
     }
 }
 

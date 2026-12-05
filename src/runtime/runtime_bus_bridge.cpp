@@ -928,6 +928,16 @@ extern "C" void runtime_tick(uint32_t cycles) {
 #endif
 }
 
+extern "C" void runtime_irq_check(void) {
+    if (g_session_execution || g_runtime_shadow_tick) return;
+    auto* bus = gbarecomp::g_active_bus;
+    if (!bus || !gbarecomp::g_active_ppu || bus->io().halted()) return;
+    if (bus->io().irq_pending() && (g_cpu.cpsr & CPSR_I_BIT) == 0) {
+        g_runtime_irq_from_halt = 0u;
+        runtime_irq(g_cpu.R[15]);
+    }
+}
+
 // ── Stage 2: idle-loop elision prover ───────────────────────────────────────
 // Per back-edge of a statically-eligible quiescent loop (codegen emits the
 // call), prove the loop idle via a rolling fixed point and fast-forward the
