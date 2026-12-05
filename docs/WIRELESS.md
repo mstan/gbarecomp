@@ -101,7 +101,7 @@ integration's `game.toml`; the older cable-only native corpus is insufficient.
 
 Configure the commercial probe with the normal generated/ROM/program settings
 and `GBARECOMP_LINK_PROBE_SETUP_SOURCE` pointing to Emerald's
-`tests/link_probe_setup.cpp`. Use `GBARECOMP_LINK_PROBE_OPTIMIZATION=1` for speed
+`tools/link_probe_setup.cpp`. Use `GBARECOMP_LINK_PROBE_OPTIMIZATION=1` for speed
 measurements (the default 0 favors build time). Set `GBA_LINK_PROBE_DEVICE=wireless`,
 `GBA_LINK_PROBE_SLICES=1`, and `GBA_LINK_PROBE_REPLAY_RUN=1`. The input route is
 `tests/link/scenarios/emerald-wireless-union-room.inputs`, run for 5,485 frames.
