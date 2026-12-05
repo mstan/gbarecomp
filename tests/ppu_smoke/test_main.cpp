@@ -932,6 +932,14 @@ void test_authored_margin_objects_preserve_center_and_depth() {
     f.ppu.render(wide.data(),0x1100,f.io.data(),f.vram.data(),f.oam.data(),f.pal.data());
     expect_pixel(wide.data(),132,0,132,"authored semitransparent OBJ lost alpha");
     expect_pixel(wide.data()+24*3,0,0,255,"authored alpha changed native center");
+    // Authored weather remains semi-transparent when the native window
+    // disables color effects and OBJ visibility outside the stock viewport.
+    gba::g_ws_authored_margin_layers = 1;
+    f.ppu.render(wide.data(),0x3100,f.io.data(),f.vram.data(),f.oam.data(),f.pal.data());
+    expect_pixel(wide.data(),132,0,132,"window mask made authored left OBJ opaque");
+    expect_pixel(wide.data()+264*3,132,0,132,"window mask made authored right OBJ opaque");
+    expect_pixel(wide.data()+24*3,0,0,255,"authored window alpha changed native center");
+    gba::g_ws_authored_margin_layers = 0;
     margin_object_semitransparent = false;
     f.ppu.render(wide.data(),0x0100,f.io.data(),f.vram.data(),f.oam.data(),f.pal.data());
     expect_pixel(wide.data(),0,0,255,"authored NPC ignored OBJ disable");
@@ -1621,8 +1629,8 @@ void test_wide_foreign_screen_overlay_stays_in_native_viewport() {
                  0, 255, 0,
                  "wide guest OBJ draws above centered portal overlay");
 
-    // Foreign terrain publication suppresses the overlay on the wide path
-    // too, even though the native backdrop remains the wide-path base.
+    // Foreign terrain owns the centered native viewport in both layouts;
+    // expanding the view must not restore the stale portal overlay.
     std::array<uint16_t, gba::GbaPpu::kScreenWidth * gba::GbaPpu::kScreenHeight>
         foreign{};
     foreign.fill(0x03E0);
@@ -1631,7 +1639,7 @@ void test_wide_foreign_screen_overlay_stays_in_native_viewport() {
     f.ppu.render(wide.data(), 0, f.io.data(), f.vram.data(),
                  f.oam.data(), f.pal.data());
     expect_pixel(&wide[(10 * (240 + margin * 2) + margin + 12) * 3],
-                 0, 0, 255,
+                 0, 255, 0,
                  "wide foreign background publication suppresses portal overlay");
     gba::foreign_presentation_internal::clear();
 }
@@ -2081,6 +2089,10 @@ void test_affine_reference_reload_overrides_scanline_accumulation() {
     // correctly begins at green tile 1.
     f.ppu.render_scanline(2, dispcnt, f.io.data(), f.vram.data(),
                           f.oam.data(), f.pal.data());
+    // Retain the three observed lines in a complete owned GPU frame.
+    for (unsigned y = 3; y < 160; ++y)
+        f.ppu.render_scanline(y, dispcnt, f.io.data(), f.vram.data(),
+                              f.oam.data(), f.pal.data());
     f.ppu.mark_framebuffer_latched();
     const uint8_t* frame = f.ppu.latched_framebuffer();
     expect_pixel(frame + (0 * 240) * 3, 255, 0, 0,

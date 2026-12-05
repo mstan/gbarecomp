@@ -24,7 +24,8 @@ uint vhalf(int offset) { return vram(offset)|(vram(offset+1)<<8u); }
 uint palette(int index) { return uint(half_at(1120+index*2)); }
 int floor_div(int v,int d) { return v>=0?v/d:-((-v+d-1)/d); }
 int floor256(int v) { return floor_div(v,256); }
-int modulo(int v,int d) { return (v%d+d)%d; }
+// GLSL leaves integer remainder with a negative operand undefined.
+int modulo(int v,int d) { return v-floor_div(v,d)*d; }
 ivec4 policy(int slot,int x) { return texelFetch(policy_plane,ivec2(slot*view_width+x,row_id),0); }
 ivec4 meta(int slot) { return texelFetch(metadata,ivec2(slot,row_id),0); }
 struct Pixel { uint color; int key,layer; bool t1,t2,valid; };
@@ -276,11 +277,11 @@ void main() {
         if((control&16)==0 && !bypass)continue;
         uint color;int mode,key;
         if(object_pixel(index,hx,native_y,dispcnt,false,color,mode,key) && mode!=2)
-            insert_pixel(top,second,Pixel(color,key,4,(control&32)!=0 && (mode==1 || (bldcnt&16)!=0),(bldcnt&4096)!=0,true));
+            insert_pixel(top,second,Pixel(color,key,4,mode==1 || ((control&32)!=0 && (bldcnt&16)!=0),(bldcnt&4096)!=0,true));
     }
     ivec4 authored_primitive=policy(5,physical_x);
     if((authored_primitive.z&1)!=0 && ((authored_primitive.z&8)!=0 || (control&16)!=0))
-        insert_pixel(top,second,Pixel(uint(authored_primitive.x),authored_primitive.y,4,(authored_primitive.z&2)!=0 && (control&32)!=0,(authored_primitive.z&4)!=0,true));
+        insert_pixel(top,second,Pixel(uint(authored_primitive.x),authored_primitive.y,4,(authored_primitive.z&2)!=0,(authored_primitive.z&4)!=0,true));
     if(w.w!=0)insert_pixel(top,second,Pixel(uint(authored_primitive.w),-1,0,false,false,true));
     uint color=top.color;
     if((effect==1 || top.layer==4) && top.t1 && second.valid && second.t2 && !(top.layer==4 && second.layer==4))color=blend(color,second.color,alpha&31,(alpha>>8)&31);

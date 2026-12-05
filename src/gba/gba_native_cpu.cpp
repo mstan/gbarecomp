@@ -2,6 +2,7 @@
 #include "gba_native_raster.h"
 #include "gba_color.h"
 #include "gba_ui_layers.h"
+#include "foreign_presentation_internal.h"
 #include <algorithm>
 #include <limits>
 
@@ -174,7 +175,9 @@ std::vector<std::uint8_t> render_ui_snapshot(const Frame& frame, unsigned scale 
                     auto candidate = native_object_pixel(memory, object, source_x, line.native_y, ox, oy,
                         placement.captured ? placement.scale_q8 : 256, &mode);
                     if (mode == 2) continue;
-                    candidate.target1 = candidate.target1 && (control & 32);
+                    // Semi-transparent OBJ forces alpha even when the window
+                    // disables ordinary color effects. OBJ visibility is separate.
+                    candidate.target1 = mode == 1 || (candidate.target1 && (control & 32));
                     native_insert_pixel(top, second, candidate);
                 }
                 if (!policy.margin_objects.empty() && policy.margin_objects[x].valid) {
@@ -198,7 +201,16 @@ bool render_native_ui_layers(const GbaUiLayerJob& job, const GbaUiLayerOutput& o
     if (job.io.size() < 0x60 || job.vram.size() != GbaDrawMemory::kVramBytes ||
         job.oam.size() != 1024 || job.palette.size() != 1024 || job.regions.size() > 32 ||
         output.ui_rgb.size() < pixels * 3 || output.world_rgb.size() < pixels * 3 ||
-        output.bg0_opaque.size() < pixels || (job.world_hidden_layers & ~0x1fu)) return false;
+        output.bg0_opaque.size() < pixels || (job.world_hidden_layers & ~0x1fu) ||
+        (half(job.io, 0) & 0x87u) || (half(job.io, 8) & 0xc080u) ||
+        foreign_presentation_internal::background() ||
+        foreign_presentation_internal::obj_focus() ||
+        foreign_presentation_internal::screen_overlay()) return false;
+    if (job.world_obj_window) for (unsigned object = 0; object < 128; ++object) {
+        const unsigned a0 = half(job.oam, object * 8);
+        if (job.world_disable[object] && !(a0 & 0x200) && ((a0 >> 10) & 3) == 2)
+            return false;
+    }
     for (const auto& r : job.regions)
         if (r.width < 0 || r.height < 0 || r.width > 240 || r.height > 160) return false;
     auto render_snapshot = [&](bool world) {
@@ -230,7 +242,8 @@ bool render_native_ui_layers(const GbaUiLayerJob& job, const GbaUiLayerOutput& o
     // The opacity mask names the authored text layer independently of display
     // windows, not the winning color of the composited UI image.
     mask_io[0] = 0; mask_io[1] = 1;
-    const NativeRasterMemory mask_memory{mask_io, job.vram, job.oam, job.palette};
+    // The authored BG mask cannot sample the separate OBJ tile area.
+    const NativeRasterMemory mask_memory{mask_io, job.vram.first(0x10000), job.oam, job.palette};
     for (const auto& r : job.regions) {
         const int left = int(std::clamp<std::int64_t>(r.x, 0, 240));
         const int right = int(std::clamp<std::int64_t>(std::int64_t(r.x) + r.width, 0, 240));

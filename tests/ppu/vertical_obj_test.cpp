@@ -60,11 +60,17 @@ void periodic_objects() {
             const auto* rgb=wide->latched_framebuffer();
             for(unsigned y=0;y<160;++y)for(unsigned x=0;x<width;++x)for(unsigned c=0;c<3;++c) {
                 const int hx=(int(x)-int(left)+480)%240;
-                CHECK(rgb[(y*width+x)*3+c]==native[(y*240+hx)*3+c]);
+                if (rgb[(y*width+x)*3+c] != native[(y*240+hx)*3+c]) {
+                    std::fprintf(stderr, "periodic OBJ scene=%u width=%u x=%u y=%u native_x=%d component=%u: got=%u expected=%u\n",
+                        scene, width, x, y, hx, c, rgb[(y*width+x)*3+c], native[(y*240+hx)*3+c]);
+                    std::exit(1);
+                }
             }
             if(scene==0 && width==480) {
                 gba::g_ws_obj_x_period_provider=nullptr;
-                wide->render_scanline(60,display,io.data(),vram.data(),oam.data(),pal.data());
+                // GPU latches publish complete owned frames, not one-row edits.
+                for (unsigned y = 0; y < 160; ++y)
+                    wide->render_scanline(y,display,io.data(),vram.data(),oam.data(),pal.data());
                 wide->mark_framebuffer_latched();
                 CHECK(wide->latched_framebuffer()[(60*width+424)*3+2]==0);
                 gba::g_ws_obj_x_period_provider=repeat_world;
