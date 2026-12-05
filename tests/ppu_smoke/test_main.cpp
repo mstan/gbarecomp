@@ -1621,8 +1621,8 @@ void test_wide_foreign_screen_overlay_stays_in_native_viewport() {
                  0, 255, 0,
                  "wide guest OBJ draws above centered portal overlay");
 
-    // Foreign terrain publication suppresses the overlay on the wide path
-    // too, even though the native backdrop remains the wide-path base.
+    // Foreign terrain owns the centered native viewport in both layouts;
+    // expanding the view must not restore the stale portal overlay.
     std::array<uint16_t, gba::GbaPpu::kScreenWidth * gba::GbaPpu::kScreenHeight>
         foreign{};
     foreign.fill(0x03E0);
@@ -1631,7 +1631,7 @@ void test_wide_foreign_screen_overlay_stays_in_native_viewport() {
     f.ppu.render(wide.data(), 0, f.io.data(), f.vram.data(),
                  f.oam.data(), f.pal.data());
     expect_pixel(&wide[(10 * (240 + margin * 2) + margin + 12) * 3],
-                 0, 0, 255,
+                 0, 255, 0,
                  "wide foreign background publication suppresses portal overlay");
     gba::foreign_presentation_internal::clear();
 }

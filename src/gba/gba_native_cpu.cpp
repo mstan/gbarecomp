@@ -232,7 +232,8 @@ bool render_native_ui_layers(const GbaUiLayerJob& job, const GbaUiLayerOutput& o
     // The opacity mask names the authored text layer independently of display
     // windows, not the winning color of the composited UI image.
     mask_io[0] = 0; mask_io[1] = 1;
-    const NativeRasterMemory mask_memory{mask_io, job.vram, job.oam, job.palette};
+    // The authored BG mask cannot sample the separate OBJ tile area.
+    const NativeRasterMemory mask_memory{mask_io, job.vram.first(0x10000), job.oam, job.palette};
     for (const auto& r : job.regions) {
         const int left = int(std::clamp<std::int64_t>(r.x, 0, 240));
         const int right = int(std::clamp<std::int64_t>(std::int64_t(r.x) + r.width, 0, 240));

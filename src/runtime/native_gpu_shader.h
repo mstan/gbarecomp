@@ -24,7 +24,8 @@ uint vhalf(int offset) { return vram(offset)|(vram(offset+1)<<8u); }
 uint palette(int index) { return uint(half_at(1120+index*2)); }
 int floor_div(int v,int d) { return v>=0?v/d:-((-v+d-1)/d); }
 int floor256(int v) { return floor_div(v,256); }
-int modulo(int v,int d) { return (v%d+d)%d; }
+// GLSL leaves integer remainder with a negative operand undefined.
+int modulo(int v,int d) { return v-floor_div(v,d)*d; }
 ivec4 policy(int slot,int x) { return texelFetch(policy_plane,ivec2(slot*view_width+x,row_id),0); }
 ivec4 meta(int slot) { return texelFetch(metadata,ivec2(slot,row_id),0); }
 struct Pixel { uint color; int key,layer; bool t1,t2,valid; };
