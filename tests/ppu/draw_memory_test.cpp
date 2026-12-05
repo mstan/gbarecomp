@@ -87,7 +87,13 @@ int main() {
     gba::GbaNativeDrawBuilder builder;
     std::array<std::uint8_t,0x60> io{};
     std::array<std::uint8_t,1024> oam{}, palette{};
+    // Capturing a partial frame may start at any valid raster row. Duplicate
+    // rows still decline, and an incomplete frame cannot be finished.
+    CHECK(builder.capture(1,0,io,oam,palette,live,*journal));
     CHECK(!builder.capture(1,0,io,oam,palette,live,*journal));
+    CHECK(!builder.finish());
+    builder.reset();
+    CHECK(!builder.capture(160,0,io,oam,palette,live,*journal));
     CHECK(!builder.capture(0,0,std::span(io).first(1),oam,palette,live,*journal));
     CHECK(!builder.finish());
     expected.clear();
@@ -112,7 +118,9 @@ int main() {
         CHECK(std::all_of(line.oam.begin(),line.oam.end(),[&](auto value){return value==(y^0x95);}));
         CHECK(std::all_of(line.palette.begin(),line.palette.end(),[&](auto value){return value==(y^0x53);}));
     }
+    CHECK(builder.capture(1,0,io,oam,palette,live,*journal));
     CHECK(!builder.capture(1,0,io,oam,palette,live,*journal));
+    CHECK(!builder.finish());
     CHECK(builder.capture(0,0,io,oam,palette,live,*journal));builder.reset();CHECK(!builder.finish());
     CHECK(frame->lines()[0].io[0]==0 && frame->lines()[159].palette[0]==(159^0x53));
     std::puts("draw frame:160 historical rows and independent VRAM/IO/OAM/palette inputs survive later writes and builder reset");

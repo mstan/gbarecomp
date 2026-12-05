@@ -22,14 +22,13 @@ static void set_env(const char* key,const char* value) {
 
 int main(int argc,char** argv) {
     if(argc!=2)return 2;
-    bool disk=false,dummy=false;
+    bool disk=false;
     for(int i=0;i<SDL_GetNumAudioDrivers();++i)
         disk|=std::string(SDL_GetAudioDriver(i))=="disk";
-    for(int i=0;i<SDL_GetNumVideoDrivers();++i)
-        dummy|=std::string(SDL_GetVideoDriver(i))=="dummy";
-    if(!disk||!dummy)return 77; // Optional SDL test drivers, not runtime requirements.
-    set_env("SDL_VIDEODRIVER","dummy");
-    set_env("SDL_RENDER_DRIVER","software");
+    if(!disk)return 77; // Optional audio test driver, not a runtime requirement.
+    // Exercise the player's GPU-backed HostWindow while recording audio to
+    // disk. The removed software renderer is not an audio-test prerequisite.
+    set_env("GBARECOMP_WINDOW_HIDDEN","1");
     set_env("SDL_AUDIODRIVER","disk");
     set_env("SDL_DISKAUDIODELAY","15");
     for (const int host_rate : {32000,32040,44100,48000})

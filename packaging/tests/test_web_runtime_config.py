@@ -15,28 +15,32 @@ config = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(config)
 
 
-# Resolve once and always invoke this exact file: on Windows a bare 'bash' in
-# CreateProcess searches System32 (WSL) before PATH, unlike shutil.which.
-BASH = shutil.which('bash')
+def find_native_bash():
+    if os.name != 'nt':
+        return shutil.which('bash')
+    # MSYS2/Git/Cygwin ship cygpath beside bash. Windows' WSL launcher does
+    # not, and must not select a different filesystem or backing disk here.
+    for directory in os.get_exec_path():
+        candidate = Path(directory) / 'bash.exe'
+        if candidate.is_file() and candidate.with_name('cygpath.exe').is_file():
+            return str(candidate.resolve())
+    return None
+
+
+BASH = find_native_bash()
 
 
 def bash_path(path):
-    """Spell a host path the way the bash on PATH understands it.
-
-    On Windows that bash is MSYS2/Git/Cygwin (wants /f/...) or WSL (wants
-    /mnt/f/...); a native backslash path loses its separators in either."""
+    """Spell a host path for the selected native MSYS2/Git/Cygwin bash."""
     if os.name != 'nt':
         return str(path)
-    for tool in ('cygpath -u', 'wslpath -a'):
-        result = subprocess.run([BASH, '-c', tool + ' "$1"', 'bash', str(path)],
-                                capture_output=True, text=True)
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.strip()
-    return Path(path).as_posix()
+    result = subprocess.run([BASH, '-c', 'cygpath -u "$1"', 'bash', str(path)],
+                            capture_output=True, text=True, check=True)
+    return result.stdout.strip()
 
 
 class RuntimeConfigTest(unittest.TestCase):
-    @unittest.skipUnless(BASH, 'web build requires bash')
+    @unittest.skipUnless(BASH, 'web build fixture requires native MSYS2/Git/Cygwin bash')
     def test_build_script_selects_default_explicit_and_no_config(self):
         with tempfile.TemporaryDirectory(prefix='web config ') as directory:
             root = Path(directory)

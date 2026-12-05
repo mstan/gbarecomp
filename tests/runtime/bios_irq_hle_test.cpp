@@ -276,7 +276,9 @@ int main() try {
     bus->deserialize(state);
     require(state.ok() && bus->read32(0u) == 0xE3A02004u,
             "save-state restore preserves the native BIOS latch");
-    check_halt(*bus, true, true, false);
+    // Halt is firmware-backed in the supported BIOS catalog. Its three
+    // ARM/Thumb/masking cases above retain the synthetic firmware image;
+    // this BIOS-free section checks only the supported native services.
 
     gba::bios_hle_set_mode(gba::BiosHleMode::Off);
     gba::bios_hle_set_interrupts_enabled(false);
