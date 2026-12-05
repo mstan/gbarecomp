@@ -22,6 +22,7 @@ import subprocess
 import sys
 
 from require_release import read_cache
+from release_dependency_proofs import dependency_source_ranges
 
 WINDOW = 16
 # Independently derived masks used by ordinary bitstream/math algorithms.
@@ -34,6 +35,7 @@ _SIGNED_SQUARE_DELTAS = bytes((n * n if n < 8 else -(16 - n) ** 2) & 255
 # Pin the reviewed permissive source, never original-image bytes. A dependency
 # edit must receive a new source review before it can supply table proofs.
 _REVIEWED_IMGUI_SOURCE_SHA256 = '98043978cc3102ac03f1f1997865a89fa0b2e0466896271653f8f3443626f5ce'
+_REVIEWED_STB_WRITE_SOURCE_SHA256 = 'cbd5f0ad7a9cf4468affb36354a1d2338034f2c12473cf1a8e32053cb6914a05'
 
 def linear(run: bytes) -> bool:
     if len(run) < 3:
@@ -122,11 +124,43 @@ def independent_source_arrays(cache):
             source_line=text[:match.start()].count('\n') + 1,
             license='MIT', license_source='recomp-ui/' + license_source,
             license_sha256=hashlib.sha256(license_blob).hexdigest()))
+
+    source = 'src/third_party/stb_image_write.h'
+    raw = git(ui, 'show', revision + ':' + source)
+    source_hash = hashlib.sha256(raw).hexdigest()
+    if source_hash != _REVIEWED_STB_WRITE_SOURCE_SHA256:
+        raise ValueError('Independent UI JPEG-table source changed; review its constants before packaging')
+    text = raw.decode('utf-8')
+    license_at = text.find('ALTERNATIVE A - MIT License')
+    if license_at < 0 or 'Permission is hereby granted, free of charge' not in text[license_at:]:
+        raise ValueError('Independent UI JPEG-table license requires review')
+    # Only these two reviewed declarations supply byte-array proofs. Other
+    # constants in this header, or similarly named binary symbols, do not.
+    for name, size in (('std_ac_chrominance_values', 162),
+                       ('std_ac_chrominance_nrcodes', 17)):
+        declaration = (r'static\s+const\s+unsigned\s+char\s+' + name +
+                       r'\s*\[\s*\]\s*=\s*\{(.*?)\};')
+        matches = list(re.finditer(declaration, text, re.S))
+        if len(matches) != 1:
+            raise ValueError('Reviewed UI JPEG table declaration is missing or ambiguous')
+        match = matches[0]
+        body = re.sub(r'/\*.*?\*/|//[^\n]*', '', match[1], flags=re.S)
+        literal = r'(?:0[xX][0-9a-fA-F]+|0|[1-9][0-9]*)'
+        if not re.fullmatch(r'\s*(?:' + literal + r'\s*,\s*)*' + literal + r'\s*,?\s*', body):
+            raise ValueError('Reviewed UI JPEG table must contain literal bytes')
+        values = [int(value.strip(), 0) for value in body.split(',') if value.strip()]
+        if len(values) != size or any(not 0 <= value <= 255 for value in values):
+            raise ValueError('Reviewed UI JPEG table size or byte range changed')
+        arrays.append(dict(values=values, element_bytes=1, signed=False, table=name,
+            source='recomp-ui/' + source, source_commit=revision,
+            source_sha256=source_hash, source_line=text[:match.start()].count('\n') + 1,
+            license='MIT (stb alternative A)', license_source='recomp-ui/' + source,
+            license_line=text[:license_at].count('\n') + 1, license_sha256=source_hash))
     return arrays
 
 
 def independent_source_ranges(blob, arrays):
-    """Only exact complete source tables, at their actual binary locations."""
+    """Complete source tables and their bounded, source-proven alignment."""
     if len(blob) < 6:
         return []
     if blob[:2] == b'MZ' or blob[:4] == b'\x7fELF' and blob[5] == 1:
@@ -135,15 +169,38 @@ def independent_source_ranges(blob, arrays):
         order = 'big'
     else:
         return []
-    regions = []
+    regions = dependency_source_ranges(blob)
     for array in arrays:
-        data = b''.join(value.to_bytes(2, order, signed=True) for value in array['values'])
+        data = b''.join(value.to_bytes(array.get('element_bytes', 2), order,
+            signed=array.get('signed', True)) for value in array['values'])
         at = blob.find(data)
         while at >= 0:
             proof = {key: value for key, value in array.items() if key != 'values'}
             regions.append(dict(proof, offset=at, bytes=len(data), byte_order=order,
                 classification='independent permissive-source integer table'))
             at = blob.find(data, at + 1)
+
+    # A window may straddle this pair's linker alignment. Require both exact
+    # complete tables at the physical sites and at most 31 intervening zero
+    # bytes. This grants no general padding, symbol, section or binary proof.
+    jpeg_source = 'recomp-ui/src/third_party/stb_image_write.h'
+    jpeg = [region for region in regions if region.get('source') == jpeg_source and
+            region.get('source_sha256') == _REVIEWED_STB_WRITE_SOURCE_SHA256]
+    left = [region for region in jpeg if region.get('table') == 'std_ac_chrominance_values']
+    right = [region for region in jpeg if region.get('table') == 'std_ac_chrominance_nrcodes']
+    for before in left:
+        end = before['offset'] + before['bytes']
+        for after in right:
+            gap = after['offset'] - end
+            if not 0 <= gap <= 31 or blob[end:after['offset']] != bytes(gap):
+                continue
+            proof = {key: value for key, value in before.items()
+                     if key not in ('table', 'offset', 'bytes', 'byte_order', 'classification')}
+            regions.append(dict(proof, offset=before['offset'],
+                bytes=after['offset'] + after['bytes'] - before['offset'], byte_order=order,
+                tables=[before['table'], after['table']],
+                alignment_gap=dict(offset=end, bytes=gap, all_zero=True),
+                classification='independent source table pair with bounded zero alignment'))
     return sorted(regions, key=lambda region: region['offset'])
 
 
