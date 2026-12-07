@@ -25,19 +25,22 @@ def compiled_player(build, sources):
                 raise ValueError('The '+label+' source tree differs from the compiled player')
             # A later packaging-only engine pin changes its Git tree but no
             # compiled input. Preserve the binary only with the exact proof.
-            packaging_source(receipt['sources'][label]['commit'],path)
+            packaging_source(receipt['sources'][label]['commit'],path,
+                             receipt['sources'][label]['content'])
     if sha(build/receipt['executable']) != receipt['executable_sha256']:
         raise ValueError('The compiled player executable changed after its build')
     return receipt
 
 
-def packaging_source(compiled_commit, source=None):
+def packaging_source(compiled_commit, source=None, compiled_tree=None):
     """Allow an explicit packaging-only successor without rebuilding game code."""
     source = Path(source or Path(__file__).resolve().parent.parent).resolve()
     def git(*args):
         return subprocess.check_output(['git',*args],cwd=source,text=True).strip()
     if git('status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none'):
         raise ValueError('Packaging source must be committed and clean')
+    if compiled_tree is not None and git('rev-parse',compiled_commit+'^{tree}') != compiled_tree:
+        raise ValueError('Compiled engine tree does not match its recorded commit')
     head = git('rev-parse','HEAD')
     if head != compiled_commit:
         result = subprocess.run(['git','merge-base','--is-ancestor',compiled_commit,head],cwd=source)
