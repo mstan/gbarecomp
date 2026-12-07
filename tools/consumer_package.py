@@ -5,7 +5,7 @@ import argparse, hashlib, json, os, shlex, shutil, subprocess, sys, tarfile, url
 import re
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from consumer_build import pinned_source, resolve_release_version, stage_relative_files, stage_runtime_files, source_fingerprint
-from require_release import require_release
+from require_release import cmake_enabled, require_release
 
 ROOT = None
 META = None
@@ -383,6 +383,9 @@ def main():
         if cache.get('GBARECOMP_ALLOW_RUNTIME_COMPILATION') != 'OFF':
             raise ValueError('Player builds must disable developer runtime compilation')
         built=compiled_player(build,{'title':ROOT,'engine':engine,'ui':ui})
+        private_build=built.get('private_review',False)
+        if not isinstance(private_build,bool) or private_build!=cmake_enabled(cache,'GBARECOMP_PRIVATE_REVIEW'):
+            raise ValueError('Compiled private-review selection differs from the recorded build configuration')
         packager=packaging_source(built['sources']['engine']['commit'])
         if built['variant'] != a.variant:
             raise ValueError('The compiled player belongs to another variant')

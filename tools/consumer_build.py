@@ -9,6 +9,7 @@ from pathlib import Path, PureWindowsPath
 import shutil
 import subprocess
 import sys
+from require_release import cmake_enabled, read_cache
 
 HLE_FLAGS = [f"-DGBARECOMP_{name}_IMPLEMENTATION=HLE" for name in
              ("BIOS", "DMA_RAM", "SCANLINE", "HD_SAMPLER", "MEMORY", "PRESENTATION")]
@@ -302,7 +303,9 @@ def main(argv=None):
     executable = args.build_dir / (target + (".exe" if os.name == "nt" else ""))
     with executable.open("rb") as stream:
         executable_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+    private_review = cmake_enabled(read_cache(args.build_dir), "GBARECOMP_PRIVATE_REVIEW")
     receipt = {"schema": 1, "variant": args.variant, "profile": args.profile,
+               "private_review": private_review,
                "sources": built_sources, "executable": executable.name,
                "executable_sha256": executable_sha256}
     temporary = args.build_dir / "compiled-player.tmp"

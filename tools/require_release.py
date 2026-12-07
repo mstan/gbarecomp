@@ -21,6 +21,11 @@ def read_cache(build_dir):
     return values
 
 
+def cmake_enabled(values, key):
+    value = values.get(key, "OFF").upper()
+    return value not in ("", "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND") and not value.endswith("-NOTFOUND")
+
+
 def require_values(build_dir, expected, purpose, values=None):
     if values is None:
         values = read_cache(build_dir)
