@@ -27,6 +27,9 @@
 #include <cstdio>
 
 namespace gba {
+class GbaBus;
+struct Mp2kBiosMusicMemory;
+Mp2kBiosMusicMemory bios_music_memory(GbaBus& bus);
 
 enum class BiosHleMode {
     Off,   // legacy catalog off; independently built native families remain
@@ -55,6 +58,10 @@ const char* bios_hle_mode_name(BiosHleMode mode);
 
 // Physical-session cartridge SWI observations; never restored with a state.
 void bios_hle_note_firmware_service(uint32_t swi);
+void bios_hle_note_firmware_fallback(uint32_t swi);
+void bios_hle_fail_service(uint32_t swi, const char* reason);
+void bios_hle_note_music_function(uint32_t pc,bool native);
+void bios_hle_fail_music(const char* reason);
 void bios_hle_report(std::FILE* output);
 // A failed native service requests ordinary guest unwind. The runtime flushes
 // the battery save and presents this error before returning a failed exit.

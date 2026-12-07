@@ -81,8 +81,13 @@ void add_section(SnapshotWriter& out, uint32_t tag, Fill&& fill) {
     out.bytes(payload.buffer().data(), payload.size());
 }
 
-void serialize_cpu(SnapshotWriter& w) {
+void serialize_cpu(SnapshotWriter& w,const SnapshotContext& ctx) {
     w.bytes(&g_cpu, sizeof(g_cpu));
+    w.u32(g_bios_cart_started);
+    char firmware_sha[kRomSha1Len];
+    const auto* firmware=ctx.bus->bios();
+    fill_rom_sha1(firmware_sha,firmware&&firmware->loaded()?firmware->sha1_hex().c_str():nullptr);
+    w.bytes(firmware_sha,kRomSha1Len);
     uint32_t depth = runtime_call_stack_depth();
     const uint32_t* data = runtime_call_stack_data();
     w.u32(depth);
@@ -93,9 +98,19 @@ void serialize_cpu(SnapshotWriter& w) {
     for (const auto& slot : swi) { w.u32(slot.continuation); w.u32(slot.return_pc); }
 }
 
-bool deserialize_cpu(SnapshotReader& r, bool commit) {
+bool deserialize_cpu(SnapshotReader& r,const SnapshotContext& ctx,bool commit,bool* firmware_mismatch=nullptr) {
     ArmCpuState cpu{};
     r.bytes(&cpu, sizeof(cpu));
+    const uint32_t cart_started=r.u32();
+    char firmware_sha[kRomSha1Len],expected_firmware[kRomSha1Len];
+    r.bytes(firmware_sha,kRomSha1Len);
+    if (!r.ok() || cart_started>1u) return false;
+    const auto* firmware=ctx.bus->bios();
+    fill_rom_sha1(expected_firmware,firmware&&firmware->loaded()?firmware->sha1_hex().c_str():nullptr);
+    if (std::memcmp(firmware_sha,expected_firmware,kRomSha1Len)!=0) {
+        if(firmware_mismatch)*firmware_mismatch=true;
+        return false;
+    }
     uint32_t depth = r.u32();
     if (!r.ok() || depth > 1024 || depth > r.remaining() / 4u) return false;
     std::vector<uint32_t> entries(depth, 0);
@@ -107,7 +122,7 @@ bool deserialize_cpu(SnapshotReader& r, bool commit) {
     if (!r.ok() || r.remaining() != 0) return false;
     if (commit) {
         g_cpu = cpu;
-        if (cpu.R[15] >= 0x02000000u) g_bios_cart_started = 1;  // restored past the boot intro
+        g_bios_cart_started=cart_started;
         runtime_call_stack_restore(entries.data(), depth);
         runtime_restore_swi_context(swi);
     }
@@ -156,7 +171,7 @@ bool save_state_bytes(std::vector<uint8_t>* out, const SnapshotContext& ctx,
     w.bytes(sha1, kRomSha1Len);
     w.u32(has_mod_state ? 9 : 8);  // section_count
 
-    add_section(w, TAG_CPU,   [&](SnapshotWriter& s) { serialize_cpu(s); });
+    add_section(w, TAG_CPU,   [&](SnapshotWriter& s) { serialize_cpu(s,ctx); });
     add_section(w, TAG_BUS,   [&](SnapshotWriter& s) { ctx.bus->serialize(s); });
     add_section(w, TAG_IO,    [&](SnapshotWriter& s) { ctx.bus->io().serialize(s); });
     add_section(w, TAG_AUDIO, [&](SnapshotWriter& s) { ctx.bus->audio().serialize(s); });
@@ -328,8 +343,9 @@ bool load_state_bytes(const uint8_t* data, std::size_t size,
 
     {
         SnapshotReader r = reader_for(TAG_CPU);
-        if (!deserialize_cpu(r, false)) {
-            if (err) *err = "snapshot: invalid CPU continuation";
+        bool firmware_mismatch=false;
+        if (!deserialize_cpu(r,ctx,false,&firmware_mismatch)) {
+            if (err) *err=firmware_mismatch?"snapshot: BIOS selection differs from the saved state":"snapshot: invalid CPU continuation";
             return false;
         }
     }
@@ -344,7 +360,7 @@ bool load_state_bytes(const uint8_t* data, std::size_t size,
             return false;
         }
     }
-    { SnapshotReader r = reader_for(TAG_CPU);   deserialize_cpu(r, true); }
+    { SnapshotReader r = reader_for(TAG_CPU);   deserialize_cpu(r,ctx,true); }
     { SnapshotReader r = reader_for(TAG_BUS);   ctx.bus->deserialize(r); }
     { SnapshotReader r = reader_for(TAG_IO);    ctx.bus->io().deserialize(r); }
     // WAITCNT arrived with the IO page; re-derive the bus wait-state table.

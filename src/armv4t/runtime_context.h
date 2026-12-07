@@ -6,6 +6,9 @@
 #include <vector>
 
 namespace gbarecomp {
+// Runtime-internal reset/accounting helpers; outside the generated-code ABI.
+void runtime_reset_guest_continuations();
+std::uint64_t runtime_original_bios_dispatches(bool after_handoff);
 struct RuntimeSwiContinuation {
     std::uint32_t continuation = 0;
     std::uint32_t return_pc = 0;
@@ -49,6 +52,9 @@ struct RuntimeArmContext {
     int (*bios_hook)(std::uint32_t) = nullptr;
     int (*bios_dispatch_hook)(std::uint32_t, int) = nullptr;
     std::uint32_t bios_cart_started = 0; // native BIOS services wait for the cartridge handoff
+    // Optional counted one-instruction fallback for downloaded code. It owns
+    // no compiler and declines BIOS entries; ordinary generated dispatch wins.
+    int (*missing_dispatch)(std::uint32_t, int) = nullptr;
     // Optional per-program dispatch, required when heterogeneous images are
     // implemented. nullptr uses this executable's shared generated tables.
     int (*program_dispatch)(std::uint32_t, int) = nullptr;

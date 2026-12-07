@@ -405,6 +405,7 @@ add_library(gbarecomp_gba STATIC
     src/gba/gba_io.cpp
     src/gba/gba_serial_device.cpp
     src/gba/gba_link_hub.cpp
+    src/gba/gba_multiboot.cpp
     src/gba/gba_wireless.cpp
     src/gba/gba_simulation_state.cpp
     src/gba/gba_irq.cpp
@@ -420,6 +421,7 @@ add_library(gbarecomp_gba STATIC
     src/gba/audio_shadow.cpp
     src/gba/mp2k_shadow.cpp
     src/gba/mp2k_native.cpp
+    src/gba/mp2k_bios_music.cpp
     src/gba/gba_input.cpp
     src/gba/gba_save.cpp
     src/gba/gba_gpio.cpp

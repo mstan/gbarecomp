@@ -16,6 +16,8 @@ void validate_gba_netplay_launch(const GbaNetplayLaunch& l) {
     if ((l.medium!=GbaLinkMedium::Cable && l.medium!=GbaLinkMedium::Wireless) ||
         !(l.supported_media&(1u<<static_cast<unsigned>(l.medium))))
         throw std::invalid_argument("game does not support the selected serial device");
+    if (l.single_pak && (!l.multiboot_supported || l.medium != GbaLinkMedium::Cable))
+        throw std::invalid_argument("this game does not support the selected Download Play mode");
     if (l.max_players<2 || l.max_players>kGbaMaxSessionPlayers)
         throw std::invalid_argument("game multiplayer capability must be two to four consoles");
     if (l.player_count<2 || l.player_count>l.max_players)
@@ -46,7 +48,7 @@ void validate_gba_netplay_launch(const GbaNetplayLaunch& l) {
 std::string gba_netplay_seat_identity(const GbaNetplayLaunch& launch) {
     // Two seats keep the original "a:b" spelling so existing paired
     // checkpoints still decode; larger cables append their extra ports.
-    std::string identity;
+    std::string identity = launch.single_pak ? "download:" : "";
     for (unsigned seat=0;seat<launch.player_count;++seat)
         identity+=(seat ? ":" : "")+std::to_string(launch.seat_machine[seat]);
     return identity;
@@ -68,9 +70,10 @@ void parse_gba_netplay_arguments(std::vector<std::string>& args,GbaNetplayLaunch
         if (key=="--netplay-device") {
             if (i+1==args.size()) throw std::invalid_argument("missing value for "+key);
             const auto& device=args[++i];
-            if (device=="cable") staged.medium=GbaLinkMedium::Cable;
+            staged.single_pak = device == "download";
+            if (device=="cable" || staged.single_pak) staged.medium=GbaLinkMedium::Cable;
             else if (device=="wireless") staged.medium=GbaLinkMedium::Wireless;
-            else throw std::invalid_argument("netplay device must be cable or wireless");
+            else throw std::invalid_argument("netplay device must be cable, wireless or download");
             if (!(staged.supported_media&(1u<<static_cast<unsigned>(staged.medium))))
                 throw std::invalid_argument("game does not support the selected serial device");
             continue;

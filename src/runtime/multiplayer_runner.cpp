@@ -59,7 +59,9 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
     GbaSessionConfig config;
     GbaLinkGroup link{launch.medium,{}};
     for (unsigned id=0;id<players;++id) {
-        config.machines.push_back({id,launch.program_id,boot.expected_rom_sha1});
+        const auto source = launch.single_pak && id != 0 ?
+            GbaBootSource::Multiboot : GbaBootSource::Cartridge;
+        config.machines.push_back({id,launch.program_id,boot.expected_rom_sha1,source});
         link.machines.push_back(id); // machine ID == cable port
         config.input_machines.push_back(launch.seat_machine[id]);
     }
@@ -87,11 +89,15 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
     for (unsigned id=0;id<players;++id) {
         auto& m=simulation.machine(id);
         m.ppu.set_rasterization_enabled(false);
-        m.bus.set_bios(boot.bios); m.bus.set_rom(boot.rom->data(),boot.rom->size());
-        configure_save(m.bus.save(),boot.save);
+        m.bus.set_bios(boot.bios);
+        if (m.descriptor.boot==GbaBootSource::Cartridge) {
+            m.bus.set_rom(boot.rom->data(),boot.rom->size());
+            configure_save(m.bus.save(),boot.save);
+        } else m.bus.set_rom(nullptr,0);
         if (launch.setup_instance) launch.setup_instance(m);
     }
-    if (launch.resume_path.empty())
+    if (launch.resume_path.empty() &&
+        simulation.input_machine(launch.local_seat).descriptor.boot==GbaBootSource::Cartridge)
         load_owner_save(simulation.input_machine(launch.local_seat).bus.save(),boot.local_save);
     // Reject unsupported peripheral/enhancement state before opening transport.
     simulation.save_state();

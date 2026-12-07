@@ -9,6 +9,9 @@
 namespace gba {
 
 enum class Mp2kNativeFamily : uint8_t { Unknown, Mono, Stereo };
+// The BIOS uses a frequency-domain accumulator; the cartridge SDK cores use
+// fixed-point sample phases. The shared PCM operation preserves each ABI.
+enum class Mp2kNativePhase : uint8_t { Fixed23, BiosFrequency };
 
 // SDK operation/ABI facts only. Placement is generated from the original image
 // and its declared code copies; no title addresses belong to the engine.
@@ -34,6 +37,13 @@ struct Mp2kNativeMemory {
     std::span<const uint8_t> rom;
     std::span<uint8_t> ewram;
     std::span<uint8_t> iwram;
+    // Optional ordinary-bus publication for observed RAM. Both callbacks must
+    // be supplied together; reads retain the actual bus backing bytes.
+    void* commit_context = nullptr;
+    void (*commit_byte)(void*, uint32_t, uint8_t) = nullptr;
+    void (*commit_word)(void*, uint32_t, uint32_t) = nullptr;
+    void store8(uint32_t address, uint8_t value) const;
+    void store32(uint32_t address, uint32_t value) const;
     const uint8_t* read(uint32_t address, std::size_t bytes) const;
     uint8_t* write(uint32_t address, std::size_t bytes) const;
 };
@@ -45,6 +55,7 @@ struct Mp2kNativeCall {
     uint32_t dma_counter = 0;
     uint32_t max_guest_cycles = 0xffffffffu;
     Mp2kNativeFamily family = Mp2kNativeFamily::Mono;
+    Mp2kNativePhase phase = Mp2kNativePhase::Fixed23;
 };
 
 struct Mp2kNativeStats {

@@ -13,11 +13,34 @@ state. Stop holds device clocks and wakes from enabled serial, keypad or
 cartridge interrupts. HardReset resets volatile CPU, memory and device state
 while preserving cartridge battery storage and host presentation sequencing.
 
-MultiBoot has a native disconnected-error path only. No serial endpoint returns
-the documented failed status; a connected transfer still needs the retail BIOS.
-Legacy BIOS sound-driver services and their jump table remain outside this
-catalog. They must not be described as native implementations. The existing
-native MusicPlayer2000 PCM mixer is a separate SDK operation with its own ABI.
+The legacy sound-driver catalog has native Init/Mode/Main/Clear, ring/DMA
+VSync controls, player lifecycle and music sequence operations. The 36-slot
+SoundGetJumpList uses its real callable identities, including repeated end-track
+entries. Voice allocation, links, envelopes, musical commands and callbacks
+operate on the guest's live sound structures; native continuation state stays
+in explicit guest-sized stack words. Real cartridge CGB callbacks run through
+the ordinary dispatcher. Reads, MMIO and writes retain the existing override
+and observer interfaces. The BIOS-frequency PCM phase differs from the SDK
+mixer; the existing SDK fixed23 phase remains its default.
+
+Uncovered PCM input with an image continues the maintained original mixer after
+its callbacks, and counts that original entry separately. Without an image it
+stops visibly. Unknown firmware callbacks and music sources are also explicit
+coverage limits. An implemented service and a compiled build do not establish
+that a particular title reached it or that its sound has been reviewed.
+
+MultiBoot has native sender and receiver state machines for normal and
+multiplayer serial modes: recognition/header, encrypted payload, checksum and
+CPU handoff use the actual shared cable endpoints and RAM writes. No endpoint
+returns the real failed status. Receiving machines have no cartridge or battery
+save hardware. Downloaded native code uses the existing guarded RAM templates
+and original-image code-copy declarations. Missing downloaded code uses the
+existing counted instruction path; this is a native coverage gap. A title may
+expose Download Play only after its downloaded program has been mapped and
+qualified. Wire transfer alone does not establish complete game support.
+The session identity records the boot arrangement, and receiver/CPU/link state
+is restored transactionally; no player compiler or runtime source generation
+is involved.
 
 An unsupported no-image call stops through ordinary guest unwind, flushes the
 battery save and reports the service number. It never executes protected
@@ -25,11 +48,20 @@ open-bus data as firmware or reports a dummy service as successful.
 
 `[GBA-BIOS-CALL]` records each observed cartridge SWI in the physical host
 session. `catalog_native`, `firmware_entries`, `native_firmware`, `unavailable`
-and `no_peer_errors` describe distinct execution outcomes. Firmware entry is
+and `no_peer_errors` describe distinct execution outcomes.
+`original_firmware_entries` counts maintained original sound continuations. Firmware entry is
 not itself proof of retail BIOS execution; native wait services also use the
 SVC entry ABI. These counters are neither restored with snapshots nor a
 percentage of frame time. Static call sites and unobserved features are not
 runtime coverage evidence.
+
+`GBA-BIOS-MUSIC-FUNCTION` counts ordinary callable music entries separately
+from SWIs, including the actual original entry when a firmware callback is
+used. `GBA-BIOS-FIRMWARE` counts original BIOS dispatches after handoff and
+keeps original boot presentation separate. Dispatch counts are not instruction
+counts or frame-time shares; overlapping reports must not be summed. These
+fixed-domain aggregates take no clock samples and print only at the normal
+coverage report.
 
 Hardware interface reference: [GBATEK](https://mgba-emu.github.io/gbatek/),
 BIOS Halt, Reset and MultiBoot functions. Existing ported catalog routines retain

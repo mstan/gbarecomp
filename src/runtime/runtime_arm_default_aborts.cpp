@@ -1145,9 +1145,14 @@ extern "C" void runtime_force_interp_step(void) {
     // state the recomp does — without this the co-sim's prefetch sub-hash split every
     // BIOS instruction. On a yield, return without executing (step_once re-enters
     // next iteration), exactly as the generated function returns to the runner.
-    g_runtime_force_interp_step_active = 1;
-    const bool should_yield = runtime_should_yield();
-    g_runtime_force_interp_step_active = 0;
+    const bool should_yield = [] {
+        struct ActiveStep {
+            int previous = g_runtime_force_interp_step_active;
+            ActiveStep() { g_runtime_force_interp_step_active = 1; }
+            ~ActiveStep() { g_runtime_force_interp_step_active = previous; }
+        } active;
+        return runtime_should_yield();
+    }();
     if (should_yield) return;
 
     reject_strict_interpreter(g_cpu.R[15],"forced");

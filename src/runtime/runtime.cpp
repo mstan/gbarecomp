@@ -46,6 +46,7 @@
 #include "save_config.h"
 #include "self_heal.h"
 #include "../armv4t/runtime_stats.h"
+#include "../armv4t/runtime_context.h"
 #include "../armv4t/runtime_native_region.h"
 #include "overlay_loader.h"
 #include "../gba/mod_audio.h"
@@ -2530,6 +2531,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     };
 
     auto step_once = [&]() -> bool {
+        try {
         if (mod_cheat_failed) return false;
         if (gba::bios_hle_failure()) { (void)flush_save(); return false; }
         last_step_cycles = 0;
@@ -2570,6 +2572,14 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         sync_frame_counter();
         if (gba::bios_hle_failure()) { (void)flush_save(); return false; }
         return !mod_cheat_failed;
+        } catch (const RuntimeDispatchYield&) {
+            // Native SoftReset/HardReset transfer to a fresh CPU context. Drop
+            // every old generated/IRQ host frame before executing the new PC.
+            // The same exception is consumed by the linked-machine scheduler.
+            ++taken;sync_frame_counter();
+            if (gba::bios_hle_failure()) {(void)flush_save();return false;}
+            return !mod_cheat_failed;
+        }
     };
     // Advance until the PPU reaches the next VBlank-start (scanline
     // 159->160), NOT the scanline wrap (227->0). The interpreter oracle

@@ -20,13 +20,16 @@
 // mGBA provides a closed-form stall (Div/Sqrt/ArcTan/LZ77) we port it; the rest
 // charge a nominal cost. Cycle-exact behavior is not a requirement of the native service contract.
 //
-// FLOAT NOTE: the affine SWIs (BgAffineSet/ObjAffineSet) and MidiKey2Freq use
+// FLOAT NOTE: the affine SWIs (BgAffineSet/ObjAffineSet) use
 // host float math (matching mGBA), which can differ from the real BIOS fixed
 // point in the low bits — another reason LLE stays the oracle.
 
 #include "bios_hle.h"
 #include "gba_bus.h"
 #include "gba_ppu.h"
+#include "gba_multiboot.h"
+#include "mp2k_bios_music.h"
+#include "runtime_context.h"
 #include "../gba/signed_bits.h"
 
 #include "runtime_arm.h"  // g_cpu, runtime_tick, bus_read_u*/bus_write_u*
@@ -46,9 +49,12 @@ namespace {
 BiosHleMode g_mode = BiosHleMode::Off;
 struct SwiObservation {
     uint64_t calls = 0, catalog_native = 0, firmware_entries = 0;
-    uint64_t native_firmware = 0, unavailable = 0, no_peer_errors = 0;
+    uint64_t native_firmware = 0, unavailable = 0, no_peer_errors = 0, original_firmware = 0;
 };
 SwiObservation g_observed[256];
+struct MusicObservation {uint64_t native_entries=0,original_entries=0;};
+MusicObservation g_music[0x2000]; // fixed BIOS halfword-address domain
+uint64_t g_music_unavailable=0;
 char g_failure[256]{};
 
 // ── register / memory shorthands ───────────────────────────────────────────
@@ -506,15 +512,13 @@ void do_unBitPack() {
 }
 
 void do_midi_key_2_freq() {
-    uint32_t key = rd32(R(0) + 4);
-    setR(0, static_cast<uint32_t>(
-        key / exp2f((180.f - R(1) - R(2) / 256.f) / 12.f)));
+    setR(0,mp2k_bios_note_frequency(bios_music_memory(*gbarecomp::active_bus()),R(0),R(1),R(2)));
 }
 
 // ── dispatcher ──────────────────────────────────────────────────────────────
 // Returns 1 (serviced in HLE) or 0 (fall through to the recompiled LLE BIOS).
 // The default of any un-cased SWI is 0, so LLE handles everything HLE omits
-// (legacy sound-driver services and connected MultiBoot). Stateful sleep
+// for unsupported input shapes. Stateful sleep
 // and wait services use the existing native firmware entry hook.
 int dispatch_math(uint32_t swi) {
     uint32_t cost = 0;
@@ -534,6 +538,38 @@ int dispatch_math(uint32_t swi) {
     return 1;
 }
 
+// BIOS SoundDriver DMA/ring services. They publish through ordinary bus
+// writes so RAM observers, DMA start edges and snapshots see the same live
+// sound area; no shadow audio state or retained host pointers are involved.
+constexpr uint32_t kSoundAreaPointer = 0x03007ff0u;
+constexpr uint32_t kSoundAreaMagic = 0x68736d53u;
+constexpr uint32_t kSoundDma1Control = 0x040000c6u;
+constexpr uint32_t kSoundDma2Control = 0x040000d2u;
+
+void sound_dma_enable() {
+    wr16(kSoundDma1Control, 0xb600u);
+    wr16(kSoundDma2Control, 0xb600u);
+}
+
+void do_sound_driver_vsync() {
+    const uint32_t area = rd32(kSoundAreaPointer);
+    if (rd32(area) != kSoundAreaMagic) return;
+    const int remaining = int(rd8(area + 4u)) - 1;
+    wr8(area + 4u, static_cast<uint8_t>(remaining));
+    if (remaining > 0) return;
+    wr8(area + 4u, rd8(area + 11u));
+    // Disable first: enabling an already enabled DMA does not reload its
+    // internal source address. The restart edge returns both FIFO streams to
+    // their programmed PCM-ring sources.
+    wr16(kSoundDma1Control, 0);
+    wr16(kSoundDma2Control, 0);
+    sound_dma_enable();
+}
+
+void do_sound_driver_vsync_off() {
+    mp2k_bios_vsync_off(bios_music_memory(*gbarecomp::active_bus()),rd32(kSoundAreaPointer));
+}
+
 void do_register_ram_reset();
 void do_soft_reset();
 void do_hard_reset();
@@ -548,7 +584,7 @@ int dispatch(uint32_t swi) {
     case SWI_MULTI_BOOT:
         // No serial endpoint means there can be no receiving machine. Return
         // the documented failed status; do not invent a completed transfer.
-        // Connected transfers retain the maintained image-backed service.
+        // Connected transfers enter the resumable native firmware adapter.
         if (gbarecomp::active_bus()->io().serial_device()) return 0;
         setR(0, 1u);
         ++g_observed[SWI_MULTI_BOOT].no_peer_errors;
@@ -580,7 +616,19 @@ int dispatch(uint32_t swi) {
     case SWI_DIFF_8BIT_UNFILTER_WRAM: do_unFilter(1, 1); break;
     case SWI_DIFF_8BIT_UNFILTER_VRAM: do_unFilter(1, 2); break;
     case SWI_DIFF_16BIT_UNFILTER:     do_unFilter(2, 2); break;
-    case SWI_SOUND_BIAS:       wr16(REG_SOUNDBIAS, static_cast<uint16_t>(R(0) ? 0x200 : 0)); break;
+    case 0x20: mp2k_bios_player_open(bios_music_memory(*gbarecomp::active_bus()),R(0),R(1),signed_bits<int32_t>(R(2)));cost=45;break;
+    case 0x23: mp2k_bios_player_continue(bios_music_memory(*gbarecomp::active_bus()),R(0));cost=24;break;
+    case 0x24: mp2k_bios_player_fade_out(bios_music_memory(*gbarecomp::active_bus()),R(0),uint16_t(R(1)));cost=32;break;
+    case 0x2a:
+        for (unsigned i=0;i!=36;++i) wr32(R(0)+4u*i,mp2k_bios_music_entry(i));
+        setR(0,R(0)+144u);setR(1,0);setR(3,mp2k_bios_music_entry(35));cost=180;break;
+    case 0x1d: do_sound_driver_vsync(); cost = 45; break;
+    case 0x28: do_sound_driver_vsync_off(); cost = 45 + 0xc60u / 2u; break;
+    case 0x29: sound_dma_enable(); cost = 45; break;
+    case SWI_SOUND_BIAS:
+        wr16(REG_SOUNDBIAS, static_cast<uint16_t>((rd16(REG_SOUNDBIAS) & 0xfc00u) |
+                                               (R(0) ? 0x200u : 0u)));
+        break;
     case SWI_MIDI_KEY_2_FREQ:  do_midi_key_2_freq(); break;
     default:
         return 0;  // fall through to the recompiled LLE BIOS
@@ -661,7 +709,7 @@ void do_soft_reset() {
     runtime_tick(45);
     g_cpu.cpsr = 0x1fu;
     setR(15, entry);
-    g_runtime_resume_pc = 0;
+    gbarecomp::runtime_reset_guest_continuations();
     g_bios_cart_started = 1;
     gbarecomp::active_bus()->latch_bios_prefetch(0xdcu, false);
     std::fprintf(stderr, "[GBA-PATH-AUDIT] phase=soft-reset service=native target=0x%08X\n", entry);
@@ -682,8 +730,17 @@ void do_hard_reset() {
     bus->audio().reset();
     bus->matrix().reset_for_cartridge();
     if (auto* ppu = gbarecomp::active_ppu()) ppu->reset_for_cartridge();
+    gbarecomp::RuntimeTimingContext retained_time;
+    gbarecomp::runtime_capture_timing_context(retained_time);
     runtime_reset_cpu();
-    if (bus->native_bios()) {
+    // CPU reset also clears the legacy diagnostic cycle clock. A running
+    // linked machine must retain its shared timeline and frame sequence.
+    gbarecomp::runtime_restore_timing_context(retained_time);
+    gbarecomp::runtime_reset_guest_continuations();
+    if (bus->download_boot()) {
+        g_bios_cart_started = 0;
+        setR(15, GbaMultibootReceiver::kResumePc);
+    } else if (bus->native_bios()) {
         bios_hle_boot_skip(0x08000000u);
         g_bios_cart_started = 1;
         bus->latch_bios_prefetch(0xdcu, false);
@@ -701,7 +758,8 @@ int dispatch_native(uint32_t swi) {
     // These services already have a native, suspension-safe firmware entry
     // hook. Let SWI enter SVC so that hook preserves its guest stack/IRQ ABI;
     // no firmware image is needed to execute it.
-    if (swi == SWI_HALT || swi == SWI_STOP || swi == SWI_INTR_WAIT || swi == SWI_VBLANK_INTR_WAIT ||
+    if ((swi == SWI_MULTI_BOOT && gbarecomp::active_bus()->io().serial_device()) ||
+        (swi == 0x1bu && ((R(0) >> 16) & 15u) <= 12u) || swi == 0x1au || swi == 0x21u || swi == 0x22u || swi == 0x1eu || swi == 0x1cu || swi == SWI_HALT || swi == SWI_STOP || swi == SWI_INTR_WAIT || swi == SWI_VBLANK_INTR_WAIT ||
         (swi == SWI_CUSTOM_HALT && ((R(2) & 0xffu) == 0 || (R(2) & 0xffu) == 0x80u)))
         return 0;
     if (!dispatch(swi)) {
@@ -765,6 +823,29 @@ void bios_hle_note_firmware_service(uint32_t swi) {
     ++g_observed[swi & 0xffu].native_firmware;
 }
 
+void bios_hle_note_firmware_fallback(uint32_t swi) {
+    ++g_observed[swi & 0xffu].original_firmware;
+}
+
+void bios_hle_fail_service(uint32_t swi, const char* reason) {
+    ++g_observed[swi & 0xffu].unavailable;
+    std::snprintf(g_failure, sizeof(g_failure), "BIOS service 0x%02X: %s.", swi, reason);
+    std::fprintf(stderr, "[GBA-BIOS-ERROR] %s\n", g_failure);
+    gbarecomp::runtime_request_stop();
+}
+
+void bios_hle_note_music_function(uint32_t pc,bool native) {
+    if (pc>=0x4000u) return;
+    auto& count=g_music[(pc&~1u)/2u];
+    if (native) ++count.native_entries;else ++count.original_entries;
+}
+void bios_hle_fail_music(const char* reason) {
+    ++g_music_unavailable;
+    std::snprintf(g_failure,sizeof(g_failure),"BIOS sound: %s.",reason);
+    std::fprintf(stderr,"[GBA-BIOS-MUSIC-ERROR] %s pc=0x%08X\n",g_failure,g_cpu.R[15]);
+    gbarecomp::runtime_request_stop();
+}
+
 const char* bios_hle_failure() { return g_failure[0] ? g_failure : nullptr; }
 
 void bios_hle_report(std::FILE* output) {
@@ -774,14 +855,33 @@ void bios_hle_report(std::FILE* output) {
         std::fprintf(output,
             "[GBA-BIOS-CALL] swi=0x%02X calls=%llu catalog_native=%llu "
             "firmware_entries=%llu native_firmware=%llu unavailable=%llu no_peer_errors=%llu "
-            "scope=cartridge-host-session\n", swi,
+            "original_firmware_entries=%llu scope=cartridge-host-session\n", swi,
             static_cast<unsigned long long>(observed.calls),
             static_cast<unsigned long long>(observed.catalog_native),
             static_cast<unsigned long long>(observed.firmware_entries),
             static_cast<unsigned long long>(observed.native_firmware),
             static_cast<unsigned long long>(observed.unavailable),
-            static_cast<unsigned long long>(observed.no_peer_errors));
+            static_cast<unsigned long long>(observed.no_peer_errors),
+            static_cast<unsigned long long>(observed.original_firmware));
     }
+    std::fprintf(output,"[GBA-BIOS-FIRMWARE] original_runtime_dispatches=%llu "
+        "boot_intro_dispatches=%llu scope=physical-host-session\n",
+        static_cast<unsigned long long>(gbarecomp::runtime_original_bios_dispatches(true)),
+        static_cast<unsigned long long>(gbarecomp::runtime_original_bios_dispatches(false)));
+    uint64_t native_music=0,original_music=0;
+    for (uint32_t i=0;i!=0x2000u;++i) {
+        native_music+=g_music[i].native_entries;original_music+=g_music[i].original_entries;
+        if (g_music[i].native_entries || g_music[i].original_entries)
+            std::fprintf(output,"[GBA-BIOS-MUSIC-FUNCTION] pc=0x%04X native_entries=%llu original_entries=%llu\n",i*2u,
+                static_cast<unsigned long long>(g_music[i].native_entries),
+                static_cast<unsigned long long>(g_music[i].original_entries));
+    }
+    if (native_music || original_music || g_music_unavailable)
+        std::fprintf(output,"[GBA-BIOS-MUSIC] native_function_entries=%llu "
+            "original_function_entries=%llu unavailable=%llu scope=physical-host-session\n",
+            static_cast<unsigned long long>(native_music),
+            static_cast<unsigned long long>(original_music),
+            static_cast<unsigned long long>(g_music_unavailable));
 }
 
 void bios_hle_boot_skip(uint32_t cart_entry) {

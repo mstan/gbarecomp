@@ -58,9 +58,11 @@ inline void configure_netplay(RecompLauncherCGameInfo& gi,const gbarecomp::RunOp
             state.variants.push_back({0,"Link Cable"});
         if (opts.netplay->supported_media & (1u<<static_cast<unsigned>(gbarecomp::GbaLinkMedium::Wireless)))
             state.variants.push_back({1,"Wireless Adapter"});
+        if (opts.netplay->multiboot_supported)
+            state.variants.push_back({2,"Download Play"});
         hooks.session_variants=state.variants.data();
         hooks.session_variant_count=static_cast<int>(state.variants.size());
-        hooks.default_session_variant=static_cast<int>(opts.netplay->medium);
+        hooks.default_session_variant=opts.netplay->single_pak ? 2 : static_cast<int>(opts.netplay->medium);
 #else
         if (opts.netplay->supported_media!=1 || opts.netplay->medium!=gbarecomp::GbaLinkMedium::Cable)
             throw std::runtime_error("wireless lobby selection requires an updated recomp-ui");
@@ -141,9 +143,12 @@ inline void accept_netplay(const RecompLauncherCNetplayLaunch& selected,const gb
         throw std::invalid_argument("this GBA build links "+std::to_string(capacity)+
             " or fewer consoles, one player per console");
 #if defined(RECOMP_LAUNCHER_HAS_SESSION_VARIANT)
-    if (selected.session_variant<0 || selected.session_variant>1)
+    if (selected.session_variant<0 || selected.session_variant>2 ||
+        (selected.session_variant==2 && !launch.multiboot_supported))
         throw std::invalid_argument("unknown GBA connection type");
-    launch.medium=static_cast<gbarecomp::GbaLinkMedium>(selected.session_variant);
+    launch.single_pak=selected.session_variant==2;
+    launch.medium=launch.single_pak ? gbarecomp::GbaLinkMedium::Cable :
+        static_cast<gbarecomp::GbaLinkMedium>(selected.session_variant);
 #else
     launch.medium=gbarecomp::GbaLinkMedium::Cable;
 #endif

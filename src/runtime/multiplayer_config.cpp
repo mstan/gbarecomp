@@ -56,11 +56,16 @@ bool validate_multiplayer_mvp(const GbaSessionConfig& config, std::string* error
     // is qualified. A 3-4 adapter radio session stays refused until tested.
     if (config.links[0].medium == GbaLinkMedium::Wireless && count != 2)
         return fail(error, "wireless adapter sessions are qualified for two machines only");
+    const auto master_id = config.links[0].machines.front();
+    const auto master = std::find_if(config.machines.begin(), config.machines.end(),
+        [master_id](const auto& machine) { return machine.id == master_id; });
+    if (master == config.machines.end() || master->boot != GbaBootSource::Cartridge)
+        return fail(error, "the master cable port needs a game cartridge");
     for (const auto& machine : config.machines) {
-        if (machine.boot != GbaBootSource::Cartridge)
-            return fail(error, "Single-Pak multiboot is not implemented");
-        if (machine.program_id != config.machines[0].program_id ||
-            machine.rom_sha1 != config.machines[0].rom_sha1)
+        if (machine.boot == GbaBootSource::Multiboot && config.links[0].medium != GbaLinkMedium::Cable)
+            return fail(error, "BIOS Download Play requires a link cable");
+        if (machine.program_id != master->program_id ||
+            (!machine.rom_sha1.empty() && machine.rom_sha1 != master->rom_sha1))
             return fail(error, "cross-version cartridge linking is not implemented");
     }
     return true;
