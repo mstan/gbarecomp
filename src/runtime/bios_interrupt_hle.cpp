@@ -163,7 +163,11 @@ bool enter_interrupt_service(GbaBus& bus) {
     // In either instruction set the byte two positions before LR holds it.
     const uint32_t swi_address = g_cpu.R[14] - 2u;
     const uint32_t swi = bus.read8(swi_address);
-    if (swi != 2u && swi != 4u && swi != 5u) return false;
+    const uint32_t custom_halt = g_cpu.R[2] & 0xffu;
+    if (swi != 2u && swi != 3u && swi != 4u && swi != 5u && swi != 0x27u) return false;
+    if (swi == 0x27u && custom_halt != 0 && custom_halt != 0x80u) return false;
+    const bool stop = swi == 3u || (swi == 0x27u && custom_halt == 0x80u);
+    bios_hle_note_firmware_service(swi);
 
     // Preserve the supervisor return state and run the service in System mode
     // with the caller's IRQ mask. The cartridge IRQ handler sees its ordinary
@@ -175,18 +179,21 @@ bool enter_interrupt_service(GbaBus& bus) {
     runtime_tick(cycles);
     runtime_msr_cpsr(g_cpu.R[11], 9);
     cycles = push_frame(std::array{g_cpu.R[2], g_cpu.R[14]}) + 4;
-    if (swi == 2u) {
+    if (swi == 2u || swi == 3u || swi == 0x27u) {
         // Standalone Halt preserves all caller registers and never consumes
         // the software wait latch. Its parked PC and guest frames survive a
         // save made while the devices are still running.
         g_cpu.R[14] = 0x170u;
         g_cpu.R[15] = kHaltResume - 4u;
-        g_cpu.R[2] = 0;
+        // R2 is already preserved in the guest frame. While STOP is parked,
+        // use it to retain SOUNDBIAS across snapshots and IRQ delivery.
+        g_cpu.R[2] = stop ? bus_read_u16(kIoBase + 0x88u) : 0u;
+        if (stop) bus_write_u16(kIoBase + 0x88u, 0);
         g_cpu.R[12] = kIoBase;
         runtime_tick(cycles + 5);
         g_cpu.R[15] = kHaltResume;
         bus.latch_bios_prefetch(kHaltResume, false);
-        bus_write_u8(kHaltControl, 0);
+        bus_write_u8(kHaltControl, stop ? 0x80u : 0u);
         runtime_tick(2);
         return true;
     }
@@ -221,6 +228,8 @@ int dispatch_firmware(uint32_t pc, int thumb) {
         return g_cpu.R[14] >= 0x4000u ? enter_interrupt_service(*bus) : 0;
     if (pc == kHaltResume && mode == kSystemMode && g_cpu.R[14] == 0x170u &&
         g_cpu.R[12] == kIoBase) {
+        if (bus->io().read8(0x301u) & 0x80u)
+            bus_write_u16(kIoBase + 0x88u, static_cast<uint16_t>(g_cpu.R[2]));
         return_from_swi(*bus, 3);
         return 1;
     }

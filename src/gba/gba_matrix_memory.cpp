@@ -43,6 +43,14 @@ void GbaMatrixMemory::reset() {
     remap();
 }
 
+void GbaMatrixMemory::reset_for_cartridge() {
+    const auto commands = map_command_count_;
+    const auto highest = highest_physical_end_;
+    reset();
+    map_command_count_ = commands;
+    if (highest > highest_physical_end_) highest_physical_end_ = highest;
+}
+
 bool GbaMatrixMemory::translate(std::size_t virtual_offset,
                                 std::size_t width,
                                 std::size_t* physical_offset) const {

@@ -81,6 +81,7 @@ constexpr uint32_t WAITCNT   = 0x204;  // u16
 constexpr uint32_t IME       = 0x208;  // u16/u32
 constexpr uint32_t POSTFLG   = 0x300;  // u8
 constexpr uint32_t HALTCNT   = 0x301;  // u8   (write-only)
+constexpr uint32_t KEYCNT    = 0x132;  // u16  keypad IRQ selection/control
 // Undocumented 8-bit write-only register touched by the real BIOS at reset.
 // Its purpose is unknown; accepting the write without inventing a side effect
 // matches the hardware-visible contract documented by GBATEK.
@@ -95,6 +96,9 @@ public:
 
     GbaIo();
     ~GbaIo();
+    // Reset volatile registers/devices, retaining host wiring, held input and
+    // physical-session audit counters. Cartridge save storage is elsewhere.
+    void reset_for_cartridge();
 
     // Optional wiring. PPU is consulted for VCOUNT/DISPSTAT flag bits;
     // IRQ controller is the source of truth for IE/IF/IME (but for
@@ -122,11 +126,14 @@ public:
     // BIOS writes 0x00 to HALTCNT. The fetch loop checks this and
     // skips instruction execution until an enabled interrupt wakes it.
     bool halted() const { return halted_; }
+    bool stopped() const { return halted_ && (io_[IoReg::HALTCNT] & 0x80u) != 0; }
     void clear_halt() { halted_ = false; }
 
     // HALT wakes when IE and IF overlap, even when IRQ entry is masked.
     bool halt_wake_pending() const {
-        return halted_ && (io_[IoReg::HALTCNT] & 0x80u) == 0 && (ie() & if_reg()) != 0;
+        // STOP can wake only from serial, keypad or cartridge interrupts.
+        const uint16_t wake_mask = stopped() ? 0x3080u : 0x3fffu;
+        return halted_ && (ie() & if_reg() & wake_mask) != 0;
     }
 
     // IRQ controller surface. Bit positions per GBATEK § "GBA
@@ -255,6 +262,7 @@ public:
     void deserialize(gbarecomp::debug::SnapshotReader& r);
 
 private:
+    void update_keypad_irq();
     friend class SimulationStateCodec;
     GbaSerialDevice* serial_device_ = nullptr;
     GbaPpu*       ppu_   = nullptr;

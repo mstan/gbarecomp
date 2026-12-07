@@ -7,17 +7,16 @@
 // services: the default for every title, harness and mode.
 //
 // GBARECOMP_BIOS_IMPLEMENTATION=HLE (default) services the SWI catalog and the
-// firmware IRQ entry/return and Halt/IntrWait/VBlankIntrWait natively; SWIs the
-// catalog does not cover run the recompiled real BIOS. =LLE is the one named
+// firmware IRQ entry/return, Halt/Stop and interrupt waits natively. A supplied
+// image services calls outside the catalog; a no-image miss stops safely. =LLE is the one named
 // build selection that runs the recompiled real BIOS for every service. There
 // is no runtime switch.
 //
 // Mechanism: bios_hle_set_mode() installs (or clears) the runtime_swi hook
 // g_bios_hle_hook (declared in runtime_arm.h). With HLE on, runtime_swi calls
 // bios_hle_dispatch() BEFORE the SVC-mode exception entry; a handled SWI resumes
-// the caller at LR with no BIOS dispatch. With the default LLE math build,
-// catalog Off clears the hook. A native math build keeps only its selected
-// math operations active when the legacy catalog is Off.
+// the caller at LR with no BIOS dispatch. Catalog Off is the named image-backed build selection. A negative hook
+// result requests controlled failure rather than a BIOS dispatch.
 //
 // The SWI semantics here are ported from mGBA's src/gba/bios.c (MPL-2.0,
 // © Jeffrey Pfau) and GBATEK; see THIRD_PARTY_ATTRIBUTION.md.
@@ -25,6 +24,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 
 namespace gba {
 
@@ -53,14 +53,21 @@ BiosHleMode bios_hle_mode();
 // Human-readable label for the banner.
 const char* bios_hle_mode_name(BiosHleMode mode);
 
+// Physical-session cartridge SWI observations; never restored with a state.
+void bios_hle_note_firmware_service(uint32_t swi);
+void bios_hle_report(std::FILE* output);
+// A failed native service requests ordinary guest unwind. The runtime flushes
+// the battery save and presents this error before returning a failed exit.
+const char* bios_hle_failure();
+
 // Boot HLE — skip the BIOS intro. Instead of running the recompiled boot ROM
 // (logo + chime) from reset, synthesize the machine state the real BIOS leaves
 // at cart handoff (per-mode stack pointers, System mode, cleared registers, the
 // zeroed user-IRQ-handler pointer at 0x03007FFC) and set PC to `cart_entry`
-// (normally 0x08000000). The recompiled BIOS stays linked and still services
-// IRQs (vector 0x18) and any SWIs HLE does not cover — only the boot ANIMATION
-// is skipped. Call once, on a fresh boot (never when resuming a savestate),
-// AFTER reset_recomp_cpu(). LLE (the default) always plays the real intro.
+// (normally 0x08000000). Native IRQ/wait services remain active. A supplied
+// image can service uncovered calls; the named LLE build keeps that backend.
+// Call on fresh startup or native HardReset, never when restoring a state,
+// after runtime_reset_cpu().
 void bios_hle_boot_skip(uint32_t cart_entry);
 
 }  // namespace gba

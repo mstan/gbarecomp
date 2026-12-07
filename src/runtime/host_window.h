@@ -49,6 +49,7 @@ public:
     // Report a fatal graphics failure visibly before the caller exits.
     // Existing hidden/capture runs log the same error without a modal dialog.
     static void report_graphics_error(const char* reason);
+    static void report_error(const char* title, const char* message);
 
     // Open a window. `scale` is the integer scale factor applied to
     // the logical surface, whose size is `base_w` x `base_h` (240x160 for the

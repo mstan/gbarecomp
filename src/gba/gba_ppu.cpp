@@ -251,6 +251,12 @@ void GbaPpu::reset() {
     std::memset(work_fb_.data(), 0xFF, work_fb_.size());
 }
 
+void GbaPpu::reset_for_cartridge() {
+    const auto frames = frame_count_;
+    reset();
+    frame_count_ = frames;
+}
+
 void GbaPpu::set_view_margins(uint32_t left, uint32_t right,
                               uint32_t top, uint32_t bottom) {
     // Geometry alone cannot authorize vertical content. The compositor also

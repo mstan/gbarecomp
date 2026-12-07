@@ -80,6 +80,7 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
                 total.guest_input += audit.guest_input;
             }
             report_execution_coverage(total, std::uncaught_exceptions() == 0);
+            gba::bios_hle_report(stderr);
         }
     } coverage{simulation, players};
     simulation.set_native_slices(true);

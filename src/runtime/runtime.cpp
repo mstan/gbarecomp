@@ -1303,26 +1303,7 @@ bool parse_cli(int argc, char** argv, Args* args, std::string* err) {
 // the post-BIOS stack base (recompiled BIOS will reprogram banked
 // SPs to their canonical values).
 void reset_recomp_cpu() {
-    runtime_trace_reset();
-    for (int i = 0; i < 16; ++i) g_cpu.R[i] = 0;
-    for (int i = 0; i < ARM_BANK_COUNT; ++i) {
-        g_cpu.banked_sp[i] = 0;
-        g_cpu.banked_lr[i] = 0;
-        g_cpu.banked_spsr[i] = 0;
-    }
-    for (int i = 0; i < 5; ++i) { g_cpu.r8_12_user[i] = 0; g_cpu.r8_12_fiq[i] = 0; }
-    g_cpu.R[13] = 0x03007FE0;
-    g_cpu.cpsr = CPSR_I_BIT | CPSR_F_BIT | 0x13u /* SVC */;
-    // Seed the banked stack pointers to the canonical GBA post-reset values
-    // (GBATEK "GBA Reset"; what hardware / mGBA / the bios_smoke interpreter
-    // oracle leave after BIOS reset). Without this the User/System and IRQ banks
-    // were 0, so the BIOS reset path's first `msr cpsr,#0x1f` (System mode, at
-    // BIOS 0x90) banked in SP=0 instead of 0x03007F00 — the first recomp-vs-interp
-    // divergence (cycle 16), cascading into stack writes to address ~0 and a
-    // multi-KB IWRAM divergence. (MC-HP-002 fresh-boot root.)
-    g_cpu.banked_sp[ARM_BANK_SUPERVISOR] = 0x03007FE0;
-    g_cpu.banked_sp[ARM_BANK_IRQ]        = 0x03007FA0;
-    g_cpu.banked_sp[ARM_BANK_USER]       = 0x03007F00;
+    runtime_reset_cpu();
 }
 
 std::size_t count_nonzero(const uint8_t* p, std::size_t n) {
@@ -2394,6 +2375,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         const gba::GbaBus& bus;
         ~CoverageReport() {
             report_execution_coverage(bus.mp2k_native_audit(), std::uncaught_exceptions() == 0);
+            gba::bios_hle_report(stderr);
         }
     } coverage{bus};
 
@@ -2549,11 +2531,16 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 
     auto step_once = [&]() -> bool {
         if (mod_cheat_failed) return false;
+        if (gba::bios_hle_failure()) { (void)flush_save(); return false; }
         last_step_cycles = 0;
         // Game-thread-only: fold any worker-finished native overlays into the
         // dispatch table so the next runtime_dispatch can use them. Cheap when
         // idle (a single atomic load); see overlay_loader.cpp.
         gbarecomp::overlay_drain_ready();
+        if (bus.io().stopped()) {
+            if (!bus.io().halt_wake_pending()) return true;
+            bus.io().clear_halt();
+        }
         if (bus.io().halted()) {
             ++halt_steps;
             uint32_t idle_budget = gba::GbaPpu::kCyclesPerFrame;
@@ -2581,6 +2568,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         }
         ++taken;
         sync_frame_counter();
+        if (gba::bios_hle_failure()) { (void)flush_save(); return false; }
         return !mod_cheat_failed;
     };
     // Advance until the PPU reaches the next VBlank-start (scanline
@@ -3151,7 +3139,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         emit_exit_diagnostics();
         gbarecomp::overlay_loader_shutdown();
         runtime_shutdown();
-        return (ok && save_ok && !mod_cheat_failed) ? 0 : 1;
+        return (ok && save_ok && !mod_cheat_failed && !gba::bios_hle_failure()) ? 0 : 1;
     }
 
     HostWindow win;
@@ -3343,7 +3331,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             std::fprintf(stderr, "[GBA-TAILS] ring_frames=%zu p50_ms=%.3f p99_ms=%.3f max_ms=%.3f\n",
                          t.size(), q(0.50) / 1000.0, q(0.99) / 1000.0, t.empty() ? 0.0 : t.back() / 1000.0);
             std::fprintf(stderr,
-                "[GBA-UNITS] per_frame runtime_ticks=%.0f bus_calls=%.0f swi_bios_lle=%.2f swi_native_hle=%.2f "
+                "[GBA-UNITS] per_frame runtime_ticks=%.0f bus_calls=%.0f swi_firmware_entries=%.2f swi_native_hle=%.2f "
                 "firmware_native=%.2f dma_unit_words=%.1f dma_bulk_words=%.1f interpreted_insns=%.1f "
                 "scanlines=%.1f device_runs=%.1f\n",
                 sum_units[0] / n, sum_units[1] / n, sum_units[2] / n, sum_units[3] / n,
@@ -4629,7 +4617,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     };
     auto service_host_pause = [&]() {
         bool waited = false;
-        while (!host_quit && args.window && (host_paused
+        while (!host_quit && args.window && (host_paused || bus.io().stopped()
 #if defined(GBARECOMP_WEB_HOST)
                 || win.auto_paused()
 #endif
@@ -4646,6 +4634,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 #endif
             waited = true;
             pump_host_input();
+            if (bus.io().stopped() && bus.io().halt_wake_pending())
+                bus.io().clear_halt();
 #if defined(GBARECOMP_WEB_HOST)
             // The page re-presents its private staging copy; publishing here
             // would count paused frames as new ones.
@@ -5528,7 +5518,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         overlay_counters(&healed, &native_calls, &inflight, &failed);
         std::fprintf(stderr,
             "[GBA-PATH-AUDIT] interpreted_insns=%llu healed_native_functions=%llu "
-            "healed_native_calls=%llu native_region_insns=%llu swi_bios_lle=%llu "
+            "healed_native_calls=%llu native_region_insns=%llu swi_firmware_entries=%llu "
             "swi_native_hle=%llu firmware_native=%llu dma_unit_words=%llu "
             "dma_bulk_words=%llu runtime_ticks=%llu block_boundaries=%llu bus_calls=%llu\n",
             static_cast<unsigned long long>(self_heal_interpreted_insns()),
@@ -5603,6 +5593,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     // Keep the GPU context alive through final state/image capture. The web
     // save notification itself does not depend on HostWindow.
     bool save_ok = flush_save_notify();
+    if (const char* failure = gba::bios_hle_failure()) {
+        suspend_on_exit = false;
+        std::string message = failure;
+        message += save_ok ? "\n\nYour battery save has been preserved."
+                           : "\n\nThe battery save could not be written. Check the save folder.";
+        HostWindow::report_error("Game stopped", message.c_str());
+    }
     bus.audio().log_shadow_summary("exit");
     if (!suspend_on_exit) clear_suspend_marker();
     if (args.frames >= 0) {
@@ -5743,7 +5740,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
     if (native_gpu_failed) return 1;
 #endif
-    return save_ok && gpu_dump_ok && !mod_cheat_failed && !gbarecomp::capture::failed() ? 0 : 1;
+    return save_ok && gpu_dump_ok && !mod_cheat_failed && !gba::bios_hle_failure() &&
+        !gbarecomp::capture::failed() ? 0 : 1;
 }
 
 }  // namespace gbarecomp

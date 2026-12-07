@@ -11,82 +11,46 @@ Correctness fixes work by default; HLE is not synonymous with an elective mod.
 
 ---
 
-## 1. HLE BIOS backend — default
+## 1. Native BIOS services — default
 
-BIOS services are the build selection `GBARECOMP_BIOS_IMPLEMENTATION` (see
-[HLE.md](HLE.md)). HLE is the default on every path, including link and netplay
-sessions; LLE (the recompiled real BIOS for every service) is the named build
-selection and announces itself at startup.
+BIOS services use the build selection `GBARECOMP_BIOS_IMPLEMENTATION`. HLE is
+the default; LLE is the named image-backed build. Native CPU startup and common
+BIOS services work without a BIOS file by default. A supplied retail image
+remains optional offline and required for online play.
 
-- **What HLE does:** services the SWI catalog in-runtime
-  (Div/DivArm/Sqrt/ArcTan/ArcTan2/CpuSet/CpuFastSet/affine/decompressors/
-  BitUnPack/etc.) and the firmware IRQ entry/return and
-  Halt/IntrWait/VBlankIntrWait services. SWIs outside the catalog (SoftReset,
-  RegisterRamReset, Stop, the sound-driver SWIs, MultiBoot) run the recompiled
-  BIOS; the path audit counts native and BIOS-executed SWIs separately.
-- **Boot intro:** independent of the service selection. `[bios].skip_intro`
-  chooses it; when unset, the legacy `[bios].hle` / `--bios-hle` /
-  `GBARECOMP_BIOS_HLE` inputs keep their old intro meaning only (hle=true skips
-  it unless `hle_keep_intro`) and print that they no longer select services.
-- **Code:** `src/runtime/bios_hle.{h,cpp}` and `bios_interrupt_hle.cpp` (SWIs
-  ported from mGBA `src/gba/bios.c`, MPL-2.0, credited in
-  `THIRD_PARTY_ATTRIBUTION.md`). Startup banners `bios_backend=` / `bios_boot=`;
-  exit report `[GBA-PATH-AUDIT] bios=... swi_bios_lle=... swi_native_hle=...`.
-- **Known limits:** cycle cost is approximate (only Div/Sqrt/ArcTan/LZ77 have
-  closed-form stalls ported); the affine SWIs and MidiKey2Freq use host float,
-  deterministic for one build profile.
+The catalog provides arithmetic, copies, affine transforms, decompression,
+sound bias, MIDI frequency and reset services. IRQ entry/return, Halt,
+interrupt waits, Stop and documented CustomHalt values use native firmware
+entries with guest-resident continuation state. Stop freezes device clocks
+while host input and window control remain responsive; HardReset restarts
+volatile hardware without replacing cartridge battery storage.
 
-### The BIOS dump is still required, even with HLE on
+The boot intro is independent of service selection. With an image,
+`[bios].skip_intro` selects it; legacy intro settings retain their old meaning.
+A no-image launch uses the native cartridge handoff.
 
-By design, HLE mode **still loads and hash-verifies the BIOS `.bin`** (and prompts
-for it if missing). HLE skips the *intro*, not the *BIOS*. The dump stays
-load-bearing three ways: (1) the LLE SWI fallback executes recompiled BIOS code;
-(2) faithful BIOS-region reads — the open-bus prefetch model, direct BIOS reads
-some games do, and the IRQ dispatcher at `0x18` — read real BIOS bytes; (3) the
-hash gate. So today, HLE = "skip intro + shortcut SWIs" *on top of* a required
-BIOS.
+## 2. BIOS-free coverage and failure behavior
 
----
+MultiBoot currently has a native disconnected-error path only; a connected
+transfer needs the image-backed service. Legacy BIOS sound-driver routines and
+their jump table remain outside the native catalog. The existing native
+MusicPlayer2000 PCM mixer is a separate SDK operation with a different entry
+contract, and does not by itself implement those BIOS calls.
 
-## 2. No-BIOS HLE tier — DEFERRED (documented, not planned)
+An unsupported no-image call uses controlled guest unwind, flushes the battery
+save and reports the service number. It never executes protected open-bus data
+as firmware or treats a dummy routine as success.
 
-The version of HLE that would let a user run **without supplying a BIOS dump at
-all** (the usual real-world appeal of "HLE BIOS"). Deferred deliberately: it's a
-lot of work for a niche benefit, and the shipped HLE + LLE already covers the
-gameplay goal. Captured here so it isn't lost.
+The exit report `[GBA-BIOS-CALL]` records actual cartridge SWIs and separately
+counts native catalog calls, firmware entries, native firmware services,
+unavailable calls and disconnected MultiBoot errors. Firmware entry alone
+does not mean the retail BIOS ran. These are physical-session observations,
+not static call-site coverage or shares of frame time.
 
-**What it would take** (all three, because the dump is load-bearing three ways —
-see §1):
-
-1. **Full SWI coverage** — HLE *every* SWI including the machine-state ones
-   currently on the LLE fallback: `Halt`/`Stop` (drive the halt/IME wait),
-   `IntrWait`/`VBlankIntrWait` (the IRQ-wait loop against `IE`/`IF`/`IME` +
-   `0x03007FF8` BIOS flags), `SoftReset`/`RegisterRamReset` (state resets),
-   MultiBoot. These interact with the halt/IRQ machinery, which is exactly why
-   they were left on LLE — they're the hard, timing-sensitive ones.
-2. **HLE the IRQ entry** — replace the recompiled BIOS IRQ dispatcher at `0x18`
-   (register save/restore, read user handler at `0x03007FFC`, call it, `IF`
-   ack) with an in-runtime equivalent, so no BIOS code executes on an interrupt.
-3. **BIOS-region read policy without the dump** — decide what a read of
-   `0x00000000–0x00003FFF` (and the open-bus prefetch latch) returns when there
-   are no real BIOS bytes. Two options:
-   - **Approximation** — return zero / a synthesized open-bus value. Zero
-     dependency, small accuracy cost (games that read the BIOS for RNG /
-     checksums / open-bus quirks diverge; see the MC-HP-002 open-bus finding).
-   - **Redistributable replacement BIOS** — bundle a freely-licensed
-     reimplementation (e.g. Normmatt's open-source GBA BIOS, or the Cult-of-GBA
-     BIOS) and run/recompile *that* instead of the user's dump. Higher fidelity,
-     no user dump needed, but adds a vendored asset + its recompilation.
-
-**Tradeoff / decision.** Full accuracy → keep requiring the real dump (status quo,
-best fidelity, LLE-backed). Zero-dependency distribution → the no-BIOS tier, at
-some accuracy cost or the weight of a bundled replacement BIOS. **Decision
-(2026-07-02): not worth building now.** Revisit only if shipping to users without
-a BIOS dump becomes a real requirement.
-
-If revisited, use an explicit build configuration with a documented caller and
-readback contract. Keep the real-BIOS LLE build maintained; a live switch or
-continuous original execution is not required.
+See [native BIOS coverage](docs/NATIVE_BIOS.md) for the current boundary. The
+ported catalog retains its MPL-2.0 attribution. Timing costs are approximate;
+the affine routines and MIDI frequency service retain their existing host
+float behavior.
 
 ---
 

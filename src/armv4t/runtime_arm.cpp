@@ -1825,6 +1825,17 @@ extern "C" void runtime_restore_cpsr_from_spsr(void) {
 }
 
 // ── BIOS / SWI ─────────────────────────────────────────────────────
+extern "C" void runtime_reset_cpu(void) {
+    runtime_trace_reset();
+    g_cpu = {};
+    g_cpu.R[13] = 0x03007fe0u;
+    g_cpu.cpsr = CPSR_I_BIT | CPSR_F_BIT | 0x13u;
+    g_cpu.banked_sp[ARM_BANK_SUPERVISOR] = 0x03007fe0u;
+    g_cpu.banked_sp[ARM_BANK_IRQ] = 0x03007fa0u;
+    g_cpu.banked_sp[ARM_BANK_USER] = 0x03007f00u;
+    g_runtime_resume_pc = 0;
+}
+
 // Mirror ARM ARM A2.6.4 SWI entry. The recompiled SWI instruction's
 // codegen already set g_cpu.R[15] = pc_of_swi + 4 (ARM) or +2 (THUMB)
 // before calling this, so R[15] is the return address.
@@ -1886,7 +1897,9 @@ bool swi_enter(uint32_t swi_imm) {
         uint32_t swi_num = thumb ? (swi_imm & 0xFFu) : ((swi_imm >> 16) & 0xFFu);
         // The hook ticks the service's cost; the SWI instruction itself
         // still took its 1S fetch (mGBA charges the same under HLE).
-        if (g_bios_hle_hook(swi_num)) {
+        const int serviced = g_bios_hle_hook(swi_num);
+        if (serviced < 0) return false; // controlled failure, no success count or BIOS entry
+        if (serviced > 0) {
             ++g_gba_stage.swi_hle;
             runtime_tick(1u + swi_fetch);
             return false;

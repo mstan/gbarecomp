@@ -245,6 +245,9 @@ void drain_touches(Backend& b,const Geometry& g) {
 HostWindow::HostWindow()=default;
 HostWindow::~HostWindow(){close();}
 bool HostWindow::is_available(){return true;}
+void HostWindow::report_error(const char* title, const char* message) {
+    std::fprintf(stderr, "[gbarecomp:error] %s: %s\n", title, message);
+}
 bool HostWindow::open(int scale,int w,int h,const char*,const char* screen,bool linear,bool sharp,bool resize,bool,int) {
     close();
     if(!dimensions(w,h)) return false;

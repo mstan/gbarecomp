@@ -562,6 +562,8 @@ extern uint32_t g_runtime_break_pc;
 // recompiled and dispatched" and "Honest self-healing".
 
 void runtime_swi(uint32_t swi_imm);
+// Canonical CPU reset shared by initial startup and native BIOS HardReset.
+void runtime_reset_cpu(void);
 void runtime_irq(uint32_t return_address);
 
 // ── BIOS HLE hook (opt-in alternative to the recompiled/LLE BIOS) ──────
