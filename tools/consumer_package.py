@@ -27,6 +27,25 @@ def compiled_player(build, sources):
     return receipt
 
 
+def packaging_source(compiled_commit):
+    """Allow an explicit packaging-only successor without rebuilding game code."""
+    source = Path(__file__).resolve().parent.parent
+    def git(*args):
+        return subprocess.check_output(['git',*args],cwd=source,text=True).strip()
+    if git('status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none'):
+        raise ValueError('Packaging source must be committed and clean')
+    head = git('rev-parse','HEAD')
+    if head != compiled_commit:
+        result = subprocess.run(['git','merge-base','--is-ancestor',compiled_commit,head],cwd=source)
+        if result.returncode != 0:
+            raise ValueError('Packaging source must contain the compiled engine commit')
+        changed = git('diff','--name-only',compiled_commit,head).splitlines()
+        if any(name != 'tools/consumer_package.py' for name in changed):
+            raise ValueError('Packaging successor changes compiled source; rebuild is required')
+    return {'commit':head,'compiled_engine':compiled_commit,
+            'packaging_only':head != compiled_commit}
+
+
 def default_history(path, commit):
     reference = subprocess.check_output(
         ['git','symbolic-ref','refs/remotes/origin/HEAD'],cwd=path,text=True).strip()
@@ -62,13 +81,13 @@ def player_files(stage, original_hashes):
 
 def release_sources(root, engine, ui, expected=None):
     """Require clean pinned sources, including initialized nested dependencies."""
-    identities, visited = {}, set()
+    identities, visited = {}, {}
 
     def inspect(source, label):
         source = source.resolve()
         if source in visited:
+            identities[label] = visited[source]
             return
-        visited.add(source)
         dirty = subprocess.check_output(
             ['git', 'status', '--porcelain=v1', '--untracked-files=all',
              '--ignore-submodules=none'], cwd=source, text=True).strip()
@@ -77,6 +96,7 @@ def release_sources(root, engine, ui, expected=None):
                              f'(tracked and untracked files):\n{dirty}')
         identities[label] = subprocess.check_output(
             ['git', 'rev-parse', 'HEAD'], cwd=source, text=True).strip()
+        visited[source] = identities[label]
         entries = subprocess.check_output(
             ['git', 'ls-files', '--stage', '-z'], cwd=source).split(b'\0')
         for entry in entries:
@@ -356,6 +376,7 @@ def main():
         if cache.get('GBARECOMP_ALLOW_RUNTIME_COMPILATION') != 'OFF':
             raise ValueError('Player builds must disable developer runtime compilation')
         built=compiled_player(build,{'title':ROOT,'engine':engine,'ui':ui})
+        packager=packaging_source(built['sources']['engine']['commit'])
         if built['variant'] != a.variant:
             raise ValueError('The compiled player belongs to another variant')
         history={label:default_history(path,sources[label])
@@ -437,7 +458,7 @@ def main():
         source=sources['title'],source_dirty=False,
         pins={mod:subprocess.check_output(['git','ls-tree','HEAD',mod],cwd=ROOT,text=True).split()[2] for mod in ('gbarecomp','recomp-ui')},
         executable_sha256=sha(stage/exe),purpose=a.purpose,
-        built_sources=built['sources'],default_history=history,
+        built_sources=built['sources'],packaging_source=packager,default_history=history,
         release_eligible=a.purpose=='release' and on_default)
     (stage/'build-info.json').write_text(json.dumps(provenance,indent=2)+'\n')
     try:
