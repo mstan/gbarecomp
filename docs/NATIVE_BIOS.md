@@ -76,3 +76,9 @@ The packager validates that receipt, pins, notices and runtime dependencies.
 player settings and marks the result as ineligible for release. A later merge
 can reuse an unchanged binary when the title content, engine and UI trees match;
 title pin-only changes are checked against those separately bound dependencies.
+
+## Private connected-boot qualification
+
+`-DGBARECOMP_PRIVATE_REVIEW=ON` retains optimized Release/HLE code with diagnostic rings and runtime compilation off. It admits only an explicit `--netplay-qualify-download --netplay-device download` request with the existing direct-IP session arguments. Add `--launcher` to keep the normal Play button in that route. The launcher continues to hide Download Play while the title capability is false; joining a launcher room cannot be combined with this engineering request.
+
+The private build selection enters the source compatibility identity, and the session uses the explicit `private-qualification:download:` identity prefix. Normal builds reject the qualification flag, and formal player packaging rejects private-review builds. Only `--purpose private-review` can package them, marked release-ineligible. This provides a development route for the actual sender/receiver/bootstrap work without advertising unqualified player support. Later downloaded-game native coverage remains a separate requirement.

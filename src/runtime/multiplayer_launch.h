@@ -40,6 +40,8 @@ struct GbaNetplayLaunch {
     GbaLinkMedium medium=GbaLinkMedium::Cable;
     // Title capability data; the host selects this shared cable boot mode.
     bool multiboot_supported=false, single_pak=false;
+    // Explicit direct-IP engineering request; never title/player capability.
+    bool private_download_qualification=false;
     GbaNetplayViewPolicy view_policy;
     GbaNetplayView view = GbaNetplayView::Native;
     bool view_explicit = false;

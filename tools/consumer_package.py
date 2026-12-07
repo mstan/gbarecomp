@@ -379,7 +379,7 @@ def main():
     META['target']=META['variants'][a.variant].get('target',META['target'])
     build=a.build_dir.resolve()
     try:
-        cache=require_release(build)
+        cache=require_release(build,allow_private_review=a.purpose=='private-review')
         if cache.get('GBARECOMP_ALLOW_RUNTIME_COMPILATION') != 'OFF':
             raise ValueError('Player builds must disable developer runtime compilation')
         built=compiled_player(build,{'title':ROOT,'engine':engine,'ui':ui})

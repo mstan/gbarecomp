@@ -44,11 +44,13 @@ else()
 endif()
 add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:${_gba_opt}>")
 set(GBARECOMP_DEBUG_RINGS ${_gba_rings} CACHE INTERNAL "Engine-owned development ring policy" FORCE)
+option(GBARECOMP_PRIVATE_REVIEW "Nonpublishable optimized engineering controls" OFF)
 set(_gba_stop 0)
 if(GBARECOMP_EXECUTION_PROFILE STREQUAL qa-stop)
     set(_gba_stop 1)
 endif()
-add_compile_definitions(GBARECOMP_DEBUG_RINGS=$<BOOL:${GBARECOMP_DEBUG_RINGS}>
+add_compile_definitions(GBARECOMP_PRIVATE_REVIEW=$<BOOL:${GBARECOMP_PRIVATE_REVIEW}>
+    GBARECOMP_DEBUG_RINGS=$<BOOL:${GBARECOMP_DEBUG_RINGS}>
     GBARECOMP_ALLOW_RUNTIME_COMPILATION=$<BOOL:${GBARECOMP_ALLOW_RUNTIME_COMPILATION}>
     GBARECOMP_QA_STOP=${_gba_stop}
     GBARECOMP_BUILD_PROFILE="${GBARECOMP_BUILD_PROFILE}"

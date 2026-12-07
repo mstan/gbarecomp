@@ -131,6 +131,16 @@ inline void compact_netplay_ports(const RecompLauncherCNetplayLaunch& selected,u
 inline void accept_netplay(const RecompLauncherCNetplayLaunch& selected,const gbarecomp::RunOptions& opts) {
     if (!opts.netplay) return;
     auto& launch=*opts.netplay;
+#if GBARECOMP_PRIVATE_REVIEW
+    if (launch.enabled && launch.private_download_qualification) {
+        // Explicit engineering direct-IP settings survive the ordinary Play
+        // button. No unqualified Download Play choice is added to the UI.
+        if (selected.enabled)
+            throw std::invalid_argument("private Download Play qualification cannot join a launcher room");
+        gbarecomp::validate_gba_netplay_launch(launch);
+        return;
+    }
+#endif
     launch.enabled=selected.enabled!=0;
     if (!launch.enabled) return;
     const int capacity=static_cast<int>(launch.max_players);
