@@ -236,9 +236,6 @@ Mp2kBiosMusicResult mp2k_bios_music_command(Mp2kBiosMusicMemory bus, uint32_t pl
     }
     return Mp2kBiosMusicResult::Complete;
 }
-} // namespace gba
-
-
 uint32_t mp2k_bios_music_entry(unsigned index) {return index<kEntries.size()?kEntries[index]:0u;}
 void mp2k_bios_player_open(Mp2kBiosMusicMemory bus,uint32_t player,uint32_t tracks,int32_t count) {
     constexpr uint32_t magic=0x68736d53u;
