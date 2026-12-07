@@ -186,8 +186,9 @@ bool enter_interrupt_service(GbaBus& bus) {
         g_cpu.R[14] = 0x170u;
         g_cpu.R[15] = kHaltResume - 4u;
         // R2 is already preserved in the guest frame. While STOP is parked,
-        // use it to retain SOUNDBIAS across snapshots and IRQ delivery.
-        g_cpu.R[2] = stop ? bus_read_u16(kIoBase + 0x88u) : 0u;
+        // retain SOUNDBIAS and the service tag across snapshots/IRQ delivery.
+        // HALTCNT may be written by the cartridge IRQ handler before return.
+        g_cpu.R[2] = stop ? 0x80000000u | bus_read_u16(kIoBase + 0x88u) : 0u;
         if (stop) bus_write_u16(kIoBase + 0x88u, 0);
         g_cpu.R[12] = kIoBase;
         runtime_tick(cycles + 5);
@@ -228,7 +229,7 @@ int dispatch_firmware(uint32_t pc, int thumb) {
         return g_cpu.R[14] >= 0x4000u ? enter_interrupt_service(*bus) : 0;
     if (pc == kHaltResume && mode == kSystemMode && g_cpu.R[14] == 0x170u &&
         g_cpu.R[12] == kIoBase) {
-        if (bus->io().read8(0x301u) & 0x80u)
+        if (g_cpu.R[2] & 0x80000000u)
             bus_write_u16(kIoBase + 0x88u, static_cast<uint16_t>(g_cpu.R[2]));
         return_from_swi(*bus, 3);
         return 1;
