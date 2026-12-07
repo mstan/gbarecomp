@@ -54,9 +54,13 @@ def packaging_source(compiled_commit, source=None, compiled_tree=None):
 
 
 def default_history(path, commit):
-    reference = subprocess.check_output(
-        ['git','symbolic-ref','refs/remotes/origin/HEAD'],cwd=path,text=True).strip()
-    branch = reference.removeprefix('refs/remotes/origin/')
+    advertised = subprocess.check_output(
+        ['git','ls-remote','--symref','origin','HEAD'],cwd=path,text=True).splitlines()
+    references = [line.split('\t',1)[0].removeprefix('ref: ')
+                  for line in advertised if line.startswith('ref: refs/heads/')]
+    if len(references)!=1:
+        raise ValueError('Remote must advertise one actual default branch')
+    branch = references[0].removeprefix('refs/heads/')
     run('git','fetch','--quiet','--no-tags','origin',branch,cwd=path)
     head = subprocess.check_output(['git','rev-parse','FETCH_HEAD'],cwd=path,text=True).strip()
     result = subprocess.run(['git','merge-base','--is-ancestor',commit,head],cwd=path)

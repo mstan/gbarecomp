@@ -2,6 +2,7 @@
 #include "multiplayer_match.h"
 #include "multiplayer_pacing.h"
 #include "host_window.h"
+#include "host_capture.h"
 #include "gba_bios.h"
 #include "bios_hle.h"
 #include "sha1.h"
@@ -43,6 +44,11 @@ void load_owner_save(gba::GbaSave& save,const std::filesystem::path& path) {
 }
 int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
     validate_gba_netplay_launch(launch);
+    const bool scripted_input=capture::requested();
+    std::vector<capture::InputEvent> input_events;
+    if (scripted_input && !capture::load_script(&input_events))
+        throw std::invalid_argument("invalid netplay input script");
+    struct FinishCapture { ~FinishCapture() { capture::finish(); } } finish_capture;
     const auto checkpoint_path=launch.checkpoint_path.empty() ?
         boot.config_directory/"netplay"/("session-"+std::to_string(launch.session_id)+".paired") : launch.checkpoint_path;
     const auto checkpoint_absolute=std::filesystem::weakly_canonical(checkpoint_path);
@@ -181,7 +187,13 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
             rnet_session_start_lan(match.transport(),launch.bind_endpoint.c_str(),launch.peer_endpoint.c_str())))
         throw std::runtime_error("cannot open netplay transport");
     std::uint16_t buttons=0;
-    match.sample_local=[&](std::uint32_t) { return buttons; };
+    match.sample_local=[&](std::uint32_t tick) -> std::uint16_t {
+        if (!scripted_input) return buttons;
+        const auto next=std::upper_bound(input_events.begin(),input_events.end(),std::uint64_t(tick),
+            [](std::uint64_t frame,const capture::InputEvent& event) { return frame<event.frame; });
+        const auto keys=next==input_events.begin() ? std::uint16_t{0x3ff} : (next-1)->keyinput;
+        return static_cast<std::uint16_t>(~keys&0x3ffu);
+    };
     GbaNetplayPacer pacer;
     GbaNetplayOutput output;
     std::string previous_title;
