@@ -21,15 +21,19 @@ def compiled_player(build, sources):
         raise ValueError('Packaging requires the optimized compiled-player receipt')
     for label, path in sources.items():
         if source_fingerprint(path,label) != receipt['sources'][label]['content']:
-            raise ValueError('The '+label+' source tree differs from the compiled player')
+            if label != 'engine':
+                raise ValueError('The '+label+' source tree differs from the compiled player')
+            # A later packaging-only engine pin changes its Git tree but no
+            # compiled input. Preserve the binary only with the exact proof.
+            packaging_source(receipt['sources'][label]['commit'],path)
     if sha(build/receipt['executable']) != receipt['executable_sha256']:
         raise ValueError('The compiled player executable changed after its build')
     return receipt
 
 
-def packaging_source(compiled_commit):
+def packaging_source(compiled_commit, source=None):
     """Allow an explicit packaging-only successor without rebuilding game code."""
-    source = Path(__file__).resolve().parent.parent
+    source = Path(source or Path(__file__).resolve().parent.parent).resolve()
     def git(*args):
         return subprocess.check_output(['git',*args],cwd=source,text=True).strip()
     if git('status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none'):
