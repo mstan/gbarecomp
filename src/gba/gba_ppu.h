@@ -124,6 +124,9 @@ public:
 
     // Reset to scanline 0, dot 0. Used by the runtime on cold boot.
     void reset();
+    // Native cartridge restart: reset guest raster state while keeping the
+    // host's monotonically increasing presentation sequence.
+    void reset_for_cartridge();
 
     // Save-state serialization (device timing; LLE also carries its frame).
     // No live pointers to skip. See debug/snapshot.h.

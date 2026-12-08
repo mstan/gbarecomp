@@ -48,14 +48,16 @@ struct Channel {
 
 bool prepare_channel(const Mp2kNativeMemory& memory, const uint8_t* source,
                      uint32_t period, uint8_t master, const uint8_t* info,
-                     uint32_t info_bytes, bool stereo, Channel& channel) {
+                     uint32_t info_bytes, bool stereo, bool bios_phase,
+                     Channel& channel) {
     std::memcpy(channel.bytes.data(), source, kStride);
     auto* c = channel.bytes.data();
     unsigned status = c[0];
     if ((status & 0xc7) == 0) return true;
-    // Other channel kinds and the SDK reverse/compressed decoder are separate
-    // operations. Decline before committing any envelope or PCM mutation.
-    if (c[1] & 0x37) return false;
+    // The cartridge SDK reverse/compressed decoder is a separate operation.
+    // The BIOS mixer only distinguishes fixed-rate bit3 and otherwise reads
+    // ordinary PCM, regardless of these SDK-specific flag bits.
+    if (!bios_phase && (c[1] & 0x37)) return false;
     unsigned envelope = c[9];
     const uint32_t wave_address = load32(c + 0x24);
     // Planning all voices before committing is valid only when a preceding
@@ -70,7 +72,7 @@ bool prepare_channel(const Mp2kNativeMemory& memory, const uint8_t* source,
         const auto* wave = memory.read(wave_address, 16);
         if (!wave) return false;
         status = 3;
-        const uint32_t start = stereo ? load32(c + 0x18) : 0;
+        const uint32_t start = stereo && !bios_phase ? load32(c + 0x18) : 0;
         if (start >= load32(wave + 12)) return false;
         store32(c + 0x28, wave_address + 16 + start);
         store32(c + 0x18, load32(wave + 12) - start);
@@ -125,7 +127,8 @@ bool prepare_channel(const Mp2kNativeMemory& memory, const uint8_t* source,
     channel.data_address = load32(c + 0x28);
     channel.remaining = load32(c + 0x18);
     channel.fraction = load32(c + 0x1c);
-    channel.step = period * load32(c + 0x20); // ARM MUL retains low 32 bits.
+    channel.step = bios_phase ? load32(c + 0x20)
+        : period * load32(c + 0x20); // ARM MUL retains low 32 bits.
     channel.fixed_rate = (c[1] & 8) != 0;
     // The supported driver reads the next byte for linear interpolation.
     // A nonpositive count/corrupt pointer is outside this native contract.
@@ -190,12 +193,30 @@ uint8_t* Mp2kNativeMemory::write(uint32_t address, std::size_t bytes) const {
     return const_cast<uint8_t*>(read(address, bytes));
 }
 
+void Mp2kNativeMemory::store8(uint32_t address, uint8_t value) const {
+    if (commit_byte) commit_byte(commit_context, address, value);
+    else *write(address, 1) = value;
+}
+void Mp2kNativeMemory::store32(uint32_t address, uint32_t value) const {
+    if (commit_word) commit_word(commit_context, address, value);
+    else {
+        auto* bytes = write(address, 4);
+        for (unsigned byte = 0; byte != 4; ++byte) bytes[byte] = uint8_t(value >> (8 * byte));
+    }
+}
+
 Mp2kNativeResult mp2k_native_mix(const Mp2kNativeMemory& memory,
                                const Mp2kNativeCall& call,
                                Mp2kNativeStats* stats) {
+    if (bool(memory.commit_byte) != bool(memory.commit_word))
+        return Mp2kNativeResult::UnsupportedInput;
     if (call.family != Mp2kNativeFamily::Mono && call.family != Mp2kNativeFamily::Stereo)
         return Mp2kNativeResult::UnsupportedInput;
     const bool stereo = call.family == Mp2kNativeFamily::Stereo;
+    if (call.phase != Mp2kNativePhase::Fixed23 &&
+        call.phase != Mp2kNativePhase::BiosFrequency)
+        return Mp2kNativeResult::UnsupportedInput;
+    const bool bios_phase = call.phase == Mp2kNativePhase::BiosFrequency;
     const uint32_t info_bytes = kPcm + kPcmBytes * (stereo ? 2u : 1u);
     auto* info = memory.write(call.sound_info, info_bytes);
     if (!info || ((call.sound_info | call.pcm_buffer) & 3) ||
@@ -221,10 +242,13 @@ Mp2kNativeResult mp2k_native_mix(const Mp2kNativeMemory& memory,
         return Mp2kNativeResult::UnsupportedInput;
 
     const uint32_t period = load32(info + 0x18);
+    const uint32_t denominator = bios_phase ? load32(info + 0x14) : 0x800000u;
+    if (denominator == 0) return Mp2kNativeResult::UnsupportedInput;
     std::array<Channel, 12> channels{};
     for (unsigned i = 0; i < info[6]; ++i) {
         if (!prepare_channel(memory, info + kChannels + i * kStride,
-                             period, info[7], info, info_bytes, stereo, channels[i]))
+                             period, info[7], info, info_bytes, stereo, bios_phase,
+                             channels[i]))
             return Mp2kNativeResult::UnsupportedInput;
     }
 
@@ -240,7 +264,7 @@ Mp2kNativeResult mp2k_native_mix(const Mp2kNativeMemory& memory,
         bound += uint64_t(call.samples) * (channel.fixed_rate ? 40 : 64);
         if (!channel.fixed_rate) {
             const uint64_t advances = (uint64_t(channel.fraction) +
-                uint64_t(channel.step) * call.samples) >> 23;
+                uint64_t(channel.step) * call.samples) / denominator;
             bound += advances * 16;
             if (channel.loop_length) bound += (1 + advances / channel.loop_length) * 12;
         }
@@ -251,33 +275,38 @@ Mp2kNativeResult mp2k_native_mix(const Mp2kNativeMemory& memory,
     if (stats) *stats = work;
     if (bound > call.max_guest_cycles) return Mp2kNativeResult::UnsupportedInput;
     if (!reverb) {
-        std::memset(output, 0, call.samples);
-        if (stereo) std::memset(left, 0, call.samples);
+        if (!memory.commit_byte) {
+            std::memset(output, 0, call.samples);
+            if (stereo) std::memset(left, 0, call.samples);
+        } else for (uint32_t sample = 0; sample != call.samples; ++sample) {
+            memory.store8(call.pcm_buffer + sample, 0);
+            if (stereo) memory.store8(call.pcm_buffer + kPcmBytes + sample, 0);
+        }
     }
     else for (uint32_t i = 0; i < call.samples; ++i) {
         int32_t sum = signed_byte(output[i]) + signed_byte(other[i]);
         if (stereo) sum += signed_byte(left[i]) + signed_byte(other_left[i]);
         int32_t value = (sum * reverb) >> (stereo ? 9 : 8);
         if (value & 0x80) ++value;
-        output[i] = uint8_t(value);
-        if (stereo) left[i] = uint8_t(value);
+        memory.store8(call.pcm_buffer + i, uint8_t(value));
+        if (stereo) memory.store8(call.pcm_buffer + kPcmBytes + i, uint8_t(value));
     }
 
     for (unsigned i = 0; i < info[6]; ++i) {
         ++work.channels;
         auto& channel = channels[i];
-        auto* destination = info + kChannels + i * kStride;
+        const uint32_t destination = call.sound_info + kChannels + i * kStride;
         const auto* c = channel.bytes.data();
         // Commit only the fields the guest operation can write. Inactive
         // channel payload and unrelated SDK links/callbacks remain untouched.
-        destination[0] = c[0];
-        destination[9] = c[9];
-        destination[10] = c[10];
-        if (stereo) destination[11] = c[11];
-        destination[13] = c[13];
-        store32(destination + 0x18, load32(c + 0x18));
-        store32(destination + 0x1c, load32(c + 0x1c));
-        store32(destination + 0x28, load32(c + 0x28));
+        memory.store8(destination + 0u, c[0]);
+        memory.store8(destination + 9u, c[9]);
+        memory.store8(destination + 10u, c[10]);
+        if (stereo) memory.store8(destination + 11u, c[11]);
+        memory.store8(destination + 13u, c[13]);
+        memory.store32(destination + 0x18, load32(c + 0x18));
+        memory.store32(destination + 0x1c, load32(c + 0x1c));
+        memory.store32(destination + 0x28, load32(c + 0x28));
         if (!channel.active) continue;
         ++work.mixed_channels;
         const uint8_t* source = channel.data;
@@ -287,13 +316,51 @@ Mp2kNativeResult mp2k_native_mix(const Mp2kNativeMemory& memory,
         bool ended = false;
         int32_t first = signed_byte(source[0]);
         int32_t difference = signed_byte(source[1]) - first;
+        auto advance_source = [&](uint32_t advance) {
+            if (!advance) return true;
+            work.source_advances += advance;
+            if (advance >= remaining) {
+                if (!channel.loop_length) {
+                    memory.store8(destination, 0);
+                    ended = true;
+                    return false;
+                }
+                uint32_t overrun = advance - remaining;
+                work.loop_wraps += 1 + overrun / channel.loop_length;
+                overrun %= channel.loop_length;
+                remaining = channel.loop_length - overrun;
+                source = channel.loop + overrun;
+                source_address = channel.loop_address + overrun;
+            } else {
+                remaining -= advance;
+                source += advance;
+                source_address += advance;
+            }
+            if (!channel.fixed_rate) {
+                first = signed_byte(source[0]);
+                difference = signed_byte(source[1]) - first;
+            }
+            return true;
+        };
         for (uint32_t sample = 0; sample < call.samples; ++sample) {
             int32_t value;
-            uint32_t advance;
+            uint32_t advance = 0;
             if (channel.fixed_rate) {
                 value = signed_byte(*source);
                 advance = 1;
                 ++work.direct_samples;
+            } else if (bios_phase) {
+                // BIOS phases are measured in playback-frequency units and
+                // are normalized before a sample. Its last increment remains
+                // pending in the guest channel until the next invocation.
+                advance = fraction / denominator;
+                fraction %= denominator;
+                if (!advance_source(advance)) break;
+                const uint32_t interpolation = fraction * period;
+                value = first + arithmetic_shift(interpolation * uint32_t(difference), 23);
+                fraction += channel.step;
+                advance = 0;
+                ++work.interpolated_samples;
             } else {
                 value = first + arithmetic_shift(fraction * uint32_t(difference), 23);
                 fraction += channel.step;
@@ -302,43 +369,21 @@ Mp2kNativeResult mp2k_native_mix(const Mp2kNativeMemory& memory,
                 ++work.interpolated_samples;
             }
             const int32_t contribution = (value * c[10]) >> 8;
-            output[sample] = uint8_t(uint32_t(output[sample]) + uint32_t(contribution));
-            if (stereo) left[sample] = uint8_t(uint32_t(left[sample]) +
-                                               uint32_t((value * c[11]) >> 8));
-            if (advance) {
-                work.source_advances += advance;
-                if (advance >= remaining) {
-                    if (!channel.loop_length) {
-                        destination[0] = 0;
-                        ended = true;
-                        break;
-                    }
-                    uint32_t overrun = advance - remaining;
-                    work.loop_wraps += 1 + overrun / channel.loop_length;
-                    overrun %= channel.loop_length;
-                    remaining = channel.loop_length - overrun;
-                    source = channel.loop + overrun;
-                    source_address = channel.loop_address + overrun;
-                } else {
-                    remaining -= advance;
-                    source += advance;
-                    source_address += advance;
-                }
-                if (!channel.fixed_rate) {
-                    first = signed_byte(source[0]);
-                    difference = signed_byte(source[1]) - first;
-                }
-            }
+            memory.store8(call.pcm_buffer + sample,
+                uint8_t(uint32_t(output[sample]) + uint32_t(contribution)));
+            if (stereo) memory.store8(call.pcm_buffer + kPcmBytes + sample,
+                uint8_t(uint32_t(left[sample]) + uint32_t((value * c[11]) >> 8)));
+            if (!advance_source(advance)) break;
         }
         // Completion of a non-looping voice clears status without publishing
         // its transient count/fraction/data registers (the original ABI).
         if (!ended) {
-            store32(destination + 0x18, remaining);
-            store32(destination + 0x28, source_address);
-            if (!channel.fixed_rate) store32(destination + 0x1c, fraction);
+            memory.store32(destination + 0x18, remaining);
+            memory.store32(destination + 0x28, source_address);
+            if (!channel.fixed_rate) memory.store32(destination + 0x1c, fraction);
         }
     }
-    store32(info, kMagic);
+    memory.store32(call.sound_info, kMagic);
     work.guest_cycle_estimate = 100 + call.samples * (reverb ? 20u : 2u) +
         work.channels * 60 + work.direct_samples * 12 +
         work.interpolated_samples * 24 + work.source_advances * 8 + work.loop_wraps * 12;

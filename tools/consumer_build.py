@@ -9,6 +9,7 @@ from pathlib import Path, PureWindowsPath
 import shutil
 import subprocess
 import sys
+from require_release import cmake_enabled, read_cache
 
 HLE_FLAGS = [f"-DGBARECOMP_{name}_IMPLEMENTATION=HLE" for name in
              ("BIOS", "DMA_RAM", "SCANLINE", "HD_SAMPLER", "MEMORY", "PRESENTATION")]
@@ -28,6 +29,22 @@ def resolve_release_version(meta, override=None, required=False):
 def verify(path, expected):
     if hashlib.sha1(path.read_bytes()).hexdigest() != expected:
         raise ValueError(f"Input SHA-1 mismatch: {path}")
+
+
+def source_fingerprint(path, label):
+    """Keep title pin-only merges reusable; dependency contents are bound separately."""
+    if label != "title":
+        return subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=path, text=True).strip()
+    rows = subprocess.check_output(["git", "ls-tree", "-rz", "HEAD"], cwd=path).split(b"\0")
+    rows = [row for row in rows if row and row.split(b"\t", 1)[1] not in (b"gbarecomp", b"recomp-ui")]
+    return hashlib.sha256(b"\0".join(rows)).hexdigest()
+
+
+def clean_source(path):
+    dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all",
+                                     "--ignore-submodules=none"], cwd=path, text=True).strip()
+    if dirty:
+        raise ValueError(f"Compiled player source must be clean: {path}\n{dirty}")
 
 
 def stage_relative_files(root, destination, files, label):
@@ -255,6 +272,17 @@ def main(argv=None):
         print(json.dumps({"pins": pins, "pin_source": "index" if args.staged_pins else "HEAD",
                           "variant": args.variant, "commands": plan}, indent=2))
         return
+    source_paths = {"title": root, "engine": args.engine, "ui": args.ui}
+    try:
+        for path in source_paths.values():
+            clean_source(path)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    built_sources = {
+        label: {"commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=path, text=True).strip(),
+                "tree": subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=path, text=True).strip(),
+                "content": source_fingerprint(path, label)}
+        for label, path in source_paths.items()}
     args.build_dir.mkdir(parents=True, exist_ok=True)
     for command in plan:
         print("+", *command, flush=True)
@@ -266,6 +294,23 @@ def main(argv=None):
     config = meta["variants"][args.variant]["config"]
     (args.build_dir / config).parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(root / config, args.build_dir / config)
+    for label, path in source_paths.items():
+        clean_source(path)
+        actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=path, text=True).strip()
+        if actual != built_sources[label]["commit"]:
+            parser.error("Source changed during compilation: " + label)
+    target = meta["variants"][args.variant].get("target", meta["target"])
+    executable = args.build_dir / (target + (".exe" if os.name == "nt" else ""))
+    with executable.open("rb") as stream:
+        executable_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+    private_review = cmake_enabled(read_cache(args.build_dir), "GBARECOMP_PRIVATE_REVIEW")
+    receipt = {"schema": 1, "variant": args.variant, "profile": args.profile,
+               "private_review": private_review,
+               "sources": built_sources, "executable": executable.name,
+               "executable_sha256": executable_sha256}
+    temporary = args.build_dir / "compiled-player.tmp"
+    temporary.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(args.build_dir / "compiled-player.json")
     if args.package:
         package_command = [sys.executable, str(Path(__file__).with_name("consumer_package.py")),
                         "--project-root", str(root), "--build-dir", str(args.build_dir),

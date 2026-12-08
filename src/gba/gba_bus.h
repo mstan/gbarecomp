@@ -92,6 +92,9 @@ public:
     const GbaBios* bios() const { return bios_; }
     void enable_native_bios() { native_bios_ = true; }
     bool native_bios() const { return native_bios_; }
+    // Trusted boot-device configuration, bound by the session manifest.
+    void set_download_boot(bool enabled) { download_boot_ = enabled; }
+    bool download_boot() const { return download_boot_; }
 
     // Real GBA BIOS bytes are protected after the BIOS hands control
     // to cartridge code. Runtime-generated reads update this from the
@@ -353,6 +356,7 @@ private:
     std::size_t    rom_size_ = 0;
     bool           bios_access_enabled_ = true;
     bool           native_bios_ = false;
+    bool           download_boot_ = false;
     bool           audio_shadow_request_ = false;
     uint32_t       bios_prefetch_ = 0;   // latched BIOS open-bus value
     uint32_t       open_bus_pc_   = 0;   // live PC for unmapped open-bus

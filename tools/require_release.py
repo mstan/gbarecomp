@@ -21,6 +21,11 @@ def read_cache(build_dir):
     return values
 
 
+def cmake_enabled(values, key):
+    value = values.get(key, "OFF").upper()
+    return value not in ("", "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND") and not value.endswith("-NOTFOUND")
+
+
 def require_values(build_dir, expected, purpose, values=None):
     if values is None:
         values = read_cache(build_dir)
@@ -33,7 +38,7 @@ def require_values(build_dir, expected, purpose, values=None):
     return values
 
 
-def require_release(build_dir):
+def require_release(build_dir, *, allow_private_review=False):
     """Require release/HLE, with the explicit established Android picture path."""
     values = require_values(build_dir, (
         ("GBARECOMP_BUILD_PROFILE", "release"),
@@ -41,6 +46,8 @@ def require_release(build_dir):
         ("GBARECOMP_DEBUG_RINGS", "OFF"),
         ("CMAKE_BUILD_TYPE", "Release"),
     ), "packaging")
+    if values.get("GBARECOMP_PRIVATE_REVIEW", "OFF") != "OFF" and not allow_private_review:
+        raise ValueError("Private review controls cannot be packaged as a player release")
     if values.get("GBARECOMP_PICTURE_BACKEND") == "android-legacy":
         # This exception is target-derived by the engine profile. It does not
         # permit desktop software rendering or switch CPU/audio/memory to LLE.

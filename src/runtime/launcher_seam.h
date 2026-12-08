@@ -811,7 +811,13 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
     // An explicit --launcher forces the UI even for scripted-looking runs
     // (wrappers that always pass --rom read as headless below); without
     // it, any headless flag skips the launcher silently.
-    if ((headless && !force_launcher) || (opts.netplay && opts.netplay->enabled)) return 0;
+    bool private_review_launcher=false;
+#if GBARECOMP_PRIVATE_REVIEW
+    private_review_launcher=force_launcher && opts.netplay &&
+        opts.netplay->private_download_qualification;
+#endif
+    if ((headless && !force_launcher) ||
+        (opts.netplay && opts.netplay->enabled && !private_review_launcher)) return 0;
 
     const std::string dir = exe_dir(args);
     const auto player_dir = gbarecomp::player_config_directory(

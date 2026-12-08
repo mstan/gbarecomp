@@ -163,10 +163,22 @@ void GbaIo::deserialize(gbarecomp::debug::SnapshotReader& r) {
 }
 
 GbaIo::GbaIo() {
+    reset_for_cartridge();
+}
+void GbaIo::reset_for_cartridge() {
+    io_.fill(0);
+    halted_ = false;
+    for (unsigned i = 0; i != 4; ++i) {
+        timer_reload_[i] = timer_counter_[i] = timer_control_[i] = 0;
+        timer_accum_[i] = dma_next_source_[i] = dma_next_dest_[i] = 0;
+    }
+    sio_transfer_active_ = false;
+    sio_cycles_remaining_ = dma_steal_cycles_ = 0;
     // KEYINPUT default: all keys released. The register is active-low,
     // so 0x03FF (low 10 bits set) means "nothing pressed".
-    io_[0x130] = 0xFF;
-    io_[0x131] = 0x03;
+    const uint16_t input = composed_keyinput();
+    io_[0x130] = static_cast<uint8_t>(input);
+    io_[0x131] = static_cast<uint8_t>(input >> 8);
     // SOUNDBIAS (0x088): default 0x0200 at power-on per GBATEK §
     // "GBA Sound Channel A, B (DMA Sound) — SOUNDBIAS". The BIOS
     // reads this value during init (it computes audio offsets from
@@ -604,17 +616,28 @@ uint32_t GbaIo::cycles_until_next_sio_event() const {
 void GbaIo::set_keyinput(uint16_t keys) {
     host_keyinput_ = static_cast<uint16_t>(keys & 0x03FFu);
     store_u16(&io_[IoReg::KEYINPUT], composed_keyinput());
+    update_keypad_irq();
 }
 
 void GbaIo::set_synthesized_keyinput(uint16_t keys) {
     synth_keyinput_ = static_cast<uint16_t>(keys & 0x03FFu);
     store_u16(&io_[IoReg::KEYINPUT], composed_keyinput());
+    update_keypad_irq();
+}
+
+void GbaIo::update_keypad_irq() {
+    const uint16_t control = load_u16(&io_[IoReg::KEYCNT]);
+    const uint16_t selected = control & 0x03ffu;
+    if (!(control & 0x4000u) || !selected) return;
+    const uint16_t pressed = static_cast<uint16_t>(~composed_keyinput()) & selected;
+    const bool matches = (control & 0x8000u) ? pressed == selected : pressed != 0;
+    if (matches) request_irq(IrqKeypad);
 }
 
 bool GbaIo::irq_pending() const {
     uint16_t ie_v = load_u16(&io_[IoReg::IE]);
     uint16_t if_v = load_u16(&io_[IoReg::IF]);
-    if ((ie_v & if_v) == 0) return false;
+    if ((ie_v & if_v & (stopped() ? 0x3080u : 0x3fffu)) == 0) return false;
     // IME is a 16-bit register; only bit 0 is meaningful.
     return (load_u16(&io_[IoReg::IME]) & 0x0001u) != 0;
 }
@@ -745,7 +768,7 @@ void GbaIo::write8(uint32_t off, uint8_t v) {
     switch (off) {
         case IoReg::HALTCNT:
             // 0x00 → HALT (CPU stops until next IRQ).
-            // 0x80 → STOP (deeper sleep; we treat the same for now).
+            // 0x80 → STOP (device clocks held until a supported wake source).
             halted_ = true;
             io_[off] = v;
             return;
@@ -758,6 +781,12 @@ void GbaIo::write8(uint32_t off, uint8_t v) {
         case IoReg::KEYINPUT + 1:
             // Read-only keypad state. BIOS init writes across broad
             // IO ranges; those writes must not make "all keys pressed."
+            return;
+        case IoReg::KEYCNT:
+        case IoReg::KEYCNT + 1:
+            io_[off] = v;
+            io_[IoReg::KEYCNT + 1] &= 0xc3u;
+            update_keypad_irq();
             return;
         case IoReg::IF:        // 0x202: low byte of IF
         case IoReg::IF + 1: {  // 0x203: high byte of IF
@@ -794,6 +823,10 @@ void GbaIo::write16_commit(uint32_t off, uint16_t v, bool record) {
             // Read-only on hardware.
             return;
         case IoReg::KEYINPUT:
+            return;
+        case IoReg::KEYCNT:
+            store_u16(&io_[off], v & 0xc3ffu);
+            update_keypad_irq();
             return;
         case IoReg::DISPSTAT: {
             // Bits 0..2 (VBlank/HBlank/VCount) are read-only; bits

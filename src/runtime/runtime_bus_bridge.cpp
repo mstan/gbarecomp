@@ -632,6 +632,7 @@ struct DeviceTickGuard {
 
 static void tick_devices_body(gba::GbaBus* bus, gba::GbaPpu* ppu, uint32_t cycles);
 static void tick_devices(gba::GbaBus* bus, gba::GbaPpu* ppu, uint32_t cycles) {
+    if (bus && bus->io().stopped()) return;
     // Always-on stage record: one clock pair per materialization (nested
     // drains are attributed once, to the outermost call).
     if (g_in_device_tick) { tick_devices_body(bus, ppu, cycles); return; }
@@ -853,6 +854,10 @@ extern "C" void runtime_tick(uint32_t cycles) {
     auto* bus = gbarecomp::g_active_bus;
     auto* ppu = gbarecomp::g_active_ppu;
     if (!bus || !ppu || cycles == 0) return;
+    if (bus->io().stopped()) {
+        if (!bus->io().halt_wake_pending()) return;
+        bus->io().clear_halt();
+    }
 
     // Some software renderers execute millions of guest instructions before
     // reaching a GBA frame boundary. Downsample the wall-clock check so native
@@ -1059,7 +1064,8 @@ std::function<bool()> g_frame_present_hook;
 // unwind (return true) so the guest's whole host call stack pops back to the
 // runner — one return only frees one frame. Cleared when a hook is (re)set.
 bool g_frame_present_quit = false;
-void gbarecomp::runtime_request_mod_stop() { g_frame_present_quit = true; }
+void gbarecomp::runtime_request_stop() { g_frame_present_quit = true; }
+void gbarecomp::runtime_request_mod_stop() { runtime_request_stop(); }
 // One-shot (non-sticky) unwind requested from inside the hook: the guest pops
 // back to the runner once and the runner redispatches the published PC.
 // Diagnostic replay playback uses it after restoring its first checkpoint so

@@ -33,6 +33,7 @@ public:
     // implementation: an image larger than the normal GBA window whose game
     // code begins with 'M' at header offset 0xAC.
     void configure(const uint8_t* rom, std::size_t rom_size);
+    void reset_for_cartridge();
 
     bool active() const { return active_; }
 

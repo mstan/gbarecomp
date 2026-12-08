@@ -26,7 +26,7 @@ int mp2k_native_dispatch(uint32_t pc, int thumb) {
     uint32_t count = 0;
     const auto* bindings = runtime_native_mp2k_bindings(&count);
     if (!bindings || !count) return 0;
-    const gba::Mp2kNativeMemory memory{std::span(bus->rom_ptr(), bus->rom_size()),
+    gba::Mp2kNativeMemory memory{std::span(bus->rom_ptr(), bus->rom_size()),
         std::span(bus->ewram_ptr(), 0x40000), std::span(bus->iwram_ptr(), 0x8000)};
     for (uint32_t index = 0; index < count; ++index) {
         const auto& binding = bindings[index];
@@ -59,7 +59,7 @@ int mp2k_native_dispatch(uint32_t pc, int thumb) {
             ++audit.guest_bytes;
             return 0;
         }
-        if (!native_service_window_allowed() || bus->has_write_observer() ||
+        if (!native_service_window_allowed() ||
                 g_runtime_bus_read_override || gba::g_rom_read16_override || gba::g_rom_read32_override ||
                 g_runtime_fn_entry_hook || g_runtime_insn_trace) {
             ++audit.guest_window;
@@ -110,6 +110,15 @@ int mp2k_native_dispatch(uint32_t pc, int thumb) {
         std::array<uint32_t, 9> saved;
         for (unsigned i = 0; i != saved.size(); ++i)
             saved[i] = load32(stack + binding.stack_saved + i * 4);
+        if (bus->has_write_observer()) {
+            memory.commit_context = bus;
+            memory.commit_byte = [](void* context, uint32_t address, uint8_t value) {
+                static_cast<gba::GbaBus*>(context)->write8(address, value);
+            };
+            memory.commit_word = [](void* context, uint32_t address, uint32_t value) {
+                static_cast<gba::GbaBus*>(context)->write32(address, value);
+            };
+        }
         gba::Mp2kNativeStats work;
         if (gba::mp2k_native_mix(memory, call, &work) != gba::Mp2kNativeResult::Complete) {
             if (work.guest_cycle_upper_bound > call.max_guest_cycles) ++audit.guest_window;

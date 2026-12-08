@@ -6,6 +6,7 @@
 #include "gba_bus.h"
 #include "gba_ppu.h"
 #include "gba_link_hub.h"
+#include "gba_multiboot.h"
 #include "gba_wireless.h"
 #include <memory>
 #include <span>
@@ -17,10 +18,12 @@ struct GbaInstance {
     RuntimeTimingContext timing;
     gba::GbaBus bus;
     gba::GbaPpu ppu;
+    gba::GbaMultibootReceiver boot_receiver;
     // Trusted presentation-only immediate hook: must return zero and leave
     // guest CPU/memory untouched. Opt in only after differential qualification.
     // Allows generated instruction batching with an observation callback.
     bool immediate_override_is_observer = false;
+    bool program_dispatch_is_observer = false;
     explicit GbaInstance(GbaMachineDescriptor descriptor);
 private:
     friend class GbaMultiplayerSession;

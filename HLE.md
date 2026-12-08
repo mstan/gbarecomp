@@ -53,7 +53,10 @@ and failed experiments; a smaller instruction count alone is not a speedup.
 HLE is the default for every title, harness and mode, including link and
 netplay sessions: the native SWI catalog (math, copies, decompression, affine
 setup and the rest of the implemented catalog) and the firmware IRQ entry/return
-and Halt/IntrWait/VBlankIntrWait services. SWIs the catalog does not cover run
+and native waits, reset, legacy sound/music and connected cable boot services.
+Guest callbacks retain their ordinary dispatch and portable continuation state.
+Downloaded-code native coverage is separate from a completed wire transfer.
+SWIs or input shapes the catalog does not cover run
 the recompiled real BIOS; the boot intro, when a title keeps it, also runs the
 recompiled BIOS. LLE is the one named selection that runs the recompiled real
 BIOS for every service; it announces itself at startup and requires the

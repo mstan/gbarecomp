@@ -39,9 +39,9 @@ class ModStateRegistry;
 // Older layouts are rejected before restoration; native cartridge saves have
 // their own independent format and are unaffected.
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-constexpr uint32_t kSnapshotVersion = 7; // GPU presentation caches are not guest state.
+constexpr uint32_t kSnapshotVersion = 9; // Explicit BIOS continuation/input identity; no GPU cache payload.
 #else
-constexpr uint32_t kSnapshotVersion = 6; // Named LLE retains its pixel payload.
+constexpr uint32_t kSnapshotVersion = 8; // Explicit BIOS continuation/input identity; named LLE pixel payload.
 #endif
 
 // ── SnapshotWriter ─────────────────────────────────────────────────

@@ -108,6 +108,11 @@ extern "C" RuntimeForceInterpHook g_runtime_force_interp_hook = nullptr;
 extern "C" uint32_t g_runtime_slow_path = 0;
 // 0 while the firmware boot intro runs; set at the first cartridge dispatch.
 extern "C" uint32_t g_bios_cart_started = 1;
+static uint64_t g_original_bios_runtime_dispatches=0;
+static uint64_t g_original_bios_intro_dispatches=0;
+uint64_t gbarecomp::runtime_original_bios_dispatches(bool after_handoff) {
+    return after_handoff?g_original_bios_runtime_dispatches:g_original_bios_intro_dispatches;
+}
 extern "C" int g_runtime_force_interp_step_active = 0;
 
 // VBlank-start counter (defined in src/runtime/runtime_bus_bridge.cpp).
@@ -1186,8 +1191,11 @@ const DispatchEntry* dispatch_resolve(uint32_t target_pc) {
     // so the generated call/return ABI remains balanced.
     if (g_runtime_force_interp_hook &&
         g_runtime_force_interp_hook(pc, thumb ? 1 : 0)) {
-        if (g_resumable_context)
+        if (g_resumable_context) {
+            if (g_resumable_context->missing_dispatch &&
+                g_resumable_context->missing_dispatch(pc, thumb ? 1 : 0)) return nullptr;
             throw std::logic_error("multiplayer requires native dispatch coverage");
+        }
         runtime_bridge_interpret(pc, thumb, 0u, 0u);
         return nullptr;
     }
@@ -1232,6 +1240,10 @@ const DispatchEntry* dispatch_resolve(uint32_t target_pc) {
         }
         entry = lookup_in(
             kBiosDispatchTable, kBiosDispatchTableLen, pc, thumb);
+        if (entry) {
+            if (g_bios_cart_started) ++g_original_bios_runtime_dispatches;
+            else ++g_original_bios_intro_dispatches;
+        }
     } else {
         entry = lookup_in(cart_dispatch(), cart_dispatch_count(), pc, thumb);
     }
@@ -1246,6 +1258,8 @@ const DispatchEntry* dispatch_resolve(uint32_t target_pc) {
     // off this is a single bool check and returns 0.
     if (overlay_try_dispatch(pc, thumb ? 1 : 0)) return nullptr;
     if (g_resumable_context) {
+        if (g_resumable_context->missing_dispatch &&
+            g_resumable_context->missing_dispatch(pc, thumb ? 1 : 0)) return nullptr;
         char message[96];
         std::snprintf(message,sizeof(message),"multiplayer native dispatch entry is missing: %08x (%s)",
             pc,thumb ? "Thumb" : "ARM");
@@ -1825,6 +1839,17 @@ extern "C" void runtime_restore_cpsr_from_spsr(void) {
 }
 
 // ── BIOS / SWI ─────────────────────────────────────────────────────
+extern "C" void runtime_reset_cpu(void) {
+    runtime_trace_reset();
+    g_cpu = {};
+    g_cpu.R[13] = 0x03007fe0u;
+    g_cpu.cpsr = CPSR_I_BIT | CPSR_F_BIT | 0x13u;
+    g_cpu.banked_sp[ARM_BANK_SUPERVISOR] = 0x03007fe0u;
+    g_cpu.banked_sp[ARM_BANK_IRQ] = 0x03007fa0u;
+    g_cpu.banked_sp[ARM_BANK_USER] = 0x03007f00u;
+    g_runtime_resume_pc = 0;
+}
+
 // Mirror ARM ARM A2.6.4 SWI entry. The recompiled SWI instruction's
 // codegen already set g_cpu.R[15] = pc_of_swi + 4 (ARM) or +2 (THUMB)
 // before calling this, so R[15] is the return address.
@@ -1886,9 +1911,13 @@ bool swi_enter(uint32_t swi_imm) {
         uint32_t swi_num = thumb ? (swi_imm & 0xFFu) : ((swi_imm >> 16) & 0xFFu);
         // The hook ticks the service's cost; the SWI instruction itself
         // still took its 1S fetch (mGBA charges the same under HLE).
-        if (g_bios_hle_hook(swi_num)) {
+        const int serviced = g_bios_hle_hook(swi_num);
+        if (serviced < 0) return false; // controlled failure, no success count or BIOS entry
+        if (serviced > 0) {
             ++g_gba_stage.swi_hle;
             runtime_tick(1u + swi_fetch);
+            if (swi_num==0u || swi_num==0x26u)
+                throw gbarecomp::RuntimeDispatchYield{};
             return false;
         }
     }
@@ -1971,6 +2000,18 @@ extern "C" unsigned long long g_runtime_irq_max_depth = 0;
 // runtime_exception_return). runtime_irq() resets this to 0 on entry and
 // spins its drive-to-completion loop until it equals the IRQ's own depth.
 extern "C" uint32_t      g_irq_iret_depth = 0;
+
+// A non-returning guest reset drops execution residue, retaining trusted hooks.
+void gbarecomp::runtime_reset_guest_continuations() {
+    g_swi_ledger_depth=0;g_call_return_depth=0;g_call_return_floor=0;g_call_return_hostless=0;
+    g_irq_nest_depth=0;g_irq_iret_depth=0;g_runtime_irq_from_halt=0;g_runtime_resume_pc=0;
+    g_dispatch_suspended=false;g_suspended_pc=0;
+    if (g_resumable_context) {
+        auto& context=*g_resumable_context;
+        context.returns.clear();context.interrupts.clear();context.swi_returns.clear();
+        context.return_floor=context.irq_depth=context.iret_depth=context.resume_pc=context.irq_from_halt=0;
+    }
+}
 
 extern "C" void runtime_irq(uint32_t return_address) {
     ++g_runtime_irq_entries;

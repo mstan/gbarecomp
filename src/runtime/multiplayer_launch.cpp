@@ -1,6 +1,7 @@
 #include "multiplayer_launch.h"
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
 #include <stdexcept>
 
 namespace gbarecomp {
@@ -16,6 +17,17 @@ void validate_gba_netplay_launch(const GbaNetplayLaunch& l) {
     if ((l.medium!=GbaLinkMedium::Cable && l.medium!=GbaLinkMedium::Wireless) ||
         !(l.supported_media&(1u<<static_cast<unsigned>(l.medium))))
         throw std::invalid_argument("game does not support the selected serial device");
+    bool private_qualification=false;
+#if GBARECOMP_PRIVATE_REVIEW
+    private_qualification=l.private_download_qualification;
+#else
+    if (l.private_download_qualification)
+        throw std::invalid_argument("Download Play qualification requires a private review build");
+#endif
+    if (private_qualification && !l.single_pak)
+        throw std::invalid_argument("Download Play qualification requires the download device");
+    if (l.single_pak && ((!l.multiboot_supported && !private_qualification) || l.medium != GbaLinkMedium::Cable))
+        throw std::invalid_argument("this game does not support the selected Download Play mode");
     if (l.max_players<2 || l.max_players>kGbaMaxSessionPlayers)
         throw std::invalid_argument("game multiplayer capability must be two to four consoles");
     if (l.player_count<2 || l.player_count>l.max_players)
@@ -46,7 +58,8 @@ void validate_gba_netplay_launch(const GbaNetplayLaunch& l) {
 std::string gba_netplay_seat_identity(const GbaNetplayLaunch& launch) {
     // Two seats keep the original "a:b" spelling so existing paired
     // checkpoints still decode; larger cables append their extra ports.
-    std::string identity;
+    std::string identity = launch.private_download_qualification ? "private-qualification:download:" :
+        launch.single_pak ? "download:" : "";
     for (unsigned seat=0;seat<launch.player_count;++seat)
         identity+=(seat ? ":" : "")+std::to_string(launch.seat_machine[seat]);
     return identity;
@@ -65,12 +78,21 @@ void parse_gba_netplay_arguments(std::vector<std::string>& args,GbaNetplayLaunch
     for (std::size_t i=0;i<args.size();++i) {
         const auto& key=args[i];
         if (i==0 || !key.starts_with("--netplay-")) { kept.push_back(key); continue; }
+        if (key=="--netplay-qualify-download") {
+#if GBARECOMP_PRIVATE_REVIEW
+            staged.private_download_qualification=true;
+#else
+            throw std::invalid_argument("Download Play qualification requires a private review build");
+#endif
+            continue;
+        }
         if (key=="--netplay-device") {
             if (i+1==args.size()) throw std::invalid_argument("missing value for "+key);
             const auto& device=args[++i];
-            if (device=="cable") staged.medium=GbaLinkMedium::Cable;
+            staged.single_pak = device == "download";
+            if (device=="cable" || staged.single_pak) staged.medium=GbaLinkMedium::Cable;
             else if (device=="wireless") staged.medium=GbaLinkMedium::Wireless;
-            else throw std::invalid_argument("netplay device must be cable or wireless");
+            else throw std::invalid_argument("netplay device must be cable, wireless or download");
             if (!(staged.supported_media&(1u<<static_cast<unsigned>(staged.medium))))
                 throw std::invalid_argument("game does not support the selected serial device");
             continue;
@@ -133,6 +155,11 @@ void parse_gba_netplay_arguments(std::vector<std::string>& args,GbaNetplayLaunch
         if ((fields&16) && ports_given!=staged.player_count)
             throw std::invalid_argument("--netplay-ports must name one port per player");
         validate_gba_netplay_launch(staged);
+        if (staged.private_download_qualification)
+            std::fprintf(stderr,"[GBA-MULTIBOOT-QUALIFICATION] private_review=1 title_capability=%u identity=%s\n",
+                unsigned(staged.multiboot_supported),gba_netplay_seat_identity(staged).c_str());
+    } else if (staged.private_download_qualification) {
+        throw std::invalid_argument("Download Play qualification requires an explicit direct-IP session");
     }
     launch=std::move(staged); args=std::move(kept);
 }

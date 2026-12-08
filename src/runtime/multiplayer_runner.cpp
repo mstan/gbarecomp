@@ -2,6 +2,7 @@
 #include "multiplayer_match.h"
 #include "multiplayer_pacing.h"
 #include "host_window.h"
+#include "host_capture.h"
 #include "gba_bios.h"
 #include "bios_hle.h"
 #include "sha1.h"
@@ -43,6 +44,11 @@ void load_owner_save(gba::GbaSave& save,const std::filesystem::path& path) {
 }
 int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
     validate_gba_netplay_launch(launch);
+    const bool scripted_input=capture::requested();
+    std::vector<capture::InputEvent> input_events;
+    if (scripted_input && !capture::load_script(&input_events))
+        throw std::invalid_argument("invalid netplay input script");
+    struct FinishCapture { ~FinishCapture() { capture::finish(); } } finish_capture;
     const auto checkpoint_path=launch.checkpoint_path.empty() ?
         boot.config_directory/"netplay"/("session-"+std::to_string(launch.session_id)+".paired") : launch.checkpoint_path;
     const auto checkpoint_absolute=std::filesystem::weakly_canonical(checkpoint_path);
@@ -59,7 +65,9 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
     GbaSessionConfig config;
     GbaLinkGroup link{launch.medium,{}};
     for (unsigned id=0;id<players;++id) {
-        config.machines.push_back({id,launch.program_id,boot.expected_rom_sha1});
+        const auto source = launch.single_pak && id != 0 ?
+            GbaBootSource::Multiboot : GbaBootSource::Cartridge;
+        config.machines.push_back({id,launch.program_id,boot.expected_rom_sha1,source});
         link.machines.push_back(id); // machine ID == cable port
         config.input_machines.push_back(launch.seat_machine[id]);
     }
@@ -80,17 +88,22 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
                 total.guest_input += audit.guest_input;
             }
             report_execution_coverage(total, std::uncaught_exceptions() == 0);
+            gba::bios_hle_report(stderr);
         }
     } coverage{simulation, players};
     simulation.set_native_slices(true);
     for (unsigned id=0;id<players;++id) {
         auto& m=simulation.machine(id);
         m.ppu.set_rasterization_enabled(false);
-        m.bus.set_bios(boot.bios); m.bus.set_rom(boot.rom->data(),boot.rom->size());
-        configure_save(m.bus.save(),boot.save);
+        m.bus.set_bios(boot.bios);
+        if (m.descriptor.boot==GbaBootSource::Cartridge) {
+            m.bus.set_rom(boot.rom->data(),boot.rom->size());
+            configure_save(m.bus.save(),boot.save);
+        } else m.bus.set_rom(nullptr,0);
         if (launch.setup_instance) launch.setup_instance(m);
     }
-    if (launch.resume_path.empty())
+    if (launch.resume_path.empty() &&
+        simulation.input_machine(launch.local_seat).descriptor.boot==GbaBootSource::Cartridge)
         load_owner_save(simulation.input_machine(launch.local_seat).bus.save(),boot.local_save);
     // Reject unsupported peripheral/enhancement state before opening transport.
     simulation.save_state();
@@ -174,7 +187,13 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
             rnet_session_start_lan(match.transport(),launch.bind_endpoint.c_str(),launch.peer_endpoint.c_str())))
         throw std::runtime_error("cannot open netplay transport");
     std::uint16_t buttons=0;
-    match.sample_local=[&](std::uint32_t) { return buttons; };
+    match.sample_local=[&](std::uint32_t tick) -> std::uint16_t {
+        if (!scripted_input) return buttons;
+        const auto next=std::upper_bound(input_events.begin(),input_events.end(),std::uint64_t(tick),
+            [](std::uint64_t frame,const capture::InputEvent& event) { return frame<event.frame; });
+        const auto keys=next==input_events.begin() ? std::uint16_t{0x3ff} : (next-1)->keyinput;
+        return static_cast<std::uint16_t>(~keys&0x3ffu);
+    };
     GbaNetplayPacer pacer;
     GbaNetplayOutput output;
     std::string previous_title;

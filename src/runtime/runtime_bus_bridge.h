@@ -32,6 +32,9 @@ void runtime_notify_mod_memory_changed();
 // Stop through the existing generated-code quit/unwind path after a failed
 // guarded mod transaction; the runner still performs ordinary cleanup.
 void runtime_request_mod_stop();
+// Also used by a native service that cannot continue safely. The caller
+// records its named error; the runner performs ordinary save/exit cleanup.
+void runtime_request_stop();
 
 // Retrieve the currently-bound bus / ppu, or nullptr if none.
 gba::GbaBus* active_bus();

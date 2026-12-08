@@ -63,9 +63,10 @@ struct ExtendedViewFrameInfo {
 // constants from GbaBios, empty ROM hash that forces the user to
 // provide --config or --rom-sha1).
 struct RunOptions {
-    // Title data: false while this title needs firmware services outside the
-    // native catalog. HLE remains selected; a supplied image services the gaps.
-    bool bios_free_supported = false;
+    // Native BIOS services are the shared default. A title may declare a
+    // documented unsupported firmware dependency as data. Online play still
+    // requires the supplied retail image independently of this default.
+    bool bios_free_supported = true;
     bool cartridge_gyro = false;
     // Optional adapter installed by games that link gbarecomp_netplay.
     std::shared_ptr<GbaNetplayLaunch> netplay;

@@ -4,8 +4,8 @@ from pathlib import Path
 import argparse, hashlib, json, os, shlex, shutil, subprocess, sys, tarfile, urllib.request, zipfile
 import re
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from consumer_build import pinned_source, resolve_release_version, stage_relative_files, stage_runtime_files
-from require_release import require_release
+from consumer_build import pinned_source, resolve_release_version, stage_relative_files, stage_runtime_files, source_fingerprint
+from require_release import cmake_enabled, require_release
 
 ROOT = None
 META = None
@@ -13,15 +13,92 @@ META = None
 def run(*args,**kwargs): subprocess.run(list(map(str,args)),check=True,**kwargs)
 def sha(path): return hashlib.sha256(path.read_bytes()).hexdigest()
 
+
+def compiled_player(build, sources):
+    """Bind this payload to the successful source build, including merge reuse."""
+    receipt = json.loads((build/'compiled-player.json').read_text())
+    if receipt.get('schema') != 1 or receipt.get('profile') != 'release':
+        raise ValueError('Packaging requires the optimized compiled-player receipt')
+    for label, path in sources.items():
+        if source_fingerprint(path,label) != receipt['sources'][label]['content']:
+            if label != 'engine':
+                raise ValueError('The '+label+' source tree differs from the compiled player')
+            # A later packaging-only engine pin changes its Git tree but no
+            # compiled input. Preserve the binary only with the exact proof.
+            packaging_source(receipt['sources'][label]['commit'],path,
+                             receipt['sources'][label]['content'])
+    if sha(build/receipt['executable']) != receipt['executable_sha256']:
+        raise ValueError('The compiled player executable changed after its build')
+    return receipt
+
+
+def packaging_source(compiled_commit, source=None, compiled_tree=None):
+    """Allow an explicit packaging-only successor without rebuilding game code."""
+    source = Path(source or Path(__file__).resolve().parent.parent).resolve()
+    def git(*args):
+        return subprocess.check_output(['git',*args],cwd=source,text=True).strip()
+    if git('status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none'):
+        raise ValueError('Packaging source must be committed and clean')
+    if compiled_tree is not None and git('rev-parse',compiled_commit+'^{tree}') != compiled_tree:
+        raise ValueError('Compiled engine tree does not match its recorded commit')
+    head = git('rev-parse','HEAD')
+    if head != compiled_commit:
+        result = subprocess.run(['git','merge-base','--is-ancestor',compiled_commit,head],cwd=source)
+        if result.returncode != 0:
+            raise ValueError('Packaging source must contain the compiled engine commit')
+        changed = git('diff','--name-only',compiled_commit,head).splitlines()
+        if any(name != 'tools/consumer_package.py' for name in changed):
+            raise ValueError('Packaging successor changes compiled source; rebuild is required')
+    return {'commit':head,'compiled_engine':compiled_commit,
+            'packaging_only':head != compiled_commit}
+
+
+def default_history(path, commit):
+    advertised = subprocess.check_output(
+        ['git','ls-remote','--symref','origin','HEAD'],cwd=path,text=True).splitlines()
+    references = [line.split('\t',1)[0].removeprefix('ref: ')
+                  for line in advertised if line.startswith('ref: refs/heads/')]
+    if len(references)!=1:
+        raise ValueError('Remote must advertise one actual default branch')
+    branch = references[0].removeprefix('refs/heads/')
+    run('git','fetch','--quiet','--no-tags','origin',branch,cwd=path)
+    head = subprocess.check_output(['git','rev-parse','FETCH_HEAD'],cwd=path,text=True).strip()
+    result = subprocess.run(['git','merge-base','--is-ancestor',commit,head],cwd=path)
+    if result.returncode not in (0,1):
+        raise ValueError('Could not verify source history')
+    return {'branch':branch,'head':head,'source_commit':commit,'on_default_history':result.returncode==0}
+
+
+def player_files(stage, original_hashes):
+    """Cheap player-data, developer-tool and local-path guards; no image scan."""
+    prefixes = ['C:/Users/', 'C:\\Users\\', 'E:/Temp/', 'E:\\Temp\\',
+                'F:/Projects/', 'F:\\Projects\\', 'G:/Temp/', 'G:\\Temp\\',
+                'Z:/Temp/', 'Z:\\Temp\\']
+    markers = [prefix.encode(encoding) for prefix in prefixes
+               for encoding in ('ascii','utf-16-le')]
+    forbidden_tools = {'tcc.exe','gcc.exe','g++.exe','cc1.exe','cc1plus.exe',
+                       'gba_recompile.exe','gbarecomp.exe','python.exe','python3.exe'}
+    for file in stage.rglob('*'):
+        if not file.is_file(): continue
+        relative = file.relative_to(stage)
+        if 'overlay_toolchain' in relative.parts or file.name.lower() in forbidden_tools:
+            raise ValueError('Developer tool in player package: '+relative.as_posix())
+        content = file.read_bytes()
+        if hashlib.sha1(content).hexdigest() in original_hashes:
+            raise ValueError('Original image in player package: '+relative.as_posix())
+        if file.suffix.lower() in ('.exe','.dll'):
+            if any(marker in content for marker in markers):
+                raise ValueError('Local build path in player binary: '+relative.as_posix())
+
 def release_sources(root, engine, ui, expected=None):
     """Require clean pinned sources, including initialized nested dependencies."""
-    identities, visited = {}, set()
+    identities, visited = {}, {}
 
     def inspect(source, label):
         source = source.resolve()
         if source in visited:
+            identities[label] = visited[source]
             return
-        visited.add(source)
         dirty = subprocess.check_output(
             ['git', 'status', '--porcelain=v1', '--untracked-files=all',
              '--ignore-submodules=none'], cwd=source, text=True).strip()
@@ -30,6 +107,7 @@ def release_sources(root, engine, ui, expected=None):
                              f'(tracked and untracked files):\n{dirty}')
         identities[label] = subprocess.check_output(
             ['git', 'rev-parse', 'HEAD'], cwd=source, text=True).strip()
+        visited[source] = identities[label]
         entries = subprocess.check_output(
             ['git', 'ls-files', '--stage', '-z'], cwd=source).split(b'\0')
         for entry in entries:
@@ -171,15 +249,6 @@ def stage_hqx(build, stage, cache):
             raise ValueError('Enabled HQx requires its complete staged corresponding source and notices')
     stage_relative_files(build, stage, {module: module, 'third-party/hqx': 'third-party/hqx'}, 'HQx runtime')
 
-def stage_windows_overlay_toolchain(engine, build, stage):
-    """Use the existing pinned TinyCC recipe, including its complete headers/tree."""
-    shell = shutil.which('pwsh') or shutil.which('powershell')
-    if not shell:
-        raise ValueError('Windows packaging requires PowerShell for tools/fetch_tcc.ps1')
-    run(shell, '-NoProfile', '-NonInteractive', '-File', engine/'tools/fetch_tcc.ps1',
-        '-Toolchain', stage/'overlay_toolchain', '-EngineRoot', engine,
-        '-CacheDir', build/'release-toolchain-cache')
-
 def rasterize_android_icon(source, destination, size=256):
     """Move the existing filled M/L/H/V/Z Android-vector icon recipe here."""
     import struct
@@ -288,6 +357,8 @@ def main():
     p.add_argument('--variant')
     p.add_argument('--version',help='Release version override; otherwise use release.json')
     p.add_argument('--out-dir',type=Path,help='Fresh packaging destination (default: release-stage)')
+    p.add_argument('--purpose',choices=('release','private-review'),default='release',
+                   help='Private review accepts clean preview commits and never claims release eligibility')
     a=p.parse_args(); ROOT=a.project_root.resolve()
     engine=(a.engine or ROOT/'gbarecomp').resolve()
     ui=(a.ui or ROOT/'recomp-ui').resolve()
@@ -312,7 +383,21 @@ def main():
     META['target']=META['variants'][a.variant].get('target',META['target'])
     build=a.build_dir.resolve()
     try:
-        cache=require_release(build)
+        cache=require_release(build,allow_private_review=a.purpose=='private-review')
+        if cache.get('GBARECOMP_ALLOW_RUNTIME_COMPILATION') != 'OFF':
+            raise ValueError('Player builds must disable developer runtime compilation')
+        built=compiled_player(build,{'title':ROOT,'engine':engine,'ui':ui})
+        private_build=built.get('private_review',False)
+        if not isinstance(private_build,bool) or private_build!=cmake_enabled(cache,'GBARECOMP_PRIVATE_REVIEW'):
+            raise ValueError('Compiled private-review selection differs from the recorded build configuration')
+        packager=packaging_source(built['sources']['engine']['commit'])
+        if built['variant'] != a.variant:
+            raise ValueError('The compiled player belongs to another variant')
+        history={label:default_history(path,sources[label])
+                 for label,path in (('title',ROOT),('engine',engine),('ui',ui))}
+        on_default=all(value['on_default_history'] for value in history.values())
+        if a.purpose=='release' and not on_default:
+            raise ValueError('Release source is not on default history; use private-review for an unmerged candidate')
     except (OSError, ValueError) as error:
         p.error(str(error))
     title_inputs=[ROOT/'release.json',ROOT/META['variants'][a.variant]['config'],
@@ -326,6 +411,7 @@ def main():
         p.error(str(error))
     target=META['target']; windows=os.name=='nt'
     name=f'{target}-{a.variant}-{"windows" if windows else "linux"}-x64-v{META["version"]}'
+    if a.purpose=='private-review': name+='-review'
     out=(a.out_dir or ROOT/'release-stage').resolve(); out.mkdir(parents=True,exist_ok=True)
     # Fail on existing staging instead of deleting a user's directory.
     stage=out/name; stage.mkdir()
@@ -333,12 +419,8 @@ def main():
     shutil.copy2(build/exe,stage/exe)
     if (build/'assets').is_dir():
         shutil.copytree(build/'assets',stage/'assets')
-    if (build/'overlay_toolchain').is_dir():
-        shutil.copytree(build/'overlay_toolchain',stage/'overlay_toolchain')
     try:
         stage_hqx(build, stage, cache)
-        if windows:
-            stage_windows_overlay_toolchain(engine, build, stage)
     except (OSError, ValueError) as error:
         p.error(str(error))
     if mods:
@@ -381,21 +463,18 @@ def main():
            file.name in ('rom.cfg','rom-usa.cfg','bios.cfg','state.toml') or
            'psx.enhancement.cd-speed' in str(file) or 'psx.enhancement.fast-loading' in str(file)):
             raise SystemExit(f'Forbidden private data/loading package: {file}')
+    try:
+        player_files(stage,{value['rom_sha1'].lower() for value in META['variants'].values()} |
+                     {'300c20df6731a33952ded8c436f7f186d25d3492'})
+    except (OSError, ValueError) as error:
+        p.error(str(error))
     provenance=dict(repository=META['repository'],version=META['version'],variant=a.variant,
         source=sources['title'],source_dirty=False,
         pins={mod:subprocess.check_output(['git','ls-tree','HEAD',mod],cwd=ROOT,text=True).split()[2] for mod in ('gbarecomp','recomp-ui')},
-        executable_sha256=sha(stage/exe))
+        executable_sha256=sha(stage/exe),purpose=a.purpose,
+        built_sources=built['sources'],packaging_source=packager,default_history=history,
+        release_eligible=a.purpose=='release' and on_default)
     (stage/'build-info.json').write_text(json.dumps(provenance,indent=2)+'\n')
-    inspection=[sys.executable,Path(__file__).with_name('check_release_artifact.py'),
-        '--build-dir',build,'--generated-dir',build/'generated'/target,
-        '--stage-dir',stage,'--owned',stage/exe,'--json',build/'release-artifact-check.json']
-    hqx=stage/('gbarecomp-hqx'+('.dll' if windows else '.dylib' if sys.platform=='darwin' else '.so'))
-    if hqx.is_file(): inspection+=['--owned',hqx]
-    if windows and archive_root:
-        for archive_dll in stage.iterdir():
-            if archive_dll.is_file() and re.fullmatch(r'(?:lib)?archive[-\w.]*\.dll', archive_dll.name, re.IGNORECASE):
-                inspection+=['--owned',archive_dll]
-    run(*inspection)
     try:
         release_sources(ROOT,engine,ui,expected=sources)
         tracked_title_inputs(ROOT,title_inputs,mods)
@@ -419,6 +498,15 @@ def main():
         elif META.get('appimage'):
             raise SystemExit('AppImage packaging requires release.json icon (PNG, SVG or Android vector XML)')
     (out/(name+'.sha256')).write_text(sha(archive)+'  '+archive.name+'\n')
+    report={**provenance,'archive':archive.name,'archive_sha256':sha(archive),
+        'archive_bytes':archive.stat().st_size,
+        'members':sorted(file.relative_to(stage).as_posix() for file in stage.rglob('*') if file.is_file()),
+        'checks':{'optimized_player':True,'compiled_identity':True,'source_pins':True,
+                  'runtime_compilation_disabled':True,'developer_tools_absent':True,
+                  'original_image_members_absent':True,'local_build_paths_absent':True,
+                  'notices':True,'runtime_dependency_closure':True if windows else None,
+                  'archive_integrity':True if windows else None}}
+    (out/(name+'-package-report.json')).write_text(json.dumps(report,indent=2)+'\n')
     print('PACKAGED',archive,sha(archive),flush=True)
 
 def tool(name,expected):

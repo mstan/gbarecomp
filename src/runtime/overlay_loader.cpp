@@ -428,6 +428,13 @@ int warm_load_cache() {
 void overlay_loader_init(const std::string& cache_root,
                          const std::string& image_sha1,
                          const gba::GbaBios* bios) {
+#if defined(GBARECOMP_ALLOW_RUNTIME_COMPILATION) && !GBARECOMP_ALLOW_RUNTIME_COMPILATION
+    // Player programs contain compiled game code. Environment variables cannot
+    // start a source compiler; uncovered execution keeps its counted bridge.
+    s_active = false;
+    std::printf("self_heal_recompile=DEVELOPER_ONLY interpreter_bridge=COUNTED\n");
+    return;
+#endif
     // Acceptance/CI mode: prove that the linked static corpus is sufficient.
     // Do not even inspect the overlay cache, because a warm shard would hide a
     // missing generated dispatch entry before runtime_dispatch_miss can fail.
