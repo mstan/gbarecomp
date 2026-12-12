@@ -62,6 +62,7 @@
 #include "config.h"
 #include "codegen_shards.h"
 #include "dispatch_table_entries.h"
+#include <stdexcept>
 #include "function_finder.h"
 #include "arm_decode.h"    // armv4t::ArmDecoder
 #include "thumb_decode.h"  // armv4t::ThumbDecoder
@@ -739,6 +740,24 @@ void write_dispatch_table(const std::string& dir,
         "};\n"
         "extern \"C\" const unsigned %s = %zu;\n",
         names.table_len_symbol.c_str(), entries.size());
+    // Multiboot code has fixed EWRAM addresses alongside relocatable RAM
+    // routines. Emit one expected instruction per actual dispatch boundary.
+    if (image_base == 0x02000000u && names.table_symbol == "kDispatchTable") {
+        std::fprintf(f, "extern \"C\" void runtime_register_multiboot_guards(const uint32_t*, unsigned);\n"
+                        "namespace {\nconst uint32_t expected_opcodes[] = {\n");
+        for (const auto& entry : entries) {
+            const auto offset = entry.addr - image_base;
+            const unsigned width = entry.thumb ? 2u : 4u;
+            if (offset >= image_size || width > image_size - offset)
+                throw std::runtime_error("Multiboot code lies outside the supplied program");
+            uint32_t opcode = 0;
+            for (unsigned j=0; j<width; ++j) opcode |= uint32_t(image[offset+j]) << (8*j);
+            std::fprintf(f,"0x%08Xu,\n",opcode);
+        }
+        std::fprintf(f,"};\nstruct MultibootGuards { MultibootGuards() { "
+                       "runtime_register_multiboot_guards(expected_opcodes,kDispatchTableLen); "
+                       "} } multiboot_guards;\n}\n");
+    }
     const bool cartridge = names.table_symbol.find("kBiosDispatchTable") == std::string::npos;
     const char* guest_instruction_accounting =
 #if defined(ARMV4T_GBA_HAS_RUN_INSTRUCTION_ACCOUNTING)

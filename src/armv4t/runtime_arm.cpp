@@ -40,6 +40,10 @@
 #include "../gba/gba_matrix_memory.h"
 extern "C" const DispatchEntry kDispatchTable[];
 extern "C" const unsigned kDispatchTableLen;
+static const uint32_t* multiboot_opcodes = nullptr;
+extern "C" void runtime_register_multiboot_guards(const uint32_t* words, unsigned count) {
+    if (count == kDispatchTableLen) multiboot_opcodes = words;
+}
 namespace {
 const RuntimeNativeProgram* g_selected_native_program = nullptr;
 const RuntimeNativeImageDependencies* g_original_image_dependencies = nullptr;
@@ -1083,8 +1087,18 @@ void reset_native_ram_binding(const RuntimeNativeProgram& ram) {
 }
 
 bool guarded_code_address(uint32_t pc, bool thumb) {
-    if (!g_native_ram_template_count) return false;
     const auto region=pc>>24;
+    if (region==2 && multiboot_opcodes && !g_selected_native_program) {
+        const auto* e=lookup_in(kDispatchTable,kDispatchTableLen,pc,thumb);
+        if (!e || !g_runtime_ram_code_view) return true;
+        const unsigned width=thumb ? 2u : 4u;
+        const auto* live=g_runtime_ram_code_view(pc,width);
+        if (!live) return true;
+        uint32_t opcode=0;
+        for (unsigned i=0; i<width; ++i) opcode |= uint32_t(live[i]) << (8*i);
+        return opcode != multiboot_opcodes[e-kDispatchTable];
+    }
+    if (!g_native_ram_template_count) return false;
     if (region==2 || region==3) return true;
     if (g_runtime_ram_code_view)
         return g_runtime_ram_code_view(pc,thumb ? 2u : 4u) != nullptr;
