@@ -8,7 +8,9 @@ namespace {
 constexpr unsigned control = 0x140, receive = 0x150, transmit = 0x154, status = 0x158;
 constexpr std::uint32_t base = 0x02000000u, header = 0xc0;
 constexpr std::uint32_t multiplier = 0x6177614b, other = 0x6f646573;
-constexpr std::uint32_t challenge = 0x12345678u; // deterministic for same-build peers
+// Derive the challenge deterministically, applying the firmware's Joy Bus
+// format and ready bit. The console checks bit 15 after its DSP decodes it.
+constexpr std::uint32_t challenge = (0x12345678u & ~0xe0u) | 0x80a0u;
 constexpr std::uint32_t capacity = 256 * 1024;
 }
 
