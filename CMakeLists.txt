@@ -116,6 +116,8 @@ endif()
 # preserving an explicit launcher selected by the parent project or user.
 set(GBARECOMP_COMPILER_CACHE "AUTO" CACHE STRING
     "Compiler cache: AUTO, OFF, or a ccache/sccache executable")
+# The enclosing console owns the cache in embedded builds. Setting a CMake
+# cache variable here would change its compiler invocation for every target.
 if(GBARECOMP_COMPILER_CACHE STREQUAL "OFF")
     if(GBARECOMP_MANAGED_COMPILER_CACHE_PROGRAM AND
        "${CMAKE_C_COMPILER_LAUNCHER}" STREQUAL
@@ -128,7 +130,7 @@ if(GBARECOMP_COMPILER_CACHE STREQUAL "OFF")
         unset(CMAKE_CXX_COMPILER_LAUNCHER CACHE)
     endif()
     unset(GBARECOMP_MANAGED_COMPILER_CACHE_PROGRAM CACHE)
-elseif(NOT CMAKE_CXX_COMPILER_LAUNCHER)
+elseif(NOT GBARECOMP_EMBEDDED AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
     unset(GBARECOMP_COMPILER_CACHE_PROGRAM CACHE)
     if(GBARECOMP_COMPILER_CACHE STREQUAL "AUTO")
         find_program(GBARECOMP_COMPILER_CACHE_PROGRAM
