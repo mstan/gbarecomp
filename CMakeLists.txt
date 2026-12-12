@@ -208,7 +208,12 @@ option(GBA_COSIM
     "Build the first-divergence co-simulation oracle (state hash + TCP park/step)"
     OFF)
 
-if(NOT EMSCRIPTEN)
+option(GBARECOMP_EMBEDDED "Build the handheld runtime without standalone applications" OFF)
+if(GBARECOMP_EMBEDDED)
+    set(GBARECOMP_SELFHEAL_RECOMPILE_DEFAULT OFF)
+    set(GBARECOMP_RUNTIME_UI_ROOT "")
+endif()
+if(NOT EMSCRIPTEN AND (NOT GBARECOMP_EMBEDDED OR GBARECOMP_MULTIBOOT_DIR))
 if(ANDROID AND TARGET SDL2::SDL2)
     # Android applications provide SDL from the parent Gradle/CMake project.
     # Reusing that target keeps SDLActivity's libSDL2.so as the single backend.
@@ -334,12 +339,20 @@ endfunction()
 # trees must select the same implementation after switching engine checkouts.
 set(ARM_RECOMP_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/arm-recomp-core" CACHE PATH
     "Pinned ARM frontend source root" FORCE)
-set(RECOMP_SHARED_CORE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/external/shared-cores" CACHE PATH
-    "Engine-pinned shared service source root; caller/cache overrides are ignored" FORCE)
+if(GBARECOMP_EMBEDDED)
+    set(RECOMP_SHARED_CORE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/external/shared-cores")
+else()
+    set(RECOMP_SHARED_CORE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/external/shared-cores" CACHE PATH
+        "Engine-pinned shared service source root; caller/cache overrides are ignored" FORCE)
+endif()
 foreach(provider IN ITEMS mod persistence audio input diagnostics presentation)
     set(provider_root "${RECOMP_SHARED_CORE_ROOT}/recomp-${provider}-core")
     if(NOT EXISTS "${provider_root}/CMakeLists.txt")
         message(FATAL_ERROR "Missing shared provider ${provider_root}; initialize recursive submodules")
+    endif()
+    if(GBARECOMP_EMBEDDED AND (TARGET recomp_${provider}_core OR
+       (provider STREQUAL "presentation" AND TARGET retro_presentation)))
+        continue()
     endif()
     add_subdirectory("${provider_root}" "${CMAKE_CURRENT_BINARY_DIR}/shared-${provider}" EXCLUDE_FROM_ALL)
 endforeach()
@@ -725,6 +738,12 @@ endif()
 # ─────────────────────────────────────────────────────────────────────────────
 # tools — small CLI utilities. Each is a separate executable.
 # ─────────────────────────────────────────────────────────────────────────────
+# Console adapters retain serialization, device ownership, policies and guest
+# scheduling; these providers own the repeated host mechanisms.
+target_link_libraries(gbarecomp_runtime PUBLIC recomp_mod_core recomp_persistence_core
+    gbarecomp_shared_audio_headers recomp_input_core retro_presentation recomp_diagnostics_core)
+target_link_libraries(gbarecomp_debug PUBLIC recomp_diagnostics_core recomp_persistence_core)
+
 function(add_gbarecomp_runtime_stack_test target_name source_file)
     add_executable(${target_name}
         ${source_file}
@@ -734,7 +753,9 @@ function(add_gbarecomp_runtime_stack_test target_name source_file)
     add_test(NAME ${target_name} COMMAND ${target_name})
 endfunction()
 
-include(cmake/GbaLinkProbe.cmake)
+if(NOT GBARECOMP_EMBEDDED)
+    include(cmake/GbaLinkProbe.cmake)
+endif()
 
 add_executable(gba_scan tools/gba_scan/main.cpp)
 target_link_libraries(gba_scan PRIVATE gbarecomp_armv4t gbarecomp_gba)
@@ -788,6 +809,24 @@ if(GBARECOMP_TOMLPP_DEPENDENCY)
 endif()
 target_link_libraries(gba_recompile PRIVATE
     gbarecomp_recompile_core gbarecomp_armv4t gbarecomp_gba)
+
+if(GBARECOMP_EMBEDDED)
+    target_sources(gbarecomp_runtime PRIVATE src/runtime/joyboot.cpp)
+    add_library(gbarecomp::embedded ALIAS gbarecomp_runtime)
+    include(cmake/GbaMultiboot.cmake)
+    if(GBARECOMP_MULTIBOOT_DIR)
+        if(NOT GBARECOMP_SDL2_OK OR NOT GBARECOMP_NATIVE_DRAW_JOBS)
+            message(FATAL_ERROR "Embedded multiboot windows require SDL2 and the native GPU renderer")
+        endif()
+        gbarecomp_add_multiboot(gbarecomp_client "${GBARECOMP_MULTIBOOT_DIR}")
+        add_library(gbarecomp_host SHARED src/runtime/gba_host.cpp)
+        target_link_gbarecomp_runtime_stack(gbarecomp_host gbarecomp_client)
+        target_include_directories(gbarecomp_host PUBLIC src/runtime)
+        target_compile_definitions(gbarecomp_host PRIVATE SDL_MAIN_HANDLED)
+        set_target_properties(gbarecomp_host PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON PREFIX "")
+    endif()
+    return()
+endif()
 
 # The decomp symbol importer is tools/symbol_import/import_decomp_symbols.py
 # (a standalone Python tool that reads readelf/link-map text and writes the
@@ -1706,11 +1745,6 @@ endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/hq2x.cmake")
 
-# Console adapters retain serialization, device ownership, policies and guest
-# scheduling; these providers own the repeated host mechanisms.
-target_link_libraries(gbarecomp_runtime PUBLIC recomp_mod_core recomp_persistence_core
-    gbarecomp_shared_audio_headers recomp_input_core retro_presentation recomp_diagnostics_core)
-target_link_libraries(gbarecomp_debug PUBLIC recomp_diagnostics_core recomp_persistence_core)
 target_link_libraries(diagnostic_replay_tests PRIVATE recomp_diagnostics_core)
 foreach(mod_test IN ITEMS codebreaker_memory_tests cartridge_mod_state_tests mod_rom_data_tests mod_runtime_tests mod_resource_ui_tests mod_diagnostics_ui_tests)
     if(TARGET ${mod_test})

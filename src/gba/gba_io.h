@@ -233,6 +233,8 @@ public:
     // handler re-kicks the transfer. (GBATEK § "SIO Normal Mode".)
     void tick_sio(uint32_t cycles);
     uint32_t cycles_until_next_sio_event() const;
+    // In-place GameCube transaction. False indicates no response.
+    bool joybus_transfer(uint8_t* bytes, unsigned out_size, unsigned in_size);
     void set_serial_device(GbaSerialDevice* device);
     GbaSerialDevice* serial_device() const { return serial_device_; }
 
@@ -255,6 +257,7 @@ public:
     void deserialize(gbarecomp::debug::SnapshotReader& r);
 
 private:
+    bool joybus_write(uint32_t off, uint8_t value);
     friend class SimulationStateCodec;
     GbaSerialDevice* serial_device_ = nullptr;
     GbaPpu*       ppu_   = nullptr;

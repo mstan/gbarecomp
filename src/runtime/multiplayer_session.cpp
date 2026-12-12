@@ -95,9 +95,21 @@ GbaInstance::GbaInstance(GbaMachineDescriptor value) : descriptor(std::move(valu
 }
 GbaMultiplayerSession::GbaMultiplayerSession(GbaSessionConfig config) : config_(std::move(config)) {
     std::string error;
-    if (!validate_multiplayer_mvp(config_, &error)) throw std::invalid_argument(error);
+    // A console hosts independent Joy Bus ports, never a cable hub.
+    // Keep the cable / wireless launcher validation unchanged.
+    const bool embedded = config_.links.empty();
+    if (embedded) {
+        if (!validate_session_config(config_, &error)) throw std::invalid_argument(error);
+        if (config_.machines.size() > kGbaMaxSessionPlayers ||
+            config_.input_machines.size() != config_.machines.size())
+            throw std::invalid_argument("expected one seat per handheld and at most four ports");
+        for (const auto& m : config_.machines)
+            if (m.boot != GbaBootSource::Multiboot)
+                throw std::invalid_argument("embedded handhelds require multiboot");
+    } else if (!validate_multiplayer_mvp(config_, &error)) throw std::invalid_argument(error);
     for (const auto& descriptor : config_.machines)
         machines_.push_back(std::make_unique<GbaInstance>(descriptor));
+    if (embedded) return;
     if (config_.links[0].medium==GbaLinkMedium::Wireless)
         wireless_=std::make_unique<gba::GbaWirelessDomain>(config_.links[0].machines.size());
     else cable_ = std::make_unique<gba::GbaLinkHub>(config_.links[0].machines.size());
@@ -109,10 +121,11 @@ GbaMultiplayerSession::GbaMultiplayerSession(GbaSessionConfig config) : config_(
 }
 GbaMultiplayerSession::~GbaMultiplayerSession() = default;
 gba::GbaLinkHub& GbaMultiplayerSession::cable() {
-    if (!cable_) throw std::logic_error("wireless session has no cable");
+    if (!cable_) throw std::logic_error("this session has no cable");
     return *cable_;
 }
 std::vector<std::uint8_t> GbaMultiplayerSession::link_state() const {
+    if (!wireless_ && !cable_) return {}; // Joy Bus registers are in each machine
     return wireless_ ? wireless_->save_state() : cable_->save_state();
 }
 GbaInstance& GbaMultiplayerSession::machine(GbaMachineId id) {
@@ -336,9 +349,11 @@ bool GbaMultiplayerSession::load_state(std::span<const std::uint8_t> bytes, std:
         }
         std::vector<std::uint8_t> link;
         a.vector(link,1024*1024);
-        if (a.remaining() || !(staged->wireless_ ? staged->wireless_->load_state(link,error) : staged->cable_->load_state(link,error)))
+        const bool embedded = config_.links.empty();
+        if (a.remaining() || (embedded ? !link.empty() :
+            !(staged->wireless_ ? staged->wireless_->load_state(link,error) : staged->cable_->load_state(link,error))))
             throw std::invalid_argument("invalid session link state");
-        for (std::size_t i = 0; i < staged->machines_.size(); ++i)
+        for (std::size_t i = 0; !embedded && i < staged->machines_.size(); ++i)
             if ((staged->wireless_ ? staged->wireless_->cycle(i) : staged->cable_->cycle(i)) != staged->cycle_)
                 throw std::invalid_argument("link and session clocks differ");
         machines_.swap(staged->machines_);
