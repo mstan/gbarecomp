@@ -88,7 +88,9 @@ bool JoyBoot::transfer(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsign
                 return false;
             }
             m.bus.write32(base + offset_, 0);
-            io.write32(transmit, m.bus.read32(base) * m.bus.read32(base + 4));
+            // The BIOS acknowledgement samples the final pair of words
+            // in the first 512 bytes, after the HLE decryption above.
+            io.write32(transmit, m.bus.read32(base + 0x1f8) * m.bus.read32(base + 0x1fc));
             m.bus.write32(base, 0xea000036);
             m.bus.write8(base + 0xc4, 1);
             phase_ = Phase::Receipt;
