@@ -10,6 +10,8 @@ struct GbaInstance;
 class JoyBoot {
 public:
     bool transfer(GbaInstance&, std::uint8_t* buffer, unsigned tx, unsigned rx);
+    unsigned phase() const { return static_cast<unsigned>(phase_); }
+    std::uint32_t received() const { return offset_; }
     bool running() const { return phase_ == Phase::Running; }
 private:
     enum class Phase { Waiting, Challenge, Length, Download, Receipt, Running };

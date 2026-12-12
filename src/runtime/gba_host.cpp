@@ -113,7 +113,8 @@ struct Port {
     std::unique_ptr<GbaMultiplayerSession> session;
     JoyBoot boot;
     Screen screen;
-    std::uint64_t start{};
+    std::uint64_t start{}, transfers{};
+    unsigned command{}, failures{};
     void advance(std::uint64_t now) {
         if (!boot.running()) return;
         if (now < start) throw std::logic_error("handheld clock reversed");
@@ -179,7 +180,10 @@ extern "C" int gba_host_transfer(GbaHost* host, unsigned port, std::uint64_t now
     auto& p=*host->ports[port];
     p.advance(now);
     const bool booting=!p.boot.running();
+    ++p.transfers;
+    p.command=buffer && tx ? buffer[0] : 0;
     const bool ok=p.boot.transfer(p.session->machine(port),buffer,tx,rx);
+    if (!ok) ++p.failures;
     if (booting && p.boot.running()) p.start=now;
     return ok ? 1 : 0;
 } catch(const std::exception& e) {
@@ -221,6 +225,14 @@ extern "C" int gba_host_update(GbaHost* host, std::uint64_t now, const std::uint
 } catch(const std::exception& e) {
     std::fprintf(stderr,"Handheld update failed: %s\n",e.what());
     return -1;
+}
+extern "C" bool gba_host_status(GbaHost* host, unsigned port, GbaHostStatus* out) {
+    if (!host || !out || port>=host->count) return false;
+    auto& p=*host->ports[port];
+    auto& m=p.session->machine(port);
+    *out={m.ppu.frame_count(),p.transfers,p.boot.phase(),p.boot.received(),m.execution.cpu.R[15],
+          unsigned(~m.bus.io().composed_keyinput() & 0x3ff),p.command,p.failures};
+    return true;
 }
 extern "C" void gba_host_destroy(GbaHost* host) {
     if (!host) return;
