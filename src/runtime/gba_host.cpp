@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "gba_host.h"
 #include "joyboot.h"
+#include "runtime_arm.h"
+#include "../gba/sha1.h"
+#include <vector>
 #include "multiplayer_session.h"
 #include "hd_gpu_renderer.h"
 #include <SDL.h>
@@ -136,6 +139,19 @@ struct GbaHost {
 };
 extern "C" GbaHost* gba_host_create(unsigned count, const char* identity, bool hidden, bool muted) try {
     if (!count || count>4 || !identity || !*identity) return nullptr;
+    const char* path=std::getenv("GCNLLR_HANDHELD_PROGRAM");
+    if (!path) throw std::runtime_error("Missing original multiboot input");
+    std::ifstream source(std::filesystem::u8path(path),std::ios::binary|std::ios::ate);
+    const std::streamoff length=source.tellg();
+    if (length<=0 || length>0x40000) throw std::runtime_error("Invalid multiboot input size");
+    std::vector<uint8_t> image(static_cast<size_t>(length));
+    source.seekg(0);
+    if (!source.read(reinterpret_cast<char*>(image.data()),length))
+        throw std::runtime_error("Incomplete multiboot input");
+    auto digest=gba::sha1(image.data(),image.size()).hex();
+    if (digest!=GBARECOMP_PROGRAM_SHA1 ||
+        !runtime_bind_multiboot_image(image.data(),uint32_t(image.size()),digest.c_str()))
+        throw std::runtime_error("Multiboot program does not match compiled code");
     auto host=std::make_unique<GbaHost>();
     host->count=count;
     if (!hidden) {

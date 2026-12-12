@@ -40,9 +40,14 @@
 #include "../gba/gba_matrix_memory.h"
 extern "C" const DispatchEntry kDispatchTable[];
 extern "C" const unsigned kDispatchTableLen;
-static const uint32_t* multiboot_opcodes = nullptr;
-extern "C" void runtime_register_multiboot_guards(const uint32_t* words, unsigned count) {
-    if (count == kDispatchTableLen) multiboot_opcodes = words;
+static std::vector<uint8_t> multiboot_image;
+extern "C" int runtime_bind_multiboot_image(const uint8_t* image, uint32_t size,
+                                             const char* verified_sha1) {
+    multiboot_image.clear();
+    if (!image || !size || size>0x40000 || !runtime_bind_native_ram_image(image,size,verified_sha1))
+        return 0;
+    multiboot_image.assign(image,image+size);
+    return 1;
 }
 namespace {
 const RuntimeNativeProgram* g_selected_native_program = nullptr;
@@ -1088,15 +1093,12 @@ void reset_native_ram_binding(const RuntimeNativeProgram& ram) {
 
 bool guarded_code_address(uint32_t pc, bool thumb) {
     const auto region=pc>>24;
-    if (region==2 && multiboot_opcodes && !g_selected_native_program) {
-        const auto* e=lookup_in(kDispatchTable,kDispatchTableLen,pc,thumb);
-        if (!e || !g_runtime_ram_code_view) return true;
+    if (region==2 && !multiboot_image.empty() && !g_selected_native_program) {
+        const uint32_t offset=pc-0x02000000u;
         const unsigned width=thumb ? 2u : 4u;
+        if (offset+width>multiboot_image.size() || !g_runtime_ram_code_view) return true;
         const auto* live=g_runtime_ram_code_view(pc,width);
-        if (!live) return true;
-        uint32_t opcode=0;
-        for (unsigned i=0; i<width; ++i) opcode |= uint32_t(live[i]) << (8*i);
-        return opcode != multiboot_opcodes[e-kDispatchTable];
+        return !live || std::memcmp(live,multiboot_image.data()+offset,width)!=0;
     }
     if (!g_native_ram_template_count) return false;
     if (region==2 || region==3) return true;
