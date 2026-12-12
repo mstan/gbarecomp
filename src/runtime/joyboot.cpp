@@ -18,6 +18,14 @@ bool JoyBoot::transfer(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsign
     if (!buffer || !tx) return false;
     io.write16(0x134, 0xc000);
     const auto command = buffer[0];
+    // In the BIOS receive loop the idle handheld writes zero to JOY_TRANS
+    // before clearing the application flags. This arms the transmit latch
+    // (status 08) for RESET. Only the subsequent status query sees 18.
+    if (phase_ == Phase::Waiting || command == 0xff) {
+        io.read32(receive);
+        io.write32(transmit, 0);
+        io.write16(status, 0);
+    }
     if (!io.joybus_transfer(buffer, tx, rx)) return false;
     // The console sees the hardware response before the firmware processes
     // the interrupt. Type queries never advance the download.
