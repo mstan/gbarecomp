@@ -1,4 +1,4 @@
-// gba_io.cpp — see gba_io.h.
+// gba_io.cpp â€” see gba_io.h.
 
 #include "../armv4t/runtime_stats.h"
 #include "gba_io.h"
@@ -110,7 +110,7 @@ void GbaIo::serialize(gbarecomp::debug::SnapshotWriter& w) const {
 }
 
 uint64_t GbaIo::cosim_hash() const {
-    // Guest-architectural IO only — EXCLUDES unmapped_count_ / dma_runs_ /
+    // Guest-architectural IO only â€” EXCLUDES unmapped_count_ / dma_runs_ /
     // dma_words_ (emulator bookkeeping; see the header). Mirrors serialize()'s
     // field set minus those counters.
     uint64_t h = 1469598103934665603ull;
@@ -167,8 +167,8 @@ GbaIo::GbaIo() {
     // so 0x03FF (low 10 bits set) means "nothing pressed".
     io_[0x130] = 0xFF;
     io_[0x131] = 0x03;
-    // SOUNDBIAS (0x088): default 0x0200 at power-on per GBATEK §
-    // "GBA Sound Channel A, B (DMA Sound) — SOUNDBIAS". The BIOS
+    // SOUNDBIAS (0x088): default 0x0200 at power-on per GBATEK Â§
+    // "GBA Sound Channel A, B (DMA Sound) â€” SOUNDBIAS". The BIOS
     // reads this value during init (it computes audio offsets from
     // it); leaving it as 0 made our run drift from real hardware at
     // BIOS instruction #743 (LDRH from 0x04000088).
@@ -222,7 +222,7 @@ bool& warned_limit_reported() {
 
 }  // namespace
 
-// GBATEK § "GBA DMA Transfers" timing: transferring `units` data units costs
+// GBATEK Â§ "GBA DMA Transfers" timing: transferring `units` data units costs
 // read 1N+(units-1)S + write 1N+(units-1)S bus cycles, plus a ~2-cycle startup.
 // N/S come from the source/dest region wait-states (GbaBus::access_cycles). The
 // region is taken from the start addresses (DMA blocks stay within one region in
@@ -257,10 +257,10 @@ static void observe_eeprom_request(armv4t::Bus* bus, int channel, uint32_t dad,
 
 // Run a DMA channel in immediate mode.
 //
-// GBATEK § "GBA DMA Transfers":
-//   DMAxSAD  — source address (27 bits for DMA0; 28 bits for 1..3)
-//   DMAxDAD  — dest address   (27 bits for 0/1/2; 28 bits for DMA3)
-//   DMAxCNT_L— word count (16 bits; 0 = 0x10000 for DMA3, 0x4000 for others)
+// GBATEK Â§ "GBA DMA Transfers":
+//   DMAxSAD  â€” source address (27 bits for DMA0; 28 bits for 1..3)
+//   DMAxDAD  â€” dest address   (27 bits for 0/1/2; 28 bits for DMA3)
+//   DMAxCNT_Lâ€” word count (16 bits; 0 = 0x10000 for DMA3, 0x4000 for others)
 //   DMAxCNT_H bits:
 //     5..6   dest control (0=inc, 1=dec, 2=fixed, 3=inc+reload)
 //     7..8   src control  (0=inc, 1=dec, 2=fixed)
@@ -359,7 +359,7 @@ void GbaIo::run_immediate_dma(int channel) {
     dma_steal_cycles_ += dma_transfer_cost(sad, dad, transfer_32, word_count);
 
     // Clear enable bit unless repeat is set (we don't model repeat
-    // yet — for immediate mode it should be 0 in real ROMs anyway).
+    // yet â€” for immediate mode it should be 0 in real ROMs anyway).
     if ((cnt_h & 0x0200u) == 0) {
         store_u16(&io_[base + 10], static_cast<uint16_t>(cnt_h & ~0x8000u));
     }
@@ -374,7 +374,7 @@ void GbaIo::run_immediate_dma(int channel) {
 // the rising enable edge (write16); here we actually transfer, once per trigger
 // (per VBlank-start for mode 1, per visible-line HBlank-start for mode 2). The
 // running SAD/DAD (dma_next_source_/dest_) carry across triggers, so an HBlank
-// channel walks a per-scanline source table — e.g. the WIN0H circle table that
+// channel walks a per-scanline source table â€” e.g. the WIN0H circle table that
 // draws a transition iris (MC-HP-003). Sound-FIFO mode 3 is handled separately
 // (run_sound_fifo_dma); DMA3 video-capture mode 3 is not modeled.
 void GbaIo::run_timed_dma(int start_mode) {
@@ -652,9 +652,9 @@ void GbaIo::warn_unhandled(uint32_t off, uint32_t value, bool is_write, uint8_t 
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Reads
-// ─────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // Joy Bus registers live in the existing per-machine IO snapshot.
 namespace {
@@ -678,36 +678,57 @@ bool GbaIo::joybus_write(uint32_t off, uint8_t v) {
 }
 
 bool GbaIo::joybus_transfer(uint8_t* bytes, unsigned out_size, unsigned in_size) {
-    if (!bytes || !out_size || serial_device_ || (io_[kRcnt+1] & 0xc0) != 0xc0)
+    return joybus_transfer(bytes, out_size, in_size, nullptr);
+}
+
+bool GbaIo::joybus_transfer(uint8_t* bytes, unsigned out_size, unsigned in_size, JoybusReject* reject) {
+    uint8_t finish = 0;
+    if (!joybus_request(bytes, out_size, in_size, &finish, reject)) return false;
+    joybus_finish(finish);
+    return true;
+}
+
+bool GbaIo::joybus_request(uint8_t* bytes, unsigned out_size, unsigned in_size, uint8_t* finish, JoybusReject* reject) {
+    const auto rejected = [reject](JoybusReject why) {
+        if (reject) *reject = why;
         return false;
+    };
+    if (reject) *reject = JoybusReject::None;
+    if (!bytes || !out_size) return rejected(JoybusReject::NoBuffer);
+    if (serial_device_) return rejected(JoybusReject::SerialDevice);
+    if ((io_[kRcnt+1] & 0xc0) != 0xc0) return rejected(JoybusReject::NotJoyMode);
     uint8_t event = 0;
     switch (bytes[0]) {
     case 0xff: // reset
     case 0x00: // status
-        if (out_size != 1 || in_size != 3) return false;
+        if (out_size != 1 || in_size != 3) return rejected(JoybusReject::Size);
         event = bytes[0] == 0xff ? 1 : 0;
         bytes[0] = 0;
         bytes[1] = 4;
         break;
     case 0x14: // GameCube reads the handheld's transmit latch
-        if (out_size != 1 || in_size != 5) return false;
+        if (out_size != 1 || in_size != 5) return rejected(JoybusReject::Size);
         std::memcpy(bytes, &io_[kJoyTransmit], 4);
         event = 4;
         break;
     case 0x15: // GameCube sends a word
-        if (out_size != 5 || in_size != 1) return false;
+        if (out_size != 5 || in_size != 1) return rejected(JoybusReject::Size);
         std::memcpy(&io_[kJoyReceive], bytes + 1, 4);
         io_[kJoyStatus] |= kReceivePending;
         event = 2;
         break;
     default:
-        return false;
+        return rejected(JoybusReject::UnknownCommand);
     }
     bytes[in_size-1] = io_[kJoyStatus];
+    *finish = event;
+    return true;
+}
+
+void GbaIo::joybus_finish(uint8_t event) {
     if (event == 4) io_[kJoyStatus] &= ~kSendPending;
     io_[kJoyControl] |= event;
     if (event && (io_[kJoyControl] & 0x40)) request_irq(IrqSerial);
-    return true;
 }
 
 uint8_t GbaIo::read8(uint32_t off) {
@@ -772,9 +793,9 @@ uint32_t GbaIo::read32(uint32_t off) {
     return lo | (hi << 16);
 }
 
-// ─────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Writes
-// ─────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 void GbaIo::write8(uint32_t off, uint8_t v) {
     if (serial_device_ && GbaSerialDevice::handles(off)) {
@@ -801,8 +822,8 @@ void GbaIo::write8(uint32_t off, uint8_t v) {
     }
     switch (off) {
         case IoReg::HALTCNT:
-            // 0x00 → HALT (CPU stops until next IRQ).
-            // 0x80 → STOP (deeper sleep; we treat the same for now).
+            // 0x00 â†’ HALT (CPU stops until next IRQ).
+            // 0x80 â†’ STOP (deeper sleep; we treat the same for now).
             halted_ = true;
             io_[off] = v;
             return;
@@ -820,7 +841,7 @@ void GbaIo::write8(uint32_t off, uint8_t v) {
         case IoReg::IF + 1: {  // 0x203: high byte of IF
             // Byte-write to IF: write-1-to-clear within that byte
             // only. The BIOS IRQ handler uses `STRB R1, [R3, #0x202]`
-            // to acknowledge — without this branch the IF bit never
+            // to acknowledge â€” without this branch the IF bit never
             // clears and the CPU re-enters the IRQ handler forever.
             io_[off] = static_cast<uint8_t>(io_[off] & ~v);
             return;
@@ -876,11 +897,11 @@ void GbaIo::write16_commit(uint32_t off, uint16_t v, bool record) {
         case IoReg::SIOCNT: {
             // SIO control. In Normal mode with the internal shift clock
             // (bit 0 = 1), writing the start/busy bit (bit 7) kicks a
-            // transfer; on completion the bit auto-clears and — if bit 14
-            // (IRQ enable) is set — the Serial IRQ fires. Games (e.g. the
+            // transfer; on completion the bit auto-clears and â€” if bit 14
+            // (IRQ enable) is set â€” the Serial IRQ fires. Games (e.g. the
             // Minish Cap) re-arm it from the handler to get a periodic IRQ.
             // External-clock (slave) transfers never complete without a
-            // partner, so we don't arm those. (GBATEK § "SIO Normal Mode".)
+            // partner, so we don't arm those. (GBATEK Â§ "SIO Normal Mode".)
             uint16_t old = load_u16(&io_[off]);
             store_u16(&io_[off], v);
             bool start_edge    = (old & 0x0080u) == 0 && (v & 0x0080u) != 0;
@@ -888,8 +909,8 @@ void GbaIo::write16_commit(uint32_t off, uint16_t v, bool record) {
             if (start_edge && internal_clk && !sio_transfer_active_) {
                 // Transfer duration: bit 1 = 2 MHz(1)/256 KHz(0) clock,
                 // bit 12 = 32-bit(1)/8-bit(0). Cycle table matches GBATEK /
-                // the cycle-accurate reference: {256K·8b, 2M·8b, 256K·32b,
-                // 2M·32b} = {512, 64, 2048, 256}.
+                // the cycle-accurate reference: {256KÂ·8b, 2MÂ·8b, 256KÂ·32b,
+                // 2MÂ·32b} = {512, 64, 2048, 256}.
                 static constexpr uint32_t kSioCycles[4] = {512u, 64u, 2048u,
                                                            256u};
                 uint32_t idx = ((v >> 1) & 1u) | ((v >> 11) & 2u);
@@ -926,7 +947,7 @@ void GbaIo::write16_commit(uint32_t off, uint16_t v, bool record) {
     // and start_mode=0 (immediate) triggers a DMA transfer.
     //
     // DMA channels live at IO offsets 0xBA (DMA0 CNT_H), 0xC6, 0xD2,
-    // 0xDE — each channel block is 12 bytes (SAD 4, DAD 4, CNT_L 2,
+    // 0xDE â€” each channel block is 12 bytes (SAD 4, DAD 4, CNT_L 2,
     // CNT_H 2), starting at 0xB0/0xBC/0xC8/0xD4.
     for (int ch = 0; ch < 4; ++ch) {
         uint32_t cnt_h_off = 0xB0u + ch * 12u + 10u;
@@ -974,11 +995,11 @@ void GbaIo::write32(uint32_t off, uint32_t v) {
     // per-register quirks (DISPSTAT mask, IF write-1-to-clear, etc.)
     // apply consistently. The synthetic halves pass record=false so the
     // 32-bit access is recorded as ONE size-4 entry (peer to the oracle), not
-    // two size-2 sub-writes — the split is purely our internal decomposition.
+    // two size-2 sub-writes â€” the split is purely our internal decomposition.
     // Suppression is per-call on purpose: a 32-bit write covering CNT_L+CNT_H
     // (e.g. the FFTA DMA-helper `str r0,[r2,#8]`) kicks a transfer from the
     // high half, and a global split flag used to swallow that transfer's
-    // destination writes — the MMIO-cap guest-DMA gap (fixed 2026-10-08).
+    // destination writes â€” the MMIO-cap guest-DMA gap (fixed 2026-10-08).
     write16_commit(off, static_cast<uint16_t>(v & 0xFFFF), /*record=*/false);
     write16_commit(off + 2, static_cast<uint16_t>((v >> 16) & 0xFFFF), /*record=*/false);
 }

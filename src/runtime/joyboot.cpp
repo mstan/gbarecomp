@@ -14,10 +14,29 @@ constexpr std::uint32_t challenge = (0x12345678u & ~0xe0u) | 0x80a0u;
 constexpr std::uint32_t capacity = 256 * 1024;
 }
 
+bool JoyBoot::request(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsigned rx, std::uint8_t* finish) {
+    *finish = 0;
+    if (running()) {
+        reject_ = Reject::None;
+        return m.bus.io().joybus_request(buffer, tx, rx, finish, &joybus_reject_) || reject(Reject::Joybus);
+    }
+    return transfer(m, buffer, tx, rx);
+}
+
+void JoyBoot::finish(GbaInstance& m, std::uint8_t code) {
+    if (running() && code) m.bus.io().joybus_finish(code);
+}
+
 bool JoyBoot::transfer(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsigned rx) {
     auto& io = m.bus.io();
-    if (running()) return io.joybus_transfer(buffer, tx, rx);
-    if (!buffer || !tx) return false;
+    reject_ = Reject::None;
+    joybus_reject_ = gba::JoybusReject::None;
+    if (running())
+        return io.joybus_transfer(buffer, tx, rx, &joybus_reject_) || reject(Reject::Joybus);
+    if (!buffer || !tx) {
+        joybus_reject_ = gba::JoybusReject::NoBuffer;
+        return reject(Reject::Joybus);
+    }
     io.write16(0x134, 0xc000);
     const auto command = buffer[0];
     // In the BIOS receive loop the idle handheld writes zero to JOY_TRANS
@@ -28,7 +47,7 @@ bool JoyBoot::transfer(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsign
         io.write32(transmit, 0);
         io.write16(status, 0);
     }
-    if (!io.joybus_transfer(buffer, tx, rx)) return false;
+    if (!io.joybus_transfer(buffer, tx, rx, &joybus_reject_)) return reject(Reject::Joybus);
     // The console sees the hardware response before the firmware processes
     // the interrupt. Type queries never advance the download.
     if (command == 0) return true;
@@ -63,20 +82,20 @@ bool JoyBoot::transfer(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsign
         phase_ = Phase::Running;
         return true;
     }
-    if (command != 0x15) return false;
+    if (command != 0x15) return reject(Reject::Command);
     auto word = io.read32(receive);
     if (phase_ == Phase::Length) {
         const auto key = word ^ ((word & 0x200) ? other : multiplier);
         const auto sum = key + (key >> 8) + (key >> 16) - (key >> 24);
-        if ((key & 0x80808080u) != 0x80808080u || (sum & 127)) return false;
+        if ((key & 0x80808080u) != 0x80808080u || (sum & 127)) return reject(Reject::LengthKey);
         const auto units = (key & 127) | ((key >> 1) & 0x3f80) | ((key >> 2) & 0x4000);
         size_ = (units + 63) * 8 + 12;
-        if (size_ > capacity) return false;
+        if (size_ > capacity) return reject(Reject::Capacity);
         io.write16(status, 0x20);
         phase_ = Phase::Download;
         return true;
     }
-    if (phase_ != Phase::Download || offset_ >= size_) return false;
+    if (phase_ != Phase::Download || offset_ >= size_) return reject(Reject::Download);
     io.write16(status, io.read16(status) ^ 0x10);
     if (offset_ >= header) {
         seed_ = multiplier * seed_ + 1;
@@ -85,7 +104,7 @@ bool JoyBoot::transfer(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsign
             io.write16(status, 0);
             if (static_cast<std::uint16_t>(word) != crc_) {
                 phase_ = Phase::Waiting;
-                return false;
+                return reject(Reject::Checksum);
             }
             m.bus.write32(base + offset_, 0);
             // The BIOS acknowledgement samples the final pair of words

@@ -37,6 +37,20 @@ struct GbaStageCounters {
 
 extern "C" GbaStageCounters g_gba_stage;
 
+// Why the most recent embedded-session dispatch suspended. Host-only, written
+// at the suspension sites and read by the session scheduler; it never changes
+// when or whether a dispatch yields.
+enum GbaSessionYield : uint8_t {
+    GBA_SESSION_YIELD_NONE = 0,     // dispatch returned without a recorded suspension
+    GBA_SESSION_YIELD_DEADLINE,     // slice reached its cycle deadline
+    GBA_SESSION_YIELD_UNSAFE,       // next/previous instruction not provably slice-safe (I/O etc.)
+    GBA_SESSION_YIELD_INSTRUCTION,  // reference single-instruction mode (no slice)
+    GBA_SESSION_YIELD_IRQ_ENTRY,    // IRQ taken; handler continues as its own dispatch
+    GBA_SESSION_YIELD_IRQ_RETURN,   // IRQ handler returned to the interrupted code
+    GBA_SESSION_YIELD_KINDS
+};
+extern "C" uint8_t g_gba_session_yield;
+
 inline uint64_t gba_stage_clock() {
 #if defined(GBARECOMP_STAGE_CLOCK_TSC)
     return __rdtsc();

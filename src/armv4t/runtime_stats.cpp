@@ -3,6 +3,7 @@
 #include <cstdio>
 
 extern "C" GbaStageCounters g_gba_stage{};
+extern "C" uint8_t g_gba_session_yield = GBA_SESSION_YIELD_NONE;
 
 namespace {
 struct ClockOrigin {

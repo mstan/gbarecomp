@@ -43,6 +43,7 @@ struct RuntimeArmContext {
     int (*ram_dispatch_filter)(std::uint32_t, int) = nullptr;
     // Trusted scheduler wiring, not guest state. Runs before a RAM callback can
     // inspect mutable memory, including calls nested inside generated code.
+    void (*before_swi)() = nullptr;
     void (*ram_dispatch_boundary)(std::uint32_t) = nullptr;
     RuntimeForceInterpHook force_interp = nullptr;
     void (*entry_hook)(std::uint32_t) = nullptr;

@@ -1,4 +1,4 @@
-// gba_io.h — GBA IO register dispatcher (0x04000000..0x040003FF).
+// gba_io.h â€” GBA IO register dispatcher (0x04000000..0x040003FF).
 //
 // Design:
 //   - 1 KB byte-backed storage so most registers behave like a flat
@@ -7,21 +7,21 @@
 //   - Special-cased registers (with read/write side effects) intercept
 //     the access first and then update / consult the backing array as
 //     needed:
-//       * VCOUNT — read-only; reflects PPU state.
-//       * DISPSTAT — read-only flag bits 0..2 (VBlank/HBlank/VCount)
+//       * VCOUNT â€” read-only; reflects PPU state.
+//       * DISPSTAT â€” read-only flag bits 0..2 (VBlank/HBlank/VCount)
 //         must be preserved through writes; bits 3..15 are writable.
-//       * IF — write-1-to-clear (writing 1 acknowledges the IRQ).
-//       * IME — single-bit master interrupt enable.
-//       * POSTFLG — boot flag; 0 on cold boot.
-//       * HALTCNT — write-only; values: 0x00 = HALT, 0x80 = STOP.
+//       * IF â€” write-1-to-clear (writing 1 acknowledges the IRQ).
+//       * IME â€” single-bit master interrupt enable.
+//       * POSTFLG â€” boot flag; 0 on cold boot.
+//       * HALTCNT â€” write-only; values: 0x00 = HALT, 0x80 = STOP.
 //   - Per PRINCIPLES.md "Unknown IO never silently returns a magic
 //     value": addresses outside the documented IO range, or to
 //     reserved bytes inside it, still emit `log_unmapped`.
 //
 // References:
-//   - GBATEK § "GBA I/O Map"
-//   - GBATEK § "GBA Display Status" (DISPSTAT), § "GBA Interrupt
-//     Control" (IE/IF/IME), § "GBA Halt / Stop / Sleep"
+//   - GBATEK Â§ "GBA I/O Map"
+//   - GBATEK Â§ "GBA Display Status" (DISPSTAT), Â§ "GBA Interrupt
+//     Control" (IE/IF/IME), Â§ "GBA Halt / Stop / Sleep"
 
 #pragma once
 
@@ -29,7 +29,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "bus.h"   // armv4t::Bus — used for DMA byte transfers
+#include "bus.h"   // armv4t::Bus â€” used for DMA byte transfers
 
 namespace gbarecomp::debug { class SnapshotWriter; class SnapshotReader; }
 
@@ -41,14 +41,14 @@ class GbaPpu;
 class GbaIrq;
 class GbaAudio;
 
-// ── Opt-in MMIO write-trace ring (Axis 4 — accuracy burndown) ──────────
+// â”€â”€ Opt-in MMIO write-trace ring (Axis 4 â€” accuracy burndown) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // A non-destructive ring recording committed IO-register writes {cycle, addr,
 // value, size, pc} when GBARECOMP_MMIO_CAP=1 or GBARECOMP_MMIO_DUMP=<path> is
 // set. The tap lives at the GbaIo::write8/16/32 commit path and is zero-effect
 // on write behavior.
 // cycle = g_runtime_cycles and pc = recomp g_cpu.R[15] (both meaningful in the
 // recompiled runtime; under the bios_smoke interpreter only addr/value/size are
-// meaningful — it drives its own CPUState and does not tick g_runtime_cycles).
+// meaningful â€” it drives its own CPUState and does not tick g_runtime_cycles).
 struct MmioCapEntry {
     unsigned long long cycle;
     uint32_t addr;
@@ -64,6 +64,12 @@ std::size_t gba_mmio_cap_query(uint64_t start, std::size_t count,
                                MmioCapEntry* out, uint64_t& out_first);
 
 // Documented IO register addresses (all relative to 0x04000000).
+// Why a GameCube Joy Bus transaction produced no response. Host-only
+// observability (never serialized); joybus_transfer's result is unchanged.
+enum class JoybusReject : uint8_t {
+    None = 0, NoBuffer, NotJoyMode, SerialDevice, Size, UnknownCommand,
+};
+
 namespace IoReg {
 constexpr uint32_t DISPCNT   = 0x000;  // u16
 constexpr uint32_t DISPSTAT  = 0x004;  // u16
@@ -129,8 +135,8 @@ public:
         return halted_ && (io_[IoReg::HALTCNT] & 0x80u) == 0 && (ie() & if_reg()) != 0;
     }
 
-    // IRQ controller surface. Bit positions per GBATEK § "GBA
-    // Interrupt Control" — VBlank=0, HBlank=1, VCount=2, Timer0..3 =
+    // IRQ controller surface. Bit positions per GBATEK Â§ "GBA
+    // Interrupt Control" â€” VBlank=0, HBlank=1, VCount=2, Timer0..3 =
     // 3..6, Serial=7, DMA0..3 = 8..11, Keypad=12, Cartridge=13.
     enum IrqBit : uint16_t {
         IrqVBlank = 1u << 0,
@@ -149,7 +155,7 @@ public:
         IrqCart   = 1u << 13,
     };
 
-    // Set the bit in IF — devices call this when their event fires.
+    // Set the bit in IF â€” devices call this when their event fires.
     // Whether the CPU actually takes the IRQ depends on IE / IME /
     // CPSR.I, checked separately.
     void request_irq(uint16_t bit);
@@ -173,7 +179,7 @@ public:
     // latched DMA addresses. DELIBERATELY EXCLUDES emulator bookkeeping counters
     // (unmapped_count_, dma_runs_, dma_words_) that legitimately differ between the
     // recomp and interp backends by access frequency without being a guest
-    // divergence — hashing them re-creates the poll-count false-positive the method
+    // divergence â€” hashing them re-creates the poll-count false-positive the method
     // exists to avoid. (serialize() keeps them; they are advisory save-state stats.)
     uint64_t cosim_hash() const;
 
@@ -201,7 +207,7 @@ public:
     // tick. Repeat (CNT_H bit9) keeps the channel armed (reloading DAD when
     // dest_ctrl==3); otherwise the enable bit is cleared. This delivers the
     // per-scanline WIN0H table that draws a transition's circular iris
-    // (MC-HP-003) — without it WIN0H gets one value and the iris is a rectangle.
+    // (MC-HP-003) â€” without it WIN0H gets one value and the iris is a rectangle.
     void run_timed_dma(int start_mode);
 
     // Host-side input update. The low 10 bits are GBA KEYINPUT
@@ -229,19 +235,28 @@ public:
     // Advance an in-flight SIO (Normal-mode, internal-clock) transfer by CPU
     // cycles. On completion the start/busy bit clears, the shift register
     // reads back open-bus (no partner), and the Serial IRQ fires if enabled
-    // (SIOCNT bit 14). Games use this as a periodic interrupt source — the
-    // handler re-kicks the transfer. (GBATEK § "SIO Normal Mode".)
+    // (SIOCNT bit 14). Games use this as a periodic interrupt source â€” the
+    // handler re-kicks the transfer. (GBATEK Â§ "SIO Normal Mode".)
     void tick_sio(uint32_t cycles);
     uint32_t cycles_until_next_sio_event() const;
     // In-place GameCube transaction. False indicates no response.
     bool joybus_transfer(uint8_t* bytes, unsigned out_size, unsigned in_size);
+    // Same transaction; also names the rejection when it returns false.
+    bool joybus_transfer(uint8_t* bytes, unsigned out_size, unsigned in_size, JoybusReject* reject);
+    // The same transaction at its two Joy Bus points (GBATEK "JOY Bus
+    // Communication"): joybus_request when the console's request has been
+    // received -- JOY_RECV/JOYSTAT.1 latch, JOY_TRANS and JOYSTAT sampled
+    // into the reply -- and joybus_finish(*finish) once the reply has been
+    // sent: JOYSTAT.3 clears and the JOYCNT flag and JOY interrupt follow.
+    bool joybus_request(uint8_t* bytes, unsigned out_size, unsigned in_size, uint8_t* finish, JoybusReject* reject);
+    void joybus_finish(uint8_t finish);
     void set_serial_device(GbaSerialDevice* device);
     GbaSerialDevice* serial_device() const { return serial_device_; }
 
     // DMA cycle-stealing: a DMA transfer steals bus cycles from the CPU. The
     // DMA loops accumulate their GBATEK transfer cost here; the runtime drains
     // it (charging the master clock + advancing devices) at a safe point. Read
-    // and reset in one call. (GBATEK § "GBA DMA Transfers" timing.)
+    // and reset in one call. (GBATEK Â§ "GBA DMA Transfers" timing.)
     uint32_t pending_dma_steal_cycles() const { return dma_steal_cycles_; }
     uint32_t take_dma_steal_cycles() {
         uint32_t c = dma_steal_cycles_;
@@ -251,7 +266,7 @@ public:
 
     // Save-state serialization. Captures the 1 KB IO page, halt flag,
     // and timer/DMA shadow state. Live wiring (ppu_/irq_/bus_/audio_)
-    // is NOT serialized — it stays connected across a restore. See
+    // is NOT serialized â€” it stays connected across a restore. See
     // debug/snapshot.h.
     void serialize(gbarecomp::debug::SnapshotWriter& w) const;
     void deserialize(gbarecomp::debug::SnapshotReader& r);
@@ -270,7 +285,7 @@ private:
     std::array<uint8_t, kIoSize> io_{};
 
     bool halted_ = false;
-    // Host-side KEYINPUT sources (not guest-visible state; never serialized —
+    // Host-side KEYINPUT sources (not guest-visible state; never serialized â€”
     // the composed register value in io_ is what savestates capture).
     uint16_t host_keyinput_ = 0x03FFu;
     uint16_t synth_keyinput_ = 0x03FFu;
@@ -301,8 +316,8 @@ private:
     void warn_unhandled(uint32_t off, uint32_t value, bool is_write, uint8_t width);
     void run_sound_fifo_dma(int channel);
     // write16 body with per-call MMIO-ring record control: write32's synthetic
-    // halves pass record=false (one size-4 entry), while REENTRANT writes —
-    // e.g. a DMA transfer kicked from the CNT_H half of a 32-bit CNT store —
+    // halves pass record=false (one size-4 entry), while REENTRANT writes â€”
+    // e.g. a DMA transfer kicked from the CNT_H half of a 32-bit CNT store â€”
     // keep recording. A global split flag used to swallow reentrant transfers
     // (the MMIO-cap guest-DMA gap, fixed 2026-10-08).
     void write16_commit(uint32_t off, uint16_t v, bool record);

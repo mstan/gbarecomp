@@ -1,3 +1,4 @@
+#include "../armv4t/runtime_stats.h"
 #include "bios_hle.h"
 #include "multiplayer_session.h"
 #include "gba_simulation_state.h"
@@ -85,6 +86,7 @@ private:
 }
 GbaInstance::GbaInstance(GbaMachineDescriptor value) : descriptor(std::move(value)) {
     execution.cpu.cpsr = 0xd3; // hardware reset: SVC, ARM, IRQ/FIQ masked
+    execution.before_swi=runtime_session_sync_device_access;
     execution.ram_dispatch_boundary=runtime_session_ram_dispatch_boundary;
     // Same BIOS services as the single-player runner (build selection).
     execution.bios_hook=gba::bios_hle_swi_hook(gba::bios_hle_build_default() ? gba::BiosHleMode::On : gba::BiosHleMode::Off);
@@ -120,6 +122,8 @@ GbaMultiplayerSession::GbaMultiplayerSession(GbaSessionConfig config) : config_(
     }
 }
 GbaMultiplayerSession::~GbaMultiplayerSession() = default;
+static_assert(GbaSessionCounters::kHalt == GBA_SESSION_YIELD_KINDS,
+    "session yield counters cover every suspension kind plus halt");
 gba::GbaLinkHub& GbaMultiplayerSession::cable() {
     if (!cable_) throw std::logic_error("this session has no cable");
     return *cable_;
@@ -160,6 +164,8 @@ void GbaMultiplayerSession::run_frame(std::span<const std::uint16_t> buttons) {
 }
 void GbaMultiplayerSession::run_until(std::uint64_t target) {
     if (target < cycle_) throw std::invalid_argument("session clock cannot run backwards");
+    ++counters_.run_until_calls;
+    counters_.cycles += target - cycle_;
     ExecutionScope scope;
     // One owner registration per run, checked only by a requesting service.
     // Ordinary CPU binding/dispatch keeps its existing hot path.
@@ -180,6 +186,13 @@ void GbaMultiplayerSession::run_until(std::uint64_t target) {
     const auto profile_start = profile ? ProfileClock::now() : ProfileClock::time_point{};
     std::chrono::nanoseconds cpu_time{0}, schedule_time{0}, device_time{0}, binding_time{0};
     std::uint64_t dispatches = 0, passes = 0;
+    // The host supplies Joy Bus edges as run_until targets. With a
+    // single, exclusively owned machine there is no cable peer that
+    // could start an earlier transfer during a generated block.
+    const bool solo = machines_.size()==1 && config_.links.empty() &&
+        owned_device_intervals_ && !machines_.front()->bus.has_write_observer() &&
+        !machines_.front()->bus.io().serial_device() &&
+        machines_.front()->bus.io().bus()==&machines_.front()->bus;
     unsigned zero_cycle_passes = 0;
     while (cycle_ < target) {
         const auto cpu_start = profile ? ProfileClock::now() : ProfileClock::time_point{};
@@ -191,7 +204,8 @@ void GbaMultiplayerSession::run_until(std::uint64_t target) {
             auto& io = instance.bus.io();
             if (instance.timing.cycles > cycle_) continue;
             if (io.halted()) {
-                if (!(io.ie() & io.if_reg())) continue;
+                if (!(io.ie() & io.if_reg())) { ++counters_.halted_skips; continue; }
+                ++counters_.halt_wakes;
                 io.clear_halt();
                 instance.timing.cycles = cycle_ + 4; // ARM7 HALT wake latency
                 continue;
@@ -210,7 +224,7 @@ void GbaMultiplayerSession::run_until(std::uint64_t target) {
                 // No newly started cable transfer can complete within this
                 // lookahead (normal 8-bit fast clock takes 64 cycles).
                 // Existing device events and the caller's boundary shorten it.
-                auto deadline=cycle_+std::min<std::uint64_t>(target-cycle_,63);
+                auto deadline=solo ? target : cycle_+std::min<std::uint64_t>(target-cycle_,63);
                 for (const auto& machine : machines_) {
                     const auto& device_io=machine->bus.io();
                     auto distance=std::min({machine->ppu.cycles_until_next_event(),
@@ -218,13 +232,16 @@ void GbaMultiplayerSession::run_until(std::uint64_t target) {
                         device_io.cycles_until_next_timer_event(),device_io.cycles_until_next_sio_event()});
                     deadline=std::min(deadline,cycle_+distance);
                 }
-                runtime_session_begin_slice(deadline);
+                runtime_session_begin_slice(deadline, solo ? &cycle_ : nullptr);
             } else runtime_session_begin_instruction();
             runtime_set_return_yield(native_slices_ && generated && return_yields_);
             if (profile) ++dispatches;
+            ++counters_.dispatches;
+            g_gba_session_yield = GBA_SESSION_YIELD_NONE;
             try { runtime_dispatch(g_cpu.R[15]); }
             catch (const RuntimeDispatchYield&) { /* all guest residue is explicit */ }
             catch (...) { capture(instance); throw; }
+            ++counters_.yields[io.halted() ? GbaSessionCounters::kHalt : g_gba_session_yield];
             bind_start = profile ? ProfileClock::now() : ProfileClock::time_point{};
             capture(instance);
             if (profile) binding_time += ProfileClock::now() - bind_start;
@@ -243,10 +260,12 @@ void GbaMultiplayerSession::run_until(std::uint64_t target) {
             next = std::min(next, cycle_ + event);
         }
         if (profile) schedule_time += ProfileClock::now() - schedule_start;
+        ++counters_.passes;
         if (next == cycle_) {
             // An IRQ entry/return consumed no emulated cycles; the next
             // iteration executes its continuation at this same timestamp.
             // No arbitrary host-time timeout changes guest behavior.
+            ++counters_.zero_cycle_passes;
             if (++zero_cycle_passes > 1024)
                 throw std::logic_error("GBA dispatch made no cycle progress");
             continue;

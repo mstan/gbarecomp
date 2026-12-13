@@ -131,6 +131,9 @@ static bool (*g_session_private_memory_owner_check)(const void*, const gba::GbaB
 static bool g_session_instruction_started = false;
 static bool g_session_slice = false, g_session_slice_stopped = false;
 static std::uint64_t g_session_slice_deadline = 0;
+// Valid only while an independent machine owns the execution scope.
+static std::uint64_t* g_solo_clock = nullptr;
+static std::uint64_t g_solo_instruction_start = 0;
 // Live IRQ-handler nesting depth (defined in armv4t/runtime_arm.cpp: ++ on IRQ
 // entry, -- after the handler unwinds). Used by the vblank-yield guard below to
 // avoid yielding while an IRQ handler is on the host stack.
@@ -797,7 +800,10 @@ static inline void drain_dma_steal(gba::GbaBus* bus, gba::GbaPpu* ppu) {
 // already accounts for these cycles (runtime_tick debited it as they accrued),
 // so it is left unchanged here.
 extern "C" void runtime_mmio_catch_up(void) {
-    if (g_session_execution) return; // owner has already advanced all devices
+    if (g_session_execution) {
+        if (g_solo_clock) gbarecomp::runtime_session_sync_device_access();
+        return;
+    }
     // A shadow/transactional re-run must not materialize the real machine's
     // pending time. The bus observer will reject or diagnose the MMIO access;
     // flushing here first would irreversibly advance PPU/audio/timers despite
@@ -956,7 +962,7 @@ static const bool g_idle_elision_on = [] {
             if (g_idle_skipped_cycles == 0) return;
             std::fprintf(stderr,
                 "[idle] elided %llu loop iterations (%llu cycles) over %llu "
-                "skip ops across %zu site(s)\n",
+                "skip ops (%zu tracked standalone sites)\n",
                 g_idle_skipped_iters, g_idle_skipped_cycles,
                 g_idle_confirmed_sites, g_idle_sites.size());
         });
@@ -1161,6 +1167,69 @@ extern "C" bool runtime_block_boundary(uint32_t pending_cycles) {
     g_runtime_slow_path |= persistent_slow_path();
     return false;
 }
+// An embedded client can poll several flags across generated functions.
+// Observe one lap starting anywhere in that loop, within one device interval.
+// Only admit Thumb literal loads, byte loads from work RAM, immediate compares
+// and conditional branches. No writes, calls, devices or instruction hooks.
+// Start over at every scheduler boundary, even if the PC hasn't changed.
+namespace {
+struct SessionPoll {
+    uint32_t regs[16], cpsr, prefetch;
+    unsigned long long start, epoch;
+    unsigned remaining;
+};
+SessionPoll session_poll{};
+
+static void observe_session_poll(const gba::GbaBus& bus) {
+    auto& p = session_poll;
+    const uint32_t pc = g_cpu.R[15];
+    if (!g_session_instruction_started) {
+        p.remaining = 0;
+        if (!g_idle_elision_on || !(g_cpu.cpsr & CPSR_T_BIT) || g_irq_nest_depth ||
+            g_runtime_shadow_tick || g_runtime_insn_trace || g_runtime_trace_enabled ||
+            g_runtime_break_pc || g_runtime_force_interp_hook || g_runtime_fn_entry_hook ||
+            g_runtime_bus_read_override || g_runtime_thumb_alu_imm_override ||
+            gbarecomp::g_sampling.load(std::memory_order_relaxed)) return;
+        std::copy_n(g_cpu.R, 16, p.regs);
+        p.cpsr = g_cpu.cpsr;
+        p.prefetch = g_runtime_waits.last_prefetched_pc;
+        p.start = g_runtime_cycles;
+        p.epoch = g_idle_disturb_epoch;
+        p.remaining = 17;
+    } else if (pc == p.regs[15]) {
+        p.remaining = 0;
+        const auto period = g_runtime_cycles - p.start;
+        if (!period || g_runtime_cycles >= g_session_slice_deadline ||
+            p.epoch != g_idle_disturb_epoch || p.cpsr != g_cpu.cpsr ||
+            p.prefetch != g_runtime_waits.last_prefetched_pc ||
+            !std::equal(p.regs, p.regs + 15, g_cpu.R)) return;
+
+        // The session will advance the devices once on return. Leave the
+        // instruction that reaches the event to the ordinary generated path.
+        const auto laps = (g_session_slice_deadline - g_runtime_cycles - 1) / period;
+        if (laps) {
+            g_runtime_cycles += laps * period;
+            g_idle_skipped_cycles += laps * period;
+            g_idle_skipped_iters += laps;
+            ++g_idle_confirmed_sites;
+        }
+        return;
+    }
+    uint32_t op;
+    if (!--p.remaining || !bus.native_ram_read<2>(pc, op)) {
+        p.remaining = 0;
+        return;
+    }
+    if ((op & 0xf800u) == 0x4800u || (op & 0xf800u) == 0x2800u ||
+        (op >= 0xd000u && op < 0xde00u)) return;
+    if ((op & 0xf800u) == 0x7800u) {
+        const auto region = (g_cpu.R[(op >> 3) & 7u] + ((op >> 6) & 31u)) >> 24;
+        if (region == 2 || region == 3) return;
+    }
+    p.remaining = 0;
+}
+} // namespace
+
 extern "C" bool runtime_should_yield(void) {
     // Host-stack budget guard: branch/dispatch chains that fail to unwind
     // (e.g. a busy-wait split across generated functions whose wake flag
@@ -1193,13 +1262,24 @@ extern "C" bool runtime_should_yield(void) {
     if (g_session_execution) {
         if (gbarecomp::runtime_dispatch_suspended()) return true;
         auto* bus = gbarecomp::g_active_bus;
-        const bool safe = g_session_slice && bus && gbarecomp::multiplayer_slice_safe(*bus,g_cpu);
+        // A lone Joy Bus client synchronizes on actual device accesses.
+        // Do not decode every guest opcode again to predict those accesses.
+        const bool safe = g_session_slice && bus &&
+            (g_solo_clock || gbarecomp::multiplayer_slice_safe(*bus,g_cpu));
         if (g_session_instruction_started && (!g_session_slice || g_session_slice_stopped ||
-            !safe || g_runtime_cycles >= g_session_slice_deadline))
+            !safe || g_runtime_cycles >= g_session_slice_deadline)) {
+            g_gba_session_yield = !g_session_slice ? GBA_SESSION_YIELD_INSTRUCTION :
+                (g_session_slice_stopped || !safe) ? GBA_SESSION_YIELD_UNSAFE : GBA_SESSION_YIELD_DEADLINE;
             return gbarecomp::runtime_suspend_dispatch();
+        }
         if (bus && bus->io().irq_pending() && !(g_cpu.cpsr & CPSR_I_BIT)) {
             runtime_irq(g_cpu.R[15]);
             if (gbarecomp::runtime_dispatch_suspended()) return true;
+        }
+        if (g_solo_clock) {
+            if (!g_session_instruction_started || session_poll.remaining)
+                observe_session_poll(*bus);
+            g_solo_instruction_start = g_runtime_cycles;
         }
         g_session_instruction_started = true;
         if (!safe) g_session_slice_stopped = true;
@@ -1408,16 +1488,31 @@ void runtime_restore_timing_context(const RuntimeTimingContext& in) {
 void runtime_session_execution(bool enabled) {
     g_runtime_native_region_context=enabled?0u:1u;
     g_session_execution = enabled;
+    g_solo_clock = nullptr;
     g_session_instruction_started = false;
     g_session_slice = false;
     g_session_private_memory_owner = nullptr;
     g_session_private_memory_deadline = 0;
     g_session_private_memory_owner_check = nullptr;
 }
+// No device edge can precede the slice horizon. Consume just the prefix
+// before the MMIO or BIOS operation. The scheduler then owns the suffix
+// including any DMA debt, new IRQ, HALT or timer configuration.
+void runtime_session_sync_device_access() {
+    if (!g_solo_clock || g_in_device_tick || g_session_slice_stopped) return;
+    g_session_slice_stopped=true;
+    if (!g_session_instruction_started || g_solo_instruction_start <= *g_solo_clock) return;
+    const auto delta=static_cast<std::uint32_t>(g_solo_instruction_start - *g_solo_clock);
+    tick_devices(g_active_bus,g_active_ppu,delta);
+    g_active_bus->rtc().advance_emulated_clock(delta);
+    *g_solo_clock=g_solo_instruction_start;
+}
 void runtime_session_begin_instruction() {
+    g_solo_clock = nullptr;
     g_session_instruction_started = false; g_session_slice = false;
 }
-void runtime_session_begin_slice(std::uint64_t deadline) {
+void runtime_session_begin_slice(std::uint64_t deadline,std::uint64_t* solo_clock) {
+    g_solo_clock = solo_clock;
     g_session_instruction_started = false; g_session_slice = true;
     g_session_slice_stopped = false; g_session_slice_deadline = deadline;
 }
@@ -1433,6 +1528,7 @@ void runtime_session_ram_dispatch_boundary(std::uint32_t pc) {
     // A callback is trusted native coverage, but not decoded by the batching
     // classifier. Its generated body runs through the reference safe points.
     g_session_slice=false;
+    g_solo_clock=nullptr;
 }
 void runtime_session_private_memory_owner(const void* owner, std::uint64_t deadline,
     bool (*check)(const void*, const gba::GbaBus&)) {

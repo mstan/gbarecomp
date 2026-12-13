@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <cstdint>
+#include "gba_io.h"
 
 namespace gbarecomp {
 struct GbaInstance;
@@ -10,13 +11,27 @@ struct GbaInstance;
 class JoyBoot {
 public:
     bool transfer(GbaInstance&, std::uint8_t* buffer, unsigned tx, unsigned rx);
+    // A running program sees a transfer at its two Joy Bus points; *finish
+    // carries the end-of-transfer flags to finish(). Download transfers are
+    // answered whole at the request (finish code 0).
+    bool request(GbaInstance&, std::uint8_t* buffer, unsigned tx, unsigned rx, std::uint8_t* finish);
+    void finish(GbaInstance&, std::uint8_t code);
     unsigned phase() const { return static_cast<unsigned>(phase_); }
     std::uint32_t received() const { return offset_; }
     bool running() const { return phase_ == Phase::Running; }
+    // Why the most recent transfer() returned false (host-only observation).
+    enum class Reject : std::uint8_t {
+        None = 0, Joybus, Command, LengthKey, Capacity, Download, Checksum,
+    };
+    Reject last_reject() const { return reject_; }
+    gba::JoybusReject last_joybus_reject() const { return joybus_reject_; }
 private:
     enum class Phase { Waiting, Challenge, Length, Download, Receipt, Running };
     Phase phase_ = Phase::Waiting;
     std::uint32_t seed_ = 0, size_ = 0, offset_ = 0;
     std::uint16_t crc_ = 0;
+    Reject reject_ = Reject::None;
+    gba::JoybusReject joybus_reject_ = gba::JoybusReject::None;
+    bool reject(Reject why) { reject_ = why; return false; }
 };
 }

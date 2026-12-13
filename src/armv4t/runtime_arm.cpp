@@ -1475,16 +1475,27 @@ extern "C" unsigned long long g_runtime_call_return_evictions = 0;
 extern "C" void runtime_call_push_return(uint32_t return_pc) {
     uint32_t pc = return_pc & ~1u;
     if (g_call_return_depth >= kCallReturnStackSize &&
-        g_call_return_hostless > g_call_return_floor) {
-        // Evict the older half of the host-less run above the IRQ floor. No
-        // IRQ continuation stores an index above the current floor, so only
-        // depth and the host-less mark move.
-        const uint32_t lo = g_call_return_floor;
+        g_call_return_hostless > (g_resumable_context ? 0u : g_call_return_floor)) {
+        // A resumable IRQ can enter with the stack full of suspended
+        // hints. Its boundaries live in the context and can move with
+        // the retained suffix. Synchronous IRQs save their boundaries
+        // on the host stack, so never compact below those.
+        const uint32_t lo = g_resumable_context ? 0u : g_call_return_floor;
         const uint32_t n = (g_call_return_hostless - lo + 1u) / 2u;
         std::memmove(&g_call_return_stack[lo], &g_call_return_stack[lo + n],
                      (g_call_return_depth - lo - n) * sizeof(uint32_t));
         g_call_return_depth -= n;
         g_call_return_hostless -= n;
+        if (g_resumable_context && g_call_return_floor) {
+            const auto rebase = [n](uint32_t index) { return index > n ? index - n : 0u; };
+            g_call_return_floor = rebase(g_call_return_floor);
+            for (auto& irq : g_resumable_context->interrupts) {
+                irq.return_floor = rebase(irq.return_floor);
+                irq.return_depth = rebase(irq.return_depth);
+            }
+            if (runtime_trace_enabled())
+                runtime_trace_event(RUNTIME_TRACE_CALL, pc, n, g_call_return_floor, 7u);
+        }
         ++g_runtime_call_return_evictions;
         if ((g_runtime_call_return_evictions & (g_runtime_call_return_evictions - 1u)) == 0)
             std::fprintf(stderr,
@@ -1799,6 +1810,7 @@ extern "C" void runtime_exception_return(uint32_t new_pc) {
             --g_irq_nest_depth;
             // Generated exception-return instructions tail-return immediately.
             // Keep the restored mainline PC while their native callers unwind.
+            g_gba_session_yield = GBA_SESSION_YIELD_IRQ_RETURN;
             gbarecomp::runtime_suspend_dispatch();
             return;
         }
@@ -1865,6 +1877,8 @@ namespace {
 // SWI exception entry up to (not including) the BIOS vector dispatch. Returns
 // false when the opt-in HLE hook serviced the call and the guest resumes at LR.
 bool swi_enter(uint32_t swi_imm) {
+    if (g_resumable_context && g_resumable_context->before_swi)
+        g_resumable_context->before_swi();
     uint32_t return_address = g_cpu.R[15];
     uint32_t saved_cpsr     = g_cpu.cpsr;
     if (runtime_trace_enabled())
@@ -2087,6 +2101,7 @@ extern "C" void runtime_irq(uint32_t return_address) {
         g_resumable_context->interrupts.push_back(frame);
         // The outer dispatcher resumes the recompiled BIOS vector. The
         // continuation, including nesting/floor state, now belongs to the GBA.
+        g_gba_session_yield = GBA_SESSION_YIELD_IRQ_ENTRY;
         gbarecomp::runtime_suspend_dispatch();
         return;
     }

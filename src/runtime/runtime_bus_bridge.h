@@ -59,7 +59,8 @@ void runtime_restore_timing_values(const RuntimeTimingContext&);
 // for every machine on one timeline. No machine's hardware runs ahead.
 void runtime_session_execution(bool enabled);
 void runtime_session_begin_instruction();
-void runtime_session_begin_slice(std::uint64_t deadline);
+void runtime_session_begin_slice(std::uint64_t deadline, std::uint64_t* solo_clock = nullptr);
+void runtime_session_sync_device_access();
 void runtime_session_ram_dispatch_boundary(std::uint32_t pc);
 // Reviewed IRQ services may publish private RAM as one native operation. The
 // caller first rendezvous through runtime_session_ram_dispatch_boundary(),

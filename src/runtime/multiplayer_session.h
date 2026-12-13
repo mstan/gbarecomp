@@ -27,6 +27,17 @@ private:
     gba::GbaSerialDevice* session_endpoint_ = nullptr;
 };
 
+// Host-only scheduler observation, never serialized and never consulted by
+// scheduling. yields[] is indexed by GbaSessionYield (runtime_stats.h); the
+// last slot counts dispatches that left their machine halted.
+struct GbaSessionCounters {
+    static constexpr unsigned kYieldKinds = 7;
+    static constexpr unsigned kHalt = kYieldKinds - 1;
+    std::uint64_t run_until_calls = 0, passes = 0, dispatches = 0, cycles = 0;
+    std::uint64_t halted_skips = 0, halt_wakes = 0, zero_cycle_passes = 0;
+    std::uint64_t yields[kYieldKinds]{};
+};
+
 // Host-owned ranges in one exact save_state() result. These are not wire or
 // simulation state: the serialized format and all digest domains stay intact.
 struct GbaSessionStateLayout {
@@ -72,6 +83,7 @@ public:
     std::uint64_t cycle() const { return cycle_; }
     std::size_t machine_count() const { return machines_.size(); }
     gba::GbaLinkHub& cable();
+    const GbaSessionCounters& counters() const { return counters_; }
 private:
     void bind(GbaInstance&);
     void capture(GbaInstance&);
@@ -84,5 +96,6 @@ private:
     bool native_slices_ = false;
     bool return_yields_ = true;
     bool owned_device_intervals_ = true;
+    GbaSessionCounters counters_;
 };
 } // namespace gbarecomp

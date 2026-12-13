@@ -35,6 +35,11 @@ void insert_pixel(inout Pixel top,inout Pixel second,Pixel candidate) {
     if(candidate.key<top.key){second=top;top=candidate;}
     else if(candidate.key<second.key)second=candidate;
 }
+// Map an output subpixel to the midpoint between adjacent coordinates.
+// The endpoint frames have zero displacement and use the native grid.
+int midpoint(int delta,int subpixel) {
+    return (delta >> 1) + ((delta & 1)!=0 && 2*subpixel>=scale ? 1 : 0);
+}
 bool object_pixel(int index,int x,int y,int dispcnt,bool stencil,out uint color,out int mode,out int key) {
     int base=96+index*8;
     int a0=half_at(base),a1=half_at(base+2),a2=half_at(base+4);
@@ -58,6 +63,10 @@ bool object_pixel(int index,int x,int y,int dispcnt,bool stencil,out uint color,
         if((flags&1)!=0) {
             if((flags&2)==0)return false;
             sx=placement.x;sy=placement.y;object_scale=placement.z;
+        }
+        if((flags&16)!=0) {
+            x+=midpoint(16-((flags>>5)&31),sub_x);
+            y+=midpoint(16-((flags>>10)&31),sub_y);
         }
         if((native_y<0 || native_y>=160) && (flags&4)==0)return false;
         if((row_flags&8)!=0 && (x<0 || x>=240))return false;
@@ -123,8 +132,23 @@ bool background(int layer,int x,int y,int dispcnt,out uint color,out int key) {
     }
     if(mode==0 || (mode==1 && layer<2)) {
         int size=(cnt>>14)&3,width=(size&1)!=0?512:256,height=(size&2)!=0?512:256;
-        int tx=(x+(half_at(16+layer*4)&511))&(width-1);
-        int ty=(y+(half_at(18+layer*4)&511))&(height-1);
+        int scroll=half_at(16+layer*4)&511;
+        int expanded=meta(128).w;
+        bool world=(expanded&(1<<layer))!=0;
+        if (world) {
+            ivec4 camera=meta(134);
+            x-=camera.x;
+            if (x<camera.y || x>=camera.z) {
+                // At extreme aspects a complete map can be narrower than
+                // the window. Continue only its outer terrain band, never
+                // wrap to the opposite wall or repeat any objects.
+                if (camera.z-camera.y<512) return false;
+                // Repeat only the edge tile. Its neighbor may be a wall.
+                x=x<camera.y ? camera.y+((x-camera.y)&7) : camera.z-8+((x-camera.z)&7);
+            }
+        } else if (expanded!=0 && (x<0 || x>=240)) return false;
+        int tx=(x+scroll+midpoint(meta(135)[layer],sub_x))&(width-1);
+        int ty=(y+(half_at(18+layer*4)&511)+midpoint(meta(136)[layer],sub_y))&(height-1);
         int cx=tx/8,cy=ty/8;
         int offset=screen+((cx/32)+(cy/32)*(width/256))*2048+((cy&31)*32+(cx&31))*2;
         if(offset+1>=98304)return false;
@@ -246,7 +270,8 @@ void main() {
     if((black_nonuniform && horizontal_margin) || ((dispcnt&3840)!=0 &&
         (((row_flags&32)!=0 && horizontal_margin) || ((row_flags&64)!=0 && hx<0) || ((row_flags&128)!=0 && hx>=240)))){output_color(0u);return;}
     ivec4 w=policy(4,physical_x);
-    int control=raw_window(w.x,native_y,w.y,dispcnt);
+    int shift=config.w!=0 ? meta(134).x : 0;
+    int control=raw_window(w.x-shift,native_y,w.y-shift,dispcnt);
     if((row_flags&1)==0 && (row_flags&2)!=0 && (row_flags&4)==0 && horizontal_margin)control=window_controls_uniform?uniform_control:0;
     int bldcnt=half_at(80),alpha=half_at(82),effect=(bldcnt>>6)&3;
     Pixel top=Pixel(palette(0),1879048192,5,(control&32)!=0 && (bldcnt&32)!=0,(bldcnt&8192)!=0,true),second=empty_pixel();
@@ -276,7 +301,7 @@ void main() {
         ivec4 placement=meta(index);bool bypass=(row_flags&1)==0 && (row_flags&4)!=0 && margin && (placement.w&4)!=0;
         if((control&16)==0 && !bypass)continue;
         uint color;int mode,key;
-        if(object_pixel(index,hx,native_y,dispcnt,false,color,mode,key) && mode!=2)
+        if(object_pixel(index,hx-shift,native_y,dispcnt,false,color,mode,key) && mode!=2)
             insert_pixel(top,second,Pixel(color,key,4,mode==1 || ((control&32)!=0 && (bldcnt&16)!=0),(bldcnt&4096)!=0,true));
     }
     ivec4 authored_primitive=policy(5,physical_x);
