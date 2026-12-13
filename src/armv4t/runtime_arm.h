@@ -277,6 +277,9 @@ void runtime_register_native_ram_templates(
 // words, and binds their immutable pointers. Unbound templates remain guarded
 // and miss to the counted per-function fallback; failure never grants trust.
 // Native program selection/reset releases the prior spans and bindings.
+// Embedded, verified multiboot image. Also guards fixed EWRAM entries.
+int runtime_bind_multiboot_image(const uint8_t* image, uint32_t size,
+                                  const char* verified_sha1);
 int runtime_bind_native_ram_image(const uint8_t* image, uint32_t size,
                                   const char* verified_sha1);
 extern GBARECOMP_TAIL_ARG_TLS uint32_t g_runtime_native_ram_base;

@@ -656,7 +656,62 @@ void GbaIo::warn_unhandled(uint32_t off, uint32_t value, bool is_write, uint8_t 
 // Reads
 // ─────────────────────────────────────────────────────────────────────
 
+// Joy Bus registers live in the existing per-machine IO snapshot.
+namespace {
+constexpr unsigned kRcnt = 0x134, kJoyControl = 0x140, kJoyReceive = 0x150,
+                   kJoyTransmit = 0x154, kJoyStatus = 0x158;
+constexpr uint8_t kSendPending = 8, kReceivePending = 2;
+}
+
+bool GbaIo::joybus_write(uint32_t off, uint8_t v) {
+    if (off == kJoyControl) {
+        io_[off] = (io_[off] & 7u & ~v) | (v & 0x40u);
+        return true;
+    }
+    if (off == kJoyStatus) {
+        io_[off] = (io_[off] & (kSendPending | kReceivePending)) | (v & 0x30u);
+        return true;
+    }
+    if (off == kJoyControl + 1 || off == kJoyStatus + 1) return true;
+    if (off - kJoyTransmit < 4u) io_[kJoyStatus] |= kSendPending;
+    return false;
+}
+
+bool GbaIo::joybus_transfer(uint8_t* bytes, unsigned out_size, unsigned in_size) {
+    if (!bytes || !out_size || serial_device_ || (io_[kRcnt+1] & 0xc0) != 0xc0)
+        return false;
+    uint8_t event = 0;
+    switch (bytes[0]) {
+    case 0xff: // reset
+    case 0x00: // status
+        if (out_size != 1 || in_size != 3) return false;
+        event = bytes[0] == 0xff ? 1 : 0;
+        bytes[0] = 0;
+        bytes[1] = 4;
+        break;
+    case 0x14: // GameCube reads the handheld's transmit latch
+        if (out_size != 1 || in_size != 5) return false;
+        std::memcpy(bytes, &io_[kJoyTransmit], 4);
+        event = 4;
+        break;
+    case 0x15: // GameCube sends a word
+        if (out_size != 5 || in_size != 1) return false;
+        std::memcpy(&io_[kJoyReceive], bytes + 1, 4);
+        io_[kJoyStatus] |= kReceivePending;
+        event = 2;
+        break;
+    default:
+        return false;
+    }
+    bytes[in_size-1] = io_[kJoyStatus];
+    if (event == 4) io_[kJoyStatus] &= ~kSendPending;
+    io_[kJoyControl] |= event;
+    if (event && (io_[kJoyControl] & 0x40)) request_irq(IrqSerial);
+    return true;
+}
+
 uint8_t GbaIo::read8(uint32_t off) {
+    if (off - kJoyReceive < 4u) io_[kJoyStatus] &= ~kReceivePending;
     if (serial_device_ && GbaSerialDevice::handles(off))
         return static_cast<uint8_t>(serial_device_->read16(off & ~1u) >> ((off & 1u) * 8));
     if (off >= kIoSize) { warn_unhandled(off, 0, false, 1); return 0; }
@@ -685,6 +740,7 @@ uint8_t GbaIo::read8(uint32_t off) {
 }
 
 uint16_t GbaIo::read16(uint32_t off) {
+    if (off - kJoyReceive < 4u) io_[kJoyStatus] &= ~kReceivePending;
     if (serial_device_ && GbaSerialDevice::handles(off)) return serial_device_->read16(off);
     if (off + 1 >= kIoSize) { warn_unhandled(off, 0, false, 2); return 0; }
     if (off == IoReg::VCOUNT) {
@@ -736,6 +792,7 @@ void GbaIo::write8(uint32_t off, uint8_t v) {
     }
     if (off >= kIoSize) { warn_unhandled(off, v, true, 1); return; }
     mmio_cap_record(0x04000000u + off, v, 1);
+    if (joybus_write(off, static_cast<uint8_t>(v))) return;
     // Audio registers (0x060..0x0AF) go to the audio subsystem on
     // top of the backing-array store, so the channel state machines
     // see triggers / envelope reloads / length resets.
@@ -786,6 +843,7 @@ void GbaIo::write16_commit(uint32_t off, uint16_t v, bool record) {
     if (serial_device_ && GbaSerialDevice::handles(off)) { serial_device_->write16(off, v); return; }
     if (off + 1 >= kIoSize) { warn_unhandled(off, v, true, 2); return; }
     if (record) mmio_cap_record(0x04000000u + off, v, 2);
+    if (joybus_write(off, static_cast<uint8_t>(v))) return;
     if (audio_ && off >= 0x060 && off <= 0x0AF) {
         audio_->write_io16(off, v);
     }
