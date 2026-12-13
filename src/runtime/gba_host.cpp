@@ -6,6 +6,12 @@
 #include <vector>
 #include "multiplayer_session.h"
 #include "hd_gpu_renderer.h"
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <SDL.h>
 #include <algorithm>
 #include <array>
@@ -28,6 +34,9 @@ struct Screen {
     std::uint64_t last_frame{};
     SDL_AudioStream* stream{};
     unsigned rate{};
+    unsigned presents{};
+    unsigned player{};
+    std::filesystem::path capture;
     ~Screen() {
         if (stream) SDL_FreeAudioStream(stream);
         gpu.reset();
@@ -67,7 +76,10 @@ struct Screen {
         check(SDL_GetDisplayUsableBounds(0, &bounds)==0);
         const int width = std::min(480, std::max(160, bounds.w/int(count)-24));
         const int height = width*2/3;
-        const auto name = "Game Boy Advance - Player " + std::to_string(port+1);
+        player = port + 1;
+        if (const char* dir = std::getenv("GBARECOMP_HANDHELD_CAPTURE_DIR"); dir && *dir)
+            capture = std::filesystem::u8path(dir);
+        const auto name = "Game Boy Advance - Player " + std::to_string(player);
         window = SDL_CreateWindow(name.c_str(), bounds.x + 12 + port*(width+24),
             bounds.y+bounds.h-height-24, width, height,
             SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
@@ -89,6 +101,21 @@ struct Screen {
         auto* texture = gpu.native_display(nullptr);
         check(texture && SDL_RenderClear(renderer)==0 &&
               SDL_RenderCopy(renderer,texture,nullptr,nullptr)==0);
+        // Optional, bounded evidence from the actual window backbuffer.
+        ++presents;
+        if (!capture.empty() && (presents == 240 || presents == 900)) {
+            int w=0,h=0;
+            if (SDL_GetRendererOutputSize(renderer,&w,&h)==0 && w>0 && w<=8192 && h>0 && h<=8192) {
+                std::vector<uint8_t> rgb(size_t(w)*h*3);
+                if (!SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_RGB24,rgb.data(),w*3)) {
+                    std::ofstream out(capture/("gba-"+std::to_string(player)+"-"+std::to_string(presents)+".ppm"),std::ios::binary);
+                    out<<"P6\n"<<w<<" "<<h<<"\n255\n";
+                    out.write(reinterpret_cast<const char*>(rgb.data()),rgb.size());
+                }
+            }
+            std::fprintf(stderr,"[handheld] player=%u id=%u flags=%x size=%dx%d presents=%u\n",
+                         player,SDL_GetWindowID(window),SDL_GetWindowFlags(window),w,h,presents);
+        }
         SDL_RenderPresent(renderer);
         last_frame = ppu.native_draw_frames();
     }
@@ -129,12 +156,18 @@ struct GbaHost {
     unsigned count{};
     SDL_AudioDeviceID audio{};
     bool video{};
+#ifdef _WIN32
+    bool registered{};
+#endif
     std::filesystem::path layout;
     std::array<std::unique_ptr<Port>,4> ports;
     ~GbaHost() {
         if (audio) SDL_CloseAudioDevice(audio);
         for (auto& p : ports) p.reset();
         if (video) SDL_QuitSubSystem(SDL_INIT_VIDEO|SDL_INIT_AUDIO);
+#ifdef _WIN32
+        if (registered) SDL_UnregisterApp();
+#endif
     }
 };
 extern "C" GbaHost* gba_host_create(unsigned count, const char* identity, bool hidden, bool muted) try {
@@ -156,6 +189,12 @@ extern "C" GbaHost* gba_host_create(unsigned count, const char* identity, bool h
     host->count=count;
     if (!hidden) {
         SDL_SetMainReady();
+#ifdef _WIN32
+        // The embedding process can already have an SDL3 window class.
+        // Keep SDL2's window procedure and OpenGL device contexts separate.
+        check(SDL_RegisterApp("GBArecomp_Handheld",CS_BYTEALIGNCLIENT|CS_OWNDC,nullptr)==0);
+        host->registered=true;
+#endif
         SDL_SetHint(SDL_HINT_RENDER_DRIVER,"opengl");
         check(SDL_InitSubSystem(SDL_INIT_VIDEO|SDL_INIT_AUDIO)==0);
         host->video=true;
