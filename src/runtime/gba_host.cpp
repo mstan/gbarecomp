@@ -181,6 +181,9 @@ extern "C" GbaHost* gba_host_create(unsigned count, const char* identity, bool h
         auto& p=host->ports[i];
         p=std::make_unique<Port>();
         p->session=std::make_unique<GbaMultiplayerSession>(std::move(config));
+        // Match the multiplayer runner. The Joy Bus timestamp passed to
+        // run_until remains a hard stop even within a native slice.
+        p->session->set_native_slices(true);
         // Hidden sessions still produce native frames. Only the window
         // and audio output are optional.
         p->session->machine(i).ppu.set_native_draw_enabled(true);
