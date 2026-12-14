@@ -1483,6 +1483,12 @@ int main(int argc, char** argv) {
         finder.set_aot_scan_range(
             cfg.program.aot_scan_start, cfg.program.aot_scan_end);
         finder.set_static_resume_all(cfg.program.static_resume_all);
+    } else if (effective_rom_base == 0x02000000u && rom.size() <= 0x40000u) {
+        // Multiboot images can install interrupt vectors by copying a
+        // callback table to IWRAM. Follow reachable table references
+        // within this verified EWRAM image, just as for cartridge profiles.
+        finder.set_aot_scan_range(effective_rom_base,
+            effective_rom_base + static_cast<uint32_t>(rom.size()));
     }
 
     // ── Apply TOML config to the finder ──────────────────────────
