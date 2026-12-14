@@ -9,11 +9,14 @@ typedef struct GbaHost GbaHost;
 // Version of every declaration below. The embedding host checks it once
 // before gba_host_create and refuses a mismatched library; out-structs
 // also carry their caller's size so a stale layout is refused per call.
-#define GBA_HOST_ABI_VERSION 5u
+#define GBA_HOST_ABI_VERSION 6u
 uint32_t gba_host_abi_version(void);
 // All calls use the same host thread. Timestamps are absolute GBA cycles.
 // Bit i attaches a machine to port i. Gaps stay physically disconnected.
 GbaHost* gba_host_create_ports(unsigned mask, const char* identity, bool hidden, bool muted);
+// A single optional device. Probes and cancelled downloads do not open
+// a window or audio device. Output starts after the multiboot handoff.
+GbaHost* gba_host_create_accessory(unsigned port, const char* identity, bool hidden, bool muted);
 GbaHost* gba_host_create(unsigned count, const char* identity, bool hidden, bool muted);
 
 // Optional world-space margin objects. A begin/end pair replaces one port's

@@ -388,6 +388,21 @@ struct GbaHost {
         close_windows();
     }
 #endif
+    bool pending_output{}, sound{};
+    void start_output() {
+        pending_output=false;
+        if (sound) {
+            SDL_SetMainReady();
+            check(SDL_InitSubSystem(SDL_INIT_AUDIO)==0);
+            audio_initialized=true;
+            SDL_AudioSpec spec{};
+            spec.freq=48000; spec.format=AUDIO_S16SYS; spec.channels=2; spec.samples=1024;
+            audio=SDL_OpenAudioDevice(nullptr,0,&spec,nullptr,0);
+            check(audio!=0);
+            SDL_PauseAudioDevice(audio,0);
+        }
+        start_video();
+    }
     void start_video() {
         video=true;
         SDL_SetMainReady();
@@ -514,7 +529,7 @@ extern "C" void gba_host_set_stage_observer(GbaHost* host, GbaHostStageFn observ
 extern "C" GbaHost* gba_host_create(unsigned count, const char* identity, bool hidden, bool muted) {
     return count && count<=4 ? gba_host_create_ports((1u<<count)-1,identity,hidden,muted) : nullptr;
 }
-extern "C" GbaHost* gba_host_create_ports(unsigned mask, const char* identity, bool hidden, bool muted) try {
+static GbaHost* create_host(unsigned mask, const char* identity, bool hidden, bool muted, bool on_boot) try {
     if (!mask || mask>15 || !identity || !*identity) return nullptr;
     unsigned count=0;
     for (unsigned remaining=mask; remaining; remaining>>=1) ++count;
@@ -538,16 +553,6 @@ extern "C" GbaHost* gba_host_create_ports(unsigned mask, const char* identity, b
             throw std::invalid_argument("Invalid visible handheld port");
         host->visible_port=value[0]-'0';
     }
-    if (!hidden && !muted) {
-        SDL_SetMainReady();
-        check(SDL_InitSubSystem(SDL_INIT_AUDIO)==0);
-        host->audio_initialized=true;
-        SDL_AudioSpec spec{};
-        spec.freq=48000; spec.format=AUDIO_S16SYS; spec.channels=2; spec.samples=1024;
-        host->audio=SDL_OpenAudioDevice(nullptr,0,&spec,nullptr,0);
-        check(host->audio!=0);
-        SDL_PauseAudioDevice(host->audio,0);
-    }
     for (unsigned i=0;i<count;++i) {
         if (!(mask&(1u<<i))) continue;
         ++host->active_count;
@@ -564,11 +569,20 @@ extern "C" GbaHost* gba_host_create_ports(unsigned mask, const char* identity, b
         // and audio output are optional.
         p->session->machine(i).ppu.set_native_draw_enabled(true);
     }
-    if (!hidden) host->start_video();
+    host->sound=!muted;
+    host->pending_output=!hidden && on_boot;
+    if (!hidden && !on_boot) host->start_output();
     return host.release();
 } catch(const std::exception& e) {
     std::fprintf(stderr,"Handheld startup failed: %s\n",e.what());
     return nullptr;
+}
+
+extern "C" GbaHost* gba_host_create_ports(unsigned mask, const char* identity, bool hidden, bool muted) {
+    return create_host(mask,identity,hidden,muted,false);
+}
+extern "C" GbaHost* gba_host_create_accessory(unsigned port, const char* identity, bool hidden, bool muted) {
+    return port<4 ? create_host(1u<<port,identity,hidden,muted,true) : nullptr;
 }
 
 extern "C" int gba_host_transfer_begin(GbaHost* host, unsigned port, std::uint64_t now,
@@ -668,6 +682,7 @@ extern "C" int gba_host_update(GbaHost* host, std::uint64_t now, const std::uint
         m.bus.io().set_keyinput(~keys[i] & 0x3ff);
         host->stage(GBA_HOST_STAGE_DRAW);
         if (!p.boot.running()) p.scene.count=0;
+        else if (host->pending_output) host->start_output();
         if (host->video && host->visible(i))
             pictures[i]={m.ppu.native_draw_frame(),m.ppu.native_draw_frames(),p.scene};
         host->stage(GBA_HOST_STAGE_AUDIO);
