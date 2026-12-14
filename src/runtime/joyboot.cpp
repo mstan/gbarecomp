@@ -75,7 +75,10 @@ bool JoyBoot::transfer(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsign
         cpu.R[15] = base + 0xe0; // target of the BIOS-installed branch at base
         cpu.cpsr = 0x1f;
         m.execution.bios_cart_started = 1;
-        m.execution.bios_hook = gba::bios_hle_swi_hook(gba::BiosHleMode::Native);
+        m.execution.bios_hook = [](uint32_t swi) {
+            if (swi == 0x26) throw HardReset{};
+            return gba::bios_hle_swi_hook(gba::BiosHleMode::Native)(swi);
+        };
         m.bus.enable_native_bios();
         m.bus.latch_bios_prefetch(0xdc, false);
         io.write8(0x300, 1);

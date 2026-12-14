@@ -233,10 +233,25 @@ struct Port {
     std::uint64_t start{}, transfers{};
     unsigned command{}, failures{};
     std::array<std::uint64_t,GBA_HOST_TRANSFER_REASONS> failure_reasons{};
+    void boot_receiver(GbaMachineDescriptor machine) {
+        const auto id=machine.id;
+        session=std::make_unique<GbaMultiplayerSession>(GbaSessionConfig{{std::move(machine)},{},{id}});
+        session->set_native_slices(true);
+        session->machine(id).ppu.set_native_draw_enabled(true);
+        boot=JoyBoot{};
+        pending_scene.count=scene.count=0;
+        if (mixer.stream) SDL_AudioStreamClear(mixer.stream);
+    }
     void advance(std::uint64_t now) {
         if (!boot.running()) return;
         if (now < start) throw std::logic_error("handheld clock reversed");
-        session->run_until(now-start);
+        try {
+            session->run_until(now-start);
+        } catch (const JoyBoot::HardReset&) {
+            std::fprintf(stderr,"[handheld] multiboot hard reset after %llu transfers\n",
+                         static_cast<unsigned long long>(transfers));
+            boot_receiver(session->input_machine(0).descriptor);
+        }
     }
 };
 }
@@ -556,18 +571,9 @@ static GbaHost* create_host(unsigned mask, const char* identity, bool hidden, bo
     for (unsigned i=0;i<count;++i) {
         if (!(mask&(1u<<i))) continue;
         ++host->active_count;
-        GbaSessionConfig config;
-        config.machines.push_back({i,identity,{},GbaBootSource::Multiboot});
-        config.input_machines.push_back(i);
         auto& p=host->ports[i];
         p=std::make_unique<Port>();
-        p->session=std::make_unique<GbaMultiplayerSession>(std::move(config));
-        // Match the multiplayer runner. The Joy Bus timestamp passed to
-        // run_until remains a hard stop even within a native slice.
-        p->session->set_native_slices(true);
-        // Hidden sessions still produce native frames. Only the window
-        // and audio output are optional.
-        p->session->machine(i).ppu.set_native_draw_enabled(true);
+        p->boot_receiver({i,identity,{},GbaBootSource::Multiboot});
     }
     host->sound=!muted;
     host->pending_output=!hidden && on_boot;

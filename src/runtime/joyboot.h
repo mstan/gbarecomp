@@ -10,6 +10,9 @@ struct GbaInstance;
 // directly in the machine's EWRAM, never in a host-global cartridge.
 class JoyBoot {
 public:
+    // A hard reset never returns to the downloaded client. Unwind the
+    // active guest slice before replacing the machine at the port boundary.
+    struct HardReset {};
     bool transfer(GbaInstance&, std::uint8_t* buffer, unsigned tx, unsigned rx);
     // A running program sees a transfer at its two Joy Bus points; *finish
     // carries the end-of-transfer flags to finish(). Download transfers are

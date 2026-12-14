@@ -36,6 +36,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <stdexcept>
 #include <cstdlib>  // div, abs
 
 extern "C" uint32_t g_bios_cart_started;
@@ -659,7 +660,10 @@ int dispatch_native(uint32_t swi) {
         // request from modified code explicitly rather than inventing success.
         std::fprintf(stderr, "Native BIOS service 0x%02X is unavailable without a BIOS image. "
             "Select a BIOS in the launcher before using this feature.\n", swi);
-        std::abort();
+        char reason[96];
+        std::snprintf(reason, sizeof(reason), "Unsupported native BIOS service 0x%02X at 0x%08X (LR 0x%08X)",
+                      swi, R(15), R(14));
+        throw std::runtime_error(reason);
     }
     gbarecomp::active_bus()->latch_bios_prefetch(0x188u, false);
     return 1;
