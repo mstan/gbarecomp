@@ -236,9 +236,11 @@ void do_cpu_set() {
 
 bool do_cpu_fast_set() {
     uint32_t src = R(0), dst = R(1), ctrl = R(2);
-    // LDM/STM alignment and writeback are part of the BIOS caller contract.
-    // Keep unaligned requests on the maintained BIOS route before any effect.
-    if ((src | dst) & 3u) return false;
+    // ARM7 block transfers ignore the low address bits on the bus but
+    // retain them in writeback. Multiboot clients pass Thumb function
+    // pointers directly as the source when relocating code into IWRAM.
+    // Keep unaligned single-load fills on the firmware path.
+    if (((ctrl >> 24) & 1u) && (src & 3u)) return false;
     const uint32_t count = ctrl & 0x1FFFFFu;
     if (!count) return true;
     const bool fixed = (ctrl >> 24) & 1u;
@@ -252,10 +254,10 @@ bool do_cpu_fast_set() {
     // incorrectly propagates forward overlap within the group.
     for (uint32_t i = 0; i < count; i += 8) {
         if (!fixed) {
-            for (unsigned j = 0; j < 8; ++j) words[j] = rd32(src + j * 4u);
+            for (unsigned j = 0; j < 8; ++j) words[j] = rd32((src & ~3u) + j * 4u);
             src += 32;
         }
-        for (unsigned j = 0; j < 8; ++j) wr32(dst + j * 4u, words[j]);
+        for (unsigned j = 0; j < 8; ++j) wr32((dst & ~3u) + j * 4u, words[j]);
         dst += 32;
     }
     // The original-BIOS caller exposes the second word of the final block
@@ -528,7 +530,7 @@ int dispatch_math(uint32_t swi) {
     return 1;
 }
 
-int dispatch(uint32_t swi) {
+int dispatch_services(uint32_t swi) {
     if (dispatch_math(swi)) return 1;
     uint32_t cost = 45;  // nominal SWI overhead for the non-stall cases
     switch (swi) {
@@ -566,6 +568,12 @@ int dispatch(uint32_t swi) {
     }
     runtime_tick(cost);
     return 1;
+}
+
+int dispatch(uint32_t swi) {
+    // Preserve the image-backed fallback for unaligned transfers.
+    if (swi == SWI_CPU_FAST_SET && ((R(0) | R(1)) & 3u)) return 0;
+    return dispatch_services(swi);
 }
 
 void do_register_ram_reset() {
@@ -654,7 +662,7 @@ int dispatch_native(uint32_t swi) {
         return 1;
     }
     if (swi == SWI_REGISTER_RAM_RESET) do_register_ram_reset();
-    else if (!dispatch(swi)) {
+    else if (!dispatch_services(swi)) {
         // Never execute image-backed firmware against protected/open-bus data.
         // Unsupported titles require an image before Play; report a dynamic
         // request from modified code explicitly rather than inventing success.
