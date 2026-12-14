@@ -21,7 +21,6 @@ std::vector<RamCodeTemplate> collect_ram_code_templates(
     std::vector<RamCodeTemplate> result;
     std::set<std::pair<CpuMode, std::vector<uint8_t>>> seen;
     std::set<uint32_t> references;
-    std::set<uint32_t> thumb_sources;
     auto source_of=[](const Function& fn) { return fn.source_addr ? fn.source_addr : fn.addr; };
     struct PatchSpan { uint32_t begin,end,marker,replacement; };
     std::vector<PatchSpan> patches;
@@ -91,7 +90,6 @@ std::vector<RamCodeTemplate> collect_ram_code_templates(
         const uint32_t address=value & ~1u;
         if (address >= image_base && uint64_t(address-image_base)<image_size) {
             references.insert(address);
-            thumb_sources.insert(address);
         }
     };
     // Restrict the catalog to address-taken code and known ROM-backed copies.
@@ -125,23 +123,34 @@ std::vector<RamCodeTemplate> collect_ram_code_templates(
         }
     }
     // A copy-source literal may name code that never executes in ROM. DMA and
-    // byte-copy sources may omit the Thumb tag, so qualify the PUSH-LR bytes.
+    // byte-copy sources may omit the Thumb tag. ARM leaf routines can save
+    // callee registers without saving LR, optionally capturing SP in IP first.
     // Keep these bodies in the byte-verified RAM catalog rather than adding ROM
     // dispatch roots or enabling unrestricted speculative literal harvesting.
     // The window is an analysis budget, not an inferred runtime copy extent.
     std::unordered_set<uint64_t> known;
     for (const auto& fn : functions)
         known.insert((uint64_t(fn.addr)<<1)|unsigned(fn.mode==CpuMode::Thumb));
-    for (uint32_t source : thumb_sources) {
-        const auto key=(uint64_t(source)<<1)|1u;
-        if (known.count(key)) continue;
+    for (uint32_t source : references) {
         uint32_t first=0;
-        if (!read_word(source,2,&first) || (first & 0xFF00u)!=0xB500u) continue;
+        if (!read_word(source,4,&first)) continue;
+        const bool thumb=(first & 0xff00u)==0xb500u;
+        if (!thumb) {
+            if (source & 3u) continue;
+            uint32_t push=first;
+            if (first==0xe1a0c00du && !read_word(source+4u,4,&push)) continue; // mov ip,sp
+            // Unconditional STMDB sp!, with saved registers and no SP or PC.
+            if ((push & 0xffffa000u)!=0xe92d0000u || !(push & 0x4ff0u)) continue;
+        }
+        const auto key=(uint64_t(source)<<1)|unsigned(thumb);
+        if (known.count(key)) continue;
         bool valid=true;
-        for (uint32_t offset=0;offset<12;offset+=2) {
+        const uint32_t step=thumb ? 2u : 4u;
+        for (uint32_t offset=0;offset<12;offset+=step) {
             uint32_t opcode=0;
-            if (!read_word(uint64_t(source)+offset,2,&opcode) ||
-                armv4t::ThumbDecoder::decode(uint16_t(opcode),source+offset).is_undefined)
+            if (!read_word(uint64_t(source)+offset,step,&opcode) ||
+                (thumb ? armv4t::ThumbDecoder::decode(uint16_t(opcode),source+offset)
+                       : armv4t::ArmDecoder::decode(opcode,source+offset)).is_undefined)
                 valid=false;
         }
         if (!valid) continue;
@@ -151,7 +160,7 @@ std::vector<RamCodeTemplate> collect_ram_code_templates(
         finder.set_speculative_literal_harvest(false);
         if (data_ranges) for (const auto& range : *data_ranges)
             finder.add_data_range(range.start,range.end,range.note);
-        finder.add_seed({source,CpuMode::Thumb,"",0,true});
+        finder.add_seed({source,thumb ? CpuMode::Thumb : CpuMode::Arm,"",0,true});
         finder.run(2048);
         for (const auto& fn : finder.functions()) {
             const auto found=(uint64_t(fn.addr)<<1)|unsigned(fn.mode==CpuMode::Thumb);
