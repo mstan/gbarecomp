@@ -553,22 +553,8 @@ int dispatch_services(uint32_t swi) {
     case SWI_BG_AFFINE_SET:    do_bg_affine_set(); cost = 10 + R(2) * 60; break;
     case SWI_OBJ_AFFINE_SET:   do_obj_affine_set(); cost = 10 + R(2) * 40; break;
     case SWI_BIT_UNPACK:       do_unBitPack(); break;
-    case SWI_LZ77_UNCOMP_WRAM:
-    case SWI_LZ77_UNCOMP_VRAM: {
-        const auto work = do_unLz77(swi == SWI_LZ77_UNCOMP_WRAM ? 1 : 2);
-        // The native decoder finishes synchronously. Charging the entire
-        // stream as one non-interruptible instruction would suppress many
-        // serial IRQs and overwrite incoming Joy Bus words. Use the normal
-        // fixed HLE service overhead while servicing an interrupt-driven
-        // link. Keep the bulk timing estimate during boot and offline.
-        auto* bus = gbarecomp::active_bus();
-        const auto* io = bus ? bus->io().raw() : nullptr;
-        const bool serial = io && (io[0x135] & 0xc0u) == 0xc0u && // RCNT
-            (io[0x140] & 0x40u) && (io[0x200] & gba::GbaIo::IrqSerial) &&
-            (io[0x208] & 1u) && !(g_cpu.cpsr & CPSR_I_BIT);
-        if (!serial) cost = work;
-        break;
-    }
+    case SWI_LZ77_UNCOMP_WRAM: cost = do_unLz77(1); break;
+    case SWI_LZ77_UNCOMP_VRAM: cost = do_unLz77(2); break;
     case SWI_HUFFMAN_UNCOMP:   do_unHuffman(); break;
     case SWI_RL_UNCOMP_WRAM:   do_unRl(1); break;
     case SWI_RL_UNCOMP_VRAM:   do_unRl(2); break;
@@ -579,6 +565,17 @@ int dispatch_services(uint32_t swi) {
     case SWI_MIDI_KEY_2_FREQ:  do_midi_key_2_freq(); break;
     default:
         return 0;  // fall through to the recompiled LLE BIOS
+    }
+    // Bulk HLE services finish synchronously. Treating all of the work
+    // as one non-interruptible instruction loses incoming Joy Bus words.
+    // Charge the nominal BIOS overhead on a live interrupt-driven link.
+    if (cost > 45 && (swi == SWI_CPU_SET || swi == SWI_CPU_FAST_SET ||
+                      swi == SWI_LZ77_UNCOMP_WRAM || swi == SWI_LZ77_UNCOMP_VRAM)) {
+        auto* bus = gbarecomp::active_bus();
+        const auto* io = bus ? bus->io().raw() : nullptr;
+        if (io && (io[0x135] & 0xc0u) == 0xc0u && (io[0x140] & 0x40u) &&
+            (io[0x200] & gba::GbaIo::IrqSerial) && (io[0x208] & 1u) &&
+            !(g_cpu.cpsr & CPSR_I_BIT)) cost = 45;
     }
     runtime_tick(cost);
     return 1;

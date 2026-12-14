@@ -231,7 +231,7 @@ struct Port {
     MarginScene pending_scene{}, scene{};
     Mixer mixer;
     std::uint64_t start{}, transfers{};
-    unsigned command{}, failures{};
+    unsigned command{}, failures{}, overruns{};
     std::array<std::uint64_t,GBA_HOST_TRANSFER_REASONS> failure_reasons{};
     void boot_receiver(GbaMachineDescriptor machine) {
         const auto id=machine.id;
@@ -631,6 +631,13 @@ extern "C" int gba_host_transfer_begin(GbaHost* host, unsigned port, std::uint64
     ++p.transfers;
     p.command=buffer && tx ? buffer[0] : 0;
     std::uint8_t code=0;
+    // A valid transaction can still overrun an unread receive latch.
+    // Report only the first instance per port, without logging guest data.
+    if (!booting && p.command==0x15 && (io16(io,0x158)&2u) && ++p.overruns==1) {
+        std::fprintf(stderr,"[handheld] first receive overrun port=%u transfer=%llu pc=%08x joycnt=%04x ie=%04x if=%04x\n",
+                     port,static_cast<unsigned long long>(p.transfers),machine.execution.cpu.R[15],
+                     io16(io,0x140),io.ie(),io.if_reg());
+    }
     const bool ok=p.boot.request(machine,buffer,tx,rx,&code);
     if (finish) *finish=code;
     const auto reason=ok ? std::uint8_t(GBA_HOST_TRANSFER_OK) : transfer_reason(p.boot);
