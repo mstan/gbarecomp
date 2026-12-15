@@ -22,6 +22,13 @@ uint32_t g_runtime_resume_pc = 0;
 void runtime_msr_cpsr(uint32_t, uint32_t) {
     unexpected_runner_callback("runtime_msr_cpsr");
 }
+// No firmware provider is bound: native interrupt waits are not exercised.
+int (*g_bios_hle_dispatch_hook)(uint32_t, int) = nullptr;
+}
+
+#include "bios_hle.h"
+int (*gba::bios_hle_firmware_hook(bool))(uint32_t, int) {
+    unexpected_runner_callback("bios_hle_firmware_hook");
 }
 
 namespace gbarecomp {

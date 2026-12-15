@@ -353,6 +353,7 @@ bool GbaMultiplayerSession::load_state(std::span<const std::uint8_t> bytes, std:
             auto& to = *staged->machines_[i];
             const auto& from = *machines_[i];
             to.bus.set_bios(from.bus.bios());
+            if (from.bus.native_bios()) to.bus.enable_native_bios();
             if (from.bus.rom_ptr()) to.bus.set_rom(from.bus.rom_ptr(),from.bus.rom_size());
             to.execution = from.execution; // retain trusted program callbacks
             to.immediate_override_is_observer = from.immediate_override_is_observer;

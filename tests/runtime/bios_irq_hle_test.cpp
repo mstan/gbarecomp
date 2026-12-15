@@ -135,6 +135,70 @@ void check_interrupt_wait(gba::GbaBus& bus) {
     require(!bus.io().halted() && g_cpu.R[15] == kWaitCaller + 4u &&
                 bus.read16(kFirmwareFlags) == unrelated,
             "IntrWait can consume an already latched selected flag immediately");
+
+    // r0=1 discards the stale selected flag and waits for a new interrupt,
+    // which the cartridge handler records in the firmware latch.
+    bus.write16(kFirmwareFlags, spurious | unrelated);
+    bus.write8(kIme, 0);
+    g_cpu.R[0] = 1;
+    g_cpu.R[1] = spurious;
+    g_cpu.R[15] = kWaitCaller + 4u;
+    const unsigned handled = wait_handler_calls;
+    runtime_swi(4);
+    require(bus.io().halted() && g_cpu.R[15] == 0x348u &&
+                bus.read16(kFirmwareFlags) == unrelated && bus.read16(kIme) == 1,
+            "IntrWait r0=1 discards the latched flag, enables IME and halts");
+    bus.io().request_irq(spurious);
+    runtime_tick(1);
+    require(!bus.io().halted() && wait_handler_calls == handled + 1u,
+            "the new interrupt runs the cartridge handler");
+    runtime_dispatch(g_cpu.R[15]);
+    require(g_cpu.R[15] == kWaitCaller + 4u && g_cpu.R[13] == kUserStack &&
+                g_cpu.cpsr == 0x3fu && bus.read16(kFirmwareFlags) == unrelated,
+            "IntrWait returns after consuming only the new selected flag");
+}
+
+// Stop (Thumb swi 3) and CustomHalt (ARM swi 0x27, r2 = HALTCNT value) share
+// Halt's parked firmware frame; only the HALTCNT store differs.
+void check_halt_variant(gba::GbaBus& bus, bool thumb, uint32_t r2, uint8_t expected) {
+    constexpr uint16_t enabled = gba::GbaIo::IrqKeypad;
+    constexpr uint32_t supervisor_stack = 0x03007fe0u;
+    std::array<uint8_t, 8> rom{};
+    rom[0] = 3;
+    rom[1] = 0xdf;
+    rom[6] = 0x27;
+    rom[7] = 0xef;
+    bus.set_rom(rom.data(), rom.size());
+    bus.write32(0x03007ffcu, kWaitHandler);
+    bus.write16(kIf, 0xffffu);
+    bus.write16(kIe, enabled);
+    bus.write8(kIme, 1);
+    bus.write16(kFirmwareFlags, 0);
+
+    g_cpu = {};
+    g_cpu.cpsr = 0x1fu | (thumb ? 0x20u : 0u);
+    for (unsigned i = 0; i < 13; ++i) g_cpu.R[i] = i + 0x5678u;
+    g_cpu.R[2] = r2;
+    g_cpu.R[13] = kUserStack;
+    g_cpu.R[14] = kInterrupted;
+    g_cpu.R[15] = kHandler + (thumb ? 2u : 8u);
+    g_cpu.banked_sp[ARM_BANK_IRQ] = kIrqStack;
+    g_cpu.banked_sp[ARM_BANK_SUPERVISOR] = supervisor_stack;
+    const auto caller = g_cpu;
+    const unsigned before = wait_handler_calls;
+    runtime_swi(thumb ? 3u : 0x27u << 16);
+    require(bus.io().halted() && bus.io().raw()[0x301] == expected &&
+                g_cpu.R[15] == 0x1b4u && g_cpu.R[13] == kUserStack - 8u,
+            "Stop/CustomHalt park with the firmware's HALTCNT value");
+    bus.io().request_irq(enabled);
+    runtime_tick(1);
+    require(!bus.io().halted() && wait_handler_calls == before + 1u,
+            "an enabled interrupt ends Stop/CustomHalt through the cartridge handler");
+    runtime_dispatch(g_cpu.R[15]);
+    for (unsigned i = 0; i < 16; ++i)
+        require(g_cpu.R[i] == caller.R[i], "Stop/CustomHalt restore every caller register");
+    require(g_cpu.cpsr == caller.cpsr && bus.read16(kFirmwareFlags) == enabled,
+            "Stop/CustomHalt return with the caller CPSR and leave the wait latch");
 }
 
 void check_halt(gba::GbaBus& bus, bool thumb, bool master_enable, bool irq_masked) {
@@ -276,9 +340,27 @@ int main() try {
     bus->deserialize(state);
     require(state.ok() && bus->read32(0u) == 0xE3A02004u,
             "save-state restore preserves the native BIOS latch");
-    // Halt is firmware-backed in the supported BIOS catalog. Its three
-    // ARM/Thumb/masking cases above retain the synthetic firmware image;
-    // this BIOS-free section checks only the supported native services.
+    // Without a firmware image the native SWI catalog hands Halt, Stop,
+    // CustomHalt, IntrWait and VBlankIntrWait to the native interrupt provider.
+    check_interrupt_wait(*bus);
+    check_halt(*bus, true, true, false);
+    check_halt(*bus, true, false, false);
+    check_halt(*bus, false, true, true);
+    check_halt_variant(*bus, true, 0x1234u, 0x80u);
+    check_halt_variant(*bus, false, 0x80u, 0x80u);
+    check_halt_variant(*bus, false, 0u, 0u);
+    require(bus->read32(0u) == 0xE3A02004u, "native wait return protected BIOS read");
+
+    // The SWI vector cannot run image-backed firmware without the provider.
+    gba::bios_hle_set_interrupts_enabled(false);
+    g_cpu = {};
+    g_cpu.cpsr = 0x3fu;
+    g_cpu.R[13] = kUserStack;
+    g_cpu.R[15] = kWaitCaller + 2u;
+    bool refused = false;
+    try { runtime_swi(5); } catch (const std::logic_error&) { refused = true; }
+    require(refused && (g_cpu.cpsr & 0x1fu) == 0x1fu && !bus->io().halted(),
+            "native waits refuse to enter firmware without the interrupt provider");
 
     gba::bios_hle_set_mode(gba::BiosHleMode::Off);
     gba::bios_hle_set_interrupts_enabled(false);

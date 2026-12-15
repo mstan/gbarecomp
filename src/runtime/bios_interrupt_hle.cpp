@@ -163,7 +163,8 @@ bool enter_interrupt_service(GbaBus& bus) {
     // In either instruction set the byte two positions before LR holds it.
     const uint32_t swi_address = g_cpu.R[14] - 2u;
     const uint32_t swi = bus.read8(swi_address);
-    if (swi != 2u && swi != 4u && swi != 5u) return false;
+    const bool halt_family = swi == 2u || swi == 3u || swi == 0x27u;
+    if (!halt_family && swi != 4u && swi != 5u) return false;
 
     // Preserve the supervisor return state and run the service in System mode
     // with the caller's IRQ mask. The cartridge IRQ handler sees its ordinary
@@ -175,18 +176,23 @@ bool enter_interrupt_service(GbaBus& bus) {
     runtime_tick(cycles);
     runtime_msr_cpsr(g_cpu.R[11], 9);
     cycles = push_frame(std::array{g_cpu.R[2], g_cpu.R[14]}) + 4;
-    if (swi == 2u) {
-        // Standalone Halt preserves all caller registers and never consumes
-        // the software wait latch. Its parked PC and guest frames survive a
-        // save made while the devices are still running.
+    if (halt_family) {
+        // Halt (r2=0), Stop (r2=0x80) and CustomHalt (caller's r2) share the
+        // firmware's HALTCNT store at 0x1B0. They preserve all caller registers
+        // and never consume the software wait latch. The parked PC and guest
+        // frames survive a save made while the devices are still running.
+        // Entry costs: Halt mov+b+mov, Stop mov+mov, CustomHalt mov.
+        static constexpr uint32_t kEntryCycles[] = {5, 2, 1};
+        const unsigned form = swi == 2u ? 0u : swi == 3u ? 1u : 2u;
+        if (form == 0) g_cpu.R[2] = 0;
+        else if (form == 1) g_cpu.R[2] = 0x80u;
         g_cpu.R[14] = 0x170u;
         g_cpu.R[15] = kHaltResume - 4u;
-        g_cpu.R[2] = 0;
         g_cpu.R[12] = kIoBase;
-        runtime_tick(cycles + 5);
+        runtime_tick(cycles + kEntryCycles[form]);
         g_cpu.R[15] = kHaltResume;
         bus.latch_bios_prefetch(kHaltResume, false);
-        bus_write_u8(kHaltControl, 0);
+        bus_write_u8(kHaltControl, uint8_t(g_cpu.R[2]));
         runtime_tick(2);
         return true;
     }
@@ -221,6 +227,12 @@ int dispatch_firmware(uint32_t pc, int thumb) {
         return g_cpu.R[14] >= 0x4000u ? enter_interrupt_service(*bus) : 0;
     if (pc == kHaltResume && mode == kSystemMode && g_cpu.R[14] == 0x170u &&
         g_cpu.R[12] == kIoBase) {
+        // As at the wait resume below: a session delivers the interrupt that
+        // ended the halt at this boundary, before the firmware's `bx lr`.
+        if (bus->io().irq_pending() && !(g_cpu.cpsr & kIrqMask)) {
+            runtime_irq(pc);
+            return 1;
+        }
         return_from_swi(*bus, 3);
         return 1;
     }

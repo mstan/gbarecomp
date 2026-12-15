@@ -14,6 +14,27 @@ constexpr std::uint32_t challenge = (0x12345678u & ~0xe0u) | 0x80a0u;
 constexpr std::uint32_t capacity = 256 * 1024;
 }
 
+void JoyBoot::enter_loader(GbaInstance& m) {
+    // Enter the downloaded loader using the multiboot BIOS handoff.
+    auto& cpu = m.execution.cpu;
+    cpu.banked_sp[ARM_BANK_SUPERVISOR] = 0x03007fe0;
+    cpu.banked_sp[ARM_BANK_IRQ] = 0x03007fa0;
+    cpu.R[13] = cpu.banked_sp[ARM_BANK_USER] = 0x03007f00;
+    cpu.R[15] = base + 0xe0; // target of the BIOS-installed branch at base
+    cpu.cpsr = 0x1f;
+    m.execution.bios_cart_started = 1;
+    m.execution.bios_hook = [](uint32_t swi) {
+        if (swi == 0x26) throw HardReset{};
+        return gba::bios_hle_swi_hook(gba::BiosHleMode::Native)(swi);
+    };
+    // No firmware image: IRQ entry and the interrupt waits are native in
+    // every build selection.
+    m.execution.bios_dispatch_hook = gba::bios_hle_firmware_hook(true);
+    m.bus.enable_native_bios();
+    m.bus.latch_bios_prefetch(0xdc, false);
+    m.bus.io().write8(0x300, 1);
+}
+
 bool JoyBoot::request(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsigned rx, std::uint8_t* finish) {
     *finish = 0;
     if (running()) {
@@ -67,21 +88,7 @@ bool JoyBoot::transfer(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsign
         return true;
     }
     if (command == 0x14 && phase_ == Phase::Receipt) {
-        // Enter the downloaded loader using the multiboot BIOS handoff.
-        auto& cpu = m.execution.cpu;
-        cpu.banked_sp[ARM_BANK_SUPERVISOR] = 0x03007fe0;
-        cpu.banked_sp[ARM_BANK_IRQ] = 0x03007fa0;
-        cpu.R[13] = cpu.banked_sp[ARM_BANK_USER] = 0x03007f00;
-        cpu.R[15] = base + 0xe0; // target of the BIOS-installed branch at base
-        cpu.cpsr = 0x1f;
-        m.execution.bios_cart_started = 1;
-        m.execution.bios_hook = [](uint32_t swi) {
-            if (swi == 0x26) throw HardReset{};
-            return gba::bios_hle_swi_hook(gba::BiosHleMode::Native)(swi);
-        };
-        m.bus.enable_native_bios();
-        m.bus.latch_bios_prefetch(0xdc, false);
-        io.write8(0x300, 1);
+        enter_loader(m);
         phase_ = Phase::Running;
         return true;
     }
