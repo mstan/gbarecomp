@@ -89,6 +89,7 @@ enum : uint32_t {
     SWI_DIFF_16BIT_UNFILTER = 0x18,
     SWI_SOUND_BIAS          = 0x19,
     SWI_MIDI_KEY_2_FREQ     = 0x1F,
+    SWI_CUSTOM_HALT         = 0x27,
 };
 
 constexpr uint32_t GBA_BIOS_CHECKSUM = 0xBAAE187Fu;
@@ -671,6 +672,21 @@ int dispatch_native(uint32_t swi) {
     if (swi == SWI_SOFT_RESET) {
         do_soft_reset();
         return 1;
+    }
+    // Halt, Stop, CustomHalt, IntrWait and VBlankIntrWait suspend the caller
+    // across interrupts. As on hardware they take the SWI exception; the
+    // native firmware provider services them at the SWI vector, parks the
+    // service on the guest stack and resumes it after the cartridge's IRQ
+    // handler (bios_interrupt_hle.cpp). Without that provider the vector
+    // would run image-backed firmware against open-bus data.
+    if (swi == SWI_HALT || swi == SWI_STOP || swi == SWI_INTR_WAIT ||
+        swi == SWI_VBLANK_INTR_WAIT || swi == SWI_CUSTOM_HALT) {
+        if (g_bios_hle_dispatch_hook && g_bios_hle_dispatch_hook == bios_hle_firmware_hook(true))
+            return 0;
+        char reason[112];
+        std::snprintf(reason, sizeof(reason),
+                      "Native BIOS service 0x%02X at 0x%08X needs the native interrupt provider", swi, R(15));
+        throw std::logic_error(reason);
     }
     if (swi == SWI_REGISTER_RAM_RESET) do_register_ram_reset();
     else if (!dispatch_services(swi)) {

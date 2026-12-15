@@ -1895,7 +1895,9 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     const auto bios_mode = bus.native_bios() ? gba::BiosHleMode::Native :
         (args.bios_hle ? gba::BiosHleMode::On : gba::BiosHleMode::Off);
     gba::bios_hle_set_mode(bios_mode);
-    gba::bios_hle_set_interrupts_enabled(args.bios_hle);
+    // Without a firmware image IRQ entry and the interrupt waits are native in
+    // every build selection.
+    gba::bios_hle_set_interrupts_enabled(args.bios_hle || bus.native_bios());
     if (!args.quiet)
         std::printf("bios_backend=%s\n",
                     gba::bios_hle_mode_name(gba::bios_hle_mode()));

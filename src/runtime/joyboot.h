@@ -19,6 +19,10 @@ public:
     // answered whole at the request (finish code 0).
     bool request(GbaInstance&, std::uint8_t* buffer, unsigned tx, unsigned rx, std::uint8_t* finish);
     void finish(GbaInstance&, std::uint8_t code);
+    // The firmware's multiboot handoff to the loader at 0x020000E0 on a
+    // machine with no firmware image: registers, native BIOS services,
+    // native IRQ entry and interrupt waits.
+    static void enter_loader(GbaInstance&);
     unsigned phase() const { return static_cast<unsigned>(phase_); }
     std::uint32_t received() const { return offset_; }
     bool running() const { return phase_ == Phase::Running; }

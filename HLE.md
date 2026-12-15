@@ -53,15 +53,21 @@ and failed experiments; a smaller instruction count alone is not a speedup.
 HLE is the default for every title, harness and mode, including link and
 netplay sessions: the native SWI catalog (math, copies, decompression, affine
 setup and the rest of the implemented catalog) and the firmware IRQ entry/return
-and Halt/IntrWait/VBlankIntrWait services. SWIs the catalog does not cover run
-the recompiled real BIOS; the boot intro, when a title keeps it, also runs the
-recompiled BIOS. LLE is the one named selection that runs the recompiled real
-BIOS for every service; it announces itself at startup and requires the
-recompiled BIOS to be linked. There is no runtime switch: `[bios].hle`,
-`--bios-hle`/`--no-bios-hle` and `GBARECOMP_BIOS_HLE` only keep their historical
-meaning for the intro default when `skip_intro` is unset, and say so. The
-former `GBARECOMP_BIOS_MATH_IMPLEMENTATION` package is part of the catalog and
-was removed; configuring it fails. The selection enters netplay identity.
+and Halt/Stop/CustomHalt/IntrWait/VBlankIntrWait services. SWIs the catalog
+does not cover run the recompiled real BIOS; the boot intro, when a title
+keeps it, also runs the recompiled BIOS. LLE is the one named selection that
+runs the recompiled real BIOS for every service; it announces itself at
+startup and requires the recompiled BIOS to be linked. There is no runtime
+switch: `[bios].hle`, `--bios-hle`/`--no-bios-hle` and `GBARECOMP_BIOS_HLE`
+only keep their historical meaning for the intro default when `skip_intro` is
+unset, and say so. The former `GBARECOMP_BIOS_MATH_IMPLEMENTATION` package is
+part of the catalog and was removed; configuring it fails. The selection enters
+netplay identity.
+
+A machine with no firmware image (standalone without a BIOS, or a JoyBoot
+client handed off by a console) uses the native IRQ entry/return and the
+Halt/Stop/CustomHalt/IntrWait/VBlankIntrWait services in every build selection;
+there is no image for the recompiled BIOS to run against.
 
 `GBARECOMP_GEN3_UI_IMPLEMENTATION=HLE|LLE` selects the Gen III relocated-menu
 snapshot compositor when configuring a consuming title. HLE prepares the two
