@@ -983,8 +983,28 @@ def classify_binary(blob, parts, content, fingerprints, source_ranges=()):
     return report
 
 
+def input_evidence(args, build, cache, rom, bios):
+    source_arrays = independent_source_arrays(cache)
+    parts = []
+    for name, path in [('cartridge', rom), *([('BIOS', bios.resolve(strict=True))] if bios else [])]:
+        data = path.read_bytes()
+        parts.append(dict(name=name, data=data, code=bytearray(len(data)), sha1=hashlib.sha1(data).hexdigest()))
+    generated = [directory.resolve() for directory in (args.generated_dir or [build/'generated'])]
+    bios_generated = cache.get('GBARECOMP_GENERATED_BIOS_DIR')
+    if bios_generated and not any(Path(bios_generated).resolve().is_relative_to(directory) for directory in generated):
+        generated.append(Path(bios_generated).resolve())
+    if any(not directory.is_relative_to(build) or not directory.is_dir() for directory in generated):
+        raise ValueError('Generated corpus roots must exist inside the recorded build tree')
+    content, sites = instruction_evidence(build, generated, parts)
+    fingerprints = {hash(part['data'][index:index + WINDOW]) for part in parts
+                    for index in range(len(part['data']) - WINDOW + 1)}
+    return source_arrays, parts, content, sites, fingerprints
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--paths-only', action='store_true',
+                        help='Check build paths without reading original images or generated code')
     parser.add_argument('--build-dir', type=Path, required=True)
     parser.add_argument('--generated-dir', type=Path, action='append',
                         help='Actual generated corpus root; repeat for additional roots')
@@ -999,22 +1019,10 @@ def main():
     try:
         build = args.build_dir.resolve()
         cache = read_cache(build)
-        source_arrays = independent_source_arrays(cache)
-        rom = (args.rom or Path(cache['GBARECOMP_ROM'])).resolve(strict=True)
+        rom = (args.rom or Path(cache['GBARECOMP_ROM'])).resolve(strict=not args.paths_only)
         bios = args.bios or (Path(cache['GBARECOMP_BIOS']) if cache.get('GBARECOMP_BIOS') else None)
-        parts = []
-        for name, path in [('cartridge', rom), *([('BIOS', bios.resolve(strict=True))] if bios else [])]:
-            data = path.read_bytes()
-            parts.append(dict(name=name, data=data, code=bytearray(len(data)), sha1=hashlib.sha1(data).hexdigest()))
-        generated = [directory.resolve() for directory in (args.generated_dir or [build/'generated'])]
-        bios_generated = cache.get('GBARECOMP_GENERATED_BIOS_DIR')
-        if bios_generated and not any(Path(bios_generated).resolve().is_relative_to(directory) for directory in generated):
-            generated.append(Path(bios_generated).resolve())
-        if any(not directory.is_relative_to(build) or not directory.is_dir() for directory in generated):
-            raise ValueError('Generated corpus roots must exist inside the recorded build tree')
-        content, sites = instruction_evidence(build, generated, parts)
-        fingerprints = {hash(part['data'][index:index + WINDOW]) for part in parts
-                        for index in range(len(part['data']) - WINDOW + 1)}
+        if not args.paths_only:
+            source_arrays, parts, content, sites, fingerprints = input_evidence(args, build, cache, rom, bios)
         binaries = {path.resolve() for path in args.exe}
         stage = args.stage_dir.resolve() if args.stage_dir else None
         if stage:
@@ -1046,25 +1054,35 @@ def main():
         failed = False
         for binary in sorted(binaries):
             with binary.open('rb') as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as blob:
+                hits = path_hits(blob, paths)
+                other = sorted({match.group().decode('ascii', 'replace') for match in OTHER_PATH.finditer(blob)})
+                other += sorted({match.group().decode('utf-16-le', 'replace') for match in OTHER_PATH16.finditer(blob)})
+                name = binary.relative_to(stage).as_posix() if stage and binary.is_relative_to(stage) else binary.name
+                result = dict(binary=name, sha256=hashlib.sha256(blob).hexdigest(),
+                              build_paths=hits, other_machine_paths=other, engine_built=binary in owned)
+                output.append(result)
+                failed |= bool(hits) or (binary in owned and bool(other))
+                if args.paths_only:
+                    if hits or (binary in owned and other):
+                        print(name, 'machine paths:', hits, other, file=sys.stderr)
+                    continue
                 source_ranges = independent_source_ranges(blob, source_arrays)
                 matched_proofs.update(region['proof_id'] for region in source_ranges)
                 report = classify_binary(blob, parts, content, fingerprints, source_ranges)
                 for row in report:
                     for classification, count in row['accepted_by_class'].items():
                         accepted_bytes_by_class[classification] = accepted_bytes_by_class.get(classification, 0) + count
-                hits = path_hits(blob, paths)
-                other = sorted({match.group().decode('ascii', 'replace') for match in OTHER_PATH.finditer(blob)})
-                other += sorted({match.group().decode('utf-16-le', 'replace') for match in OTHER_PATH16.finditer(blob)})
-                name = binary.relative_to(stage).as_posix() if stage and binary.is_relative_to(stage) else binary.name
-                result = dict(binary=name, sha256=hashlib.sha256(blob).hexdigest(), inputs=report,
-                              build_paths=hits, other_machine_paths=other,
-                              engine_built=binary in owned,
-                              independent_source_ranges=source_ranges)
-                output.append(result)
-                failed |= bool(hits) or any(row['data_bytes_found'] for row in report) or (binary in owned and bool(other))
+                result.update(inputs=report, independent_source_ranges=source_ranges)
+                failed |= any(row['data_bytes_found'] for row in report)
                 print(name, 'original-data-bytes='+str(sum(row['data_bytes_found'] for row in report)),
                       'proven-accepted-bytes='+str(sum(sum(row['accepted_by_class'].values()) for row in report)),
                       'build-paths='+str(len(hits)), 'other-paths='+str(len(other)), flush=True)
+        if args.paths_only:
+            if args.json:
+                args.json.parent.mkdir(parents=True, exist_ok=True)
+                args.json.write_text(json.dumps(dict(scope='paths', binaries=output), indent=2)+'\n', encoding='utf-8')
+            print('FAIL: build-machine paths require review' if failed else 'PASS: build paths checked')
+            return int(failed)
         unused = [entry for entry in independent_source_proof_entries(source_arrays)
                   if entry['proof_id'] not in matched_proofs]
         if args.json:
