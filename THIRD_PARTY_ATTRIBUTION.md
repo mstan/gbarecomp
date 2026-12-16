@@ -15,8 +15,8 @@ upstreams are reproduced in their repositories.
 | Our file | Upstream source | What was ported |
 |---|---|---|
 | `src/gba/gba_m4a.{h,cpp}` | `crates/gba-core/src/mp2k.rs` | MP2K ("m4a") SDK driver detection (SoundMain literal-pool signature + CRC fallback) and the SoundInfo / SoundChannel / WaveData guest-struct offset map. Re-implemented in C++; the live-state dump path is original to this project. |
-| `src/runtime/color_lut.{h,cpp}` | `crates/screen/src/{color,profile,lut}.rs` | Screen-color simulation: CIE colorimetry core, measured per-revision panel models, and the BGR555→RGBA8 LUT build. Re-implemented in C++; the present-time RGB888-input apply path is ours. |
-| `src/gba/gba_rtc.{h,cpp}` | `crates/gba-core/src/{rtc,hostclock}.rs` | Cartridge GPIO port + S-3511A RTC (serial state machine, BCD date/time, Seiko signature detection) and the civil↔linear host-clock helpers (Hinnant day algorithms, public domain). Re-implemented in C++ (Win32 `GetLocalTime` / POSIX `localtime_r`). |
+| `src/runtime/color_lut.{h,cpp}` | `crates/screen/src/{color,profile,lut}.rs` | Screen-color simulation: CIE colorimetry core, measured per-revision panel models, and the BGR555â†’RGBA8 LUT build. Re-implemented in C++; the present-time RGB888-input apply path is ours. |
+| `src/gba/gba_rtc.{h,cpp}` | `crates/gba-core/src/{rtc,hostclock}.rs` | Cartridge GPIO port + S-3511A RTC (serial state machine, BCD date/time, Seiko signature detection) and the civilâ†”linear host-clock helpers (Hinnant day algorithms, public domain). Re-implemented in C++ (Win32 `GetLocalTime` / POSIX `localtime_r`). |
 | `src/gba/audio_shadow.{h,cpp}` | `crates/gba-core/src/shadow.rs` | Engine-agnostic HLE-shadow differential verifier: envelope-correlation self-check vs the canon FIFO stream, probation auto-gain, prove/strike/pause-and-reprobe. Re-implemented in C++. (Permitted under PRINCIPLES.md "Verified-enhancement HLE".) |
 | `src/gba/mp2k_shadow.{h,cpp}` | `crates/gba-core/src/mp2k.rs` | MP2K HLE shadow mixer: float voice re-render (envelope mirror, PCM/DPCM sampling, intra-tick gain interpolation, reverb ring) driving the differential verifier. Re-implemented in C++. |
 
@@ -33,24 +33,13 @@ and those headers satisfy the attribution requirement.
 
 | Our file | Upstream source | What was ported |
 |---|---|---|
-| `src/runtime/bios_hle.{h,cpp}` | `src/gba/bios.c` | GBA BIOS SWI High-Level Emulation: the Div/Sqrt/ArcTan/ArcTan2 fixed-point routines and stall formulas, the LZ77 / Huffman / run-length / diff-unfilter decompressors, BitUnPack, the (float) affine-matrix builders, and MidiKey2Freq. Re-implemented in C++ against this project's `g_cpu` + bus bridge. HLE is opt-in; LLE (the recompiled real BIOS) remains the default and the correctness oracle (PRINCIPLES.md "verified-enhancement HLE"). |
+| `src/runtime/bios_hle.{h,cpp}` | `src/gba/bios.c` | GBA BIOS SWI High-Level Emulation: the Div/Sqrt/ArcTan/ArcTan2 fixed-point routines and stall formulas, the LZ77 / Huffman / run-length / diff-unfilter decompressors, BitUnPack, the (float) affine-matrix builders, and MidiKey2Freq. Re-implemented in C++ against this project's `g_cpu` + bus bridge. |
+| `src/gba/gba_ereader.cpp` | `src/gba/cart/ereader.c` and `include/mgba/internal/gba/cart/ereader.h` in [mGBA 0.10.5](https://github.com/mgba-emu/mgba/tree/0.10.5) | Scanner registers, calibration and raw strip conversion. Copyright 2013-2020 Jeffrey Pfau. |
 
-`src/runtime/bios_hle.{h,cpp}` are derived from mGBA's `src/gba/bios.c` and
-are therefore Covered Software under the MPL-2.0: **those two files are
-licensed MPL-2.0, not PolyForm Noncommercial**, and each carries the Exhibit A
-notice. The full license text is in
+The three files listed above retain the Mozilla Public License 2.0 and
+carry the Exhibit A notice. Their source is available at the paths in
+the table. The license text is in
 [`third_party/MPL-2.0.txt`](third_party/MPL-2.0.txt).
-
-MPL-2.0 is file-scoped weak copyleft, so this does not affect the license of
-the rest of gbarecomp: section 3.3 expressly permits distributing a Larger
-Work under other terms provided the Covered Software stays under the MPL. The
-source-availability requirement (section 3.2) is met by those two files being
-present in this public repository — they *are* the Source Code Form of the
-modified Covered Software. An earlier revision of this notice instead claimed
-the obligation was satisfied by a vendored copy at
-`third_party/mgba/src/gba/bios.c`; that path is gitignored and has never been
-tracked here, so the claim was wrong. Nothing else in this repository is
-MPL-covered.
 
 libmgba itself is linked only into the opt-in oracle binary
 (`-DGBARECOMP_BUILD_ORACLE=ON`), never into a shipping native build.

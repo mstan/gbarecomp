@@ -1,4 +1,4 @@
-// gba_bus.cpp — see gba_bus.h.
+// gba_bus.cpp â€” see gba_bus.h.
 //
 // Region dispatch follows `gba_memory.h::classify()` and uses the
 // canonical mirror behavior from `resolve_offset()`. The hot loop
@@ -219,15 +219,15 @@ bool is_eeprom_addr(uint32_t addr, const GbaSave& save) {
 
 }  // namespace
 
-// ─────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Reads
-// ─────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // GBA open-bus: the value a protected-BIOS / unmapped read returns is the
 // recently pre-fetched opcode. We read it straight from the BIOS/ROM image at
 // the prefetch slot (ARM: word at PC+8; THUMB: the PC+4 halfword mirrored into
 // both halves, per GBATEK). The prefetch source is the same image the CPU is
-// fetching from — never recurse through the bus accessors.
+// fetching from â€” never recurse through the bus accessors.
 uint32_t GbaBus::prefetch_word(uint32_t pc, bool thumb) const {
     auto code32 = [&](uint32_t a) -> uint32_t {
         if (a < 0x00004000u) {
@@ -271,6 +271,7 @@ uint32_t GbaBus::prefetch_word(uint32_t pc, bool thumb) const {
 }
 
 uint8_t GbaBus::read8(uint32_t addr) {
+    if (ereader_ && (addr & 0x0e00ff80u) == 0x0e00ff80u) return ereader_->read_control(addr);
     auto region = classify(addr);
     auto off    = resolve_offset(addr, region);
     switch (region) {
@@ -295,7 +296,7 @@ uint8_t GbaBus::read8(uint32_t addr) {
             if (rom_ && matrix_.translate(off, 1, &physical))
                 return rom_[physical];
             // No-cart open-bus: ROM reads return the cart-address-bus
-            // value (per GBATEK § "GBA Cartridge ROM" — when no cart
+            // value (per GBATEK Â§ "GBA Cartridge ROM" â€” when no cart
             // asserts data, the 16-bit address drives the data lines).
             // read16(0x08000000 + 2N) = N. Byte reads pick the right
             // half. Native must match mGBA here for BIOS-only diff.
@@ -327,6 +328,10 @@ uint8_t GbaBus::read8(uint32_t addr) {
 }
 
 uint16_t GbaBus::read16(uint32_t addr) {
+    if (ereader_ && (addr & 0x0e00ff80u) == 0x0e00ff80u) {
+        return ereader_->read_control(addr) * 0x101u;
+    }
+    if (ereader_ && (addr & 0x0ff80000u) == 0x0df80000u) return ereader_->read(addr);
     auto region = classify(addr);
     auto off    = resolve_offset(addr, region);
     switch (region) {
@@ -389,6 +394,9 @@ uint16_t GbaBus::read16(uint32_t addr) {
 }
 
 uint32_t GbaBus::read32(uint32_t addr) {
+    if (ereader_ && (addr & 0x0e00ff80u) == 0x0e00ff80u) {
+        return ereader_->read_control(addr) * 0x1010101u;
+    }
     auto region = classify(addr);
     auto off    = resolve_offset(addr, region);
     uint32_t v = 0;
@@ -456,9 +464,9 @@ uint32_t GbaBus::read32(uint32_t addr) {
     return 0;
 }
 
-// ─────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Writes
-// ─────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 bool GbaBus::observe_write(Region region, std::size_t off, uint32_t addr,
                            uint8_t width, uint32_t new_value) {
@@ -485,6 +493,7 @@ bool GbaBus::observe_write(Region region, std::size_t off, uint32_t addr,
 }
 
 void GbaBus::write8(uint32_t addr, uint8_t v) {
+    if (ereader_ && (addr & 0x0e00ff80u) == 0x0e00ff80u) return ereader_->write_control(addr,v);
     auto region = classify(addr);
     auto off    = resolve_offset(addr, region);
     if (write_observer_ && observe_write(region, off, addr, 1, v)) return;
@@ -551,6 +560,10 @@ void GbaBus::write8(uint32_t addr, uint8_t v) {
 }
 
 void GbaBus::write16(uint32_t addr, uint16_t v) {
+    if (ereader_ && (addr & 0x0e00ff80u) == 0x0e00ff80u) {
+        ereader_->write_control(addr, static_cast<uint8_t>(v)); return;
+    }
+    if (ereader_ && (addr & 0x0ff80000u) == 0x0df80000u) return ereader_->write(addr,v);
     auto region = classify(addr);
     auto off    = resolve_offset(addr, region);
     if (write_observer_ && observe_write(region, off, addr, 2, v)) return;
@@ -636,6 +649,9 @@ bool GbaBus::dma_copy_ram(uint32_t src, uint32_t dst, uint32_t bytes) {
 }
 
 void GbaBus::write32(uint32_t addr, uint32_t v) {
+    if (ereader_ && (addr & 0x0e00ff80u) == 0x0e00ff80u) {
+        ereader_->write_control(addr, static_cast<uint8_t>(v)); return;
+    }
     auto region = classify(addr);
     auto off    = resolve_offset(addr, region);
     if (write_observer_ && observe_write(region, off, addr, 4, v)) return;

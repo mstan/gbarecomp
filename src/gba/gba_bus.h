@@ -29,6 +29,7 @@
 #include "gba_solar.h"
 #include "gba_rtc.h"
 #include "gba_save.h"
+#include "gba_ereader.h"
 #include "gba_waitstates.h"
 
 namespace gbarecomp::debug { class SnapshotWriter; class SnapshotReader; }
@@ -164,6 +165,8 @@ public:
     GbaAudio&       audio()       { return audio_; }
     const GbaAudio& audio() const { return audio_; }
 
+    void attach_ereader() { ereader_ = std::make_unique<EReader>(io(), save_); }
+    EReader* ereader() { return ereader_.get(); }
     GbaSave&       save()       { return save_; }
     const GbaSave& save() const { return save_; }
 
@@ -376,6 +379,7 @@ private:
     GbaAudio    audio_;
     Mp2kNativeAudit mp2k_native_audit_;
     GbaSave     save_;
+    std::unique_ptr<EReader> ereader_;
     GbaMatrixMemory matrix_;
     GbaRtc      rtc_;
     GbaGyro        gyro_;

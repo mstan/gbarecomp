@@ -105,9 +105,6 @@ GbaMultiplayerSession::GbaMultiplayerSession(GbaSessionConfig config) : config_(
         if (config_.machines.size() > kGbaMaxSessionPlayers ||
             config_.input_machines.size() != config_.machines.size())
             throw std::invalid_argument("expected one seat per handheld and at most four ports");
-        for (const auto& m : config_.machines)
-            if (m.boot != GbaBootSource::Multiboot)
-                throw std::invalid_argument("embedded handhelds require multiboot");
     } else if (!validate_multiplayer_mvp(config_, &error)) throw std::invalid_argument(error);
     for (const auto& descriptor : config_.machines)
         machines_.push_back(std::make_unique<GbaInstance>(descriptor));

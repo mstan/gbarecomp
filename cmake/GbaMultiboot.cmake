@@ -12,11 +12,19 @@ function(gbarecomp_add_multiboot target directory)
         endif()
         list(APPEND sources "${output}/recompiled_0${i}.cpp")
     endforeach()
+    set(base 0x02000000)
+    if(GBARECOMP_LINK_CARTRIDGE)
+        set(base 0x08000000)
+        set(config "${directory}/cartridge.toml")
+        # The default discovery budget is exhausted by the cartridge's
+        # required callbacks before copied ARM modules enter the worklist.
+        set(options --config "${config}" --max-functions 32768)
+    endif()
     add_custom_command(OUTPUT ${sources} "${output}/recompiled.h"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${output}"
-        COMMAND gba_recompile --rom "${program}" --rom-base 0x02000000
-            --entry 0x02000000 --symbols "${seeds}" --codegen-shards 32 --out "${output}"
-        DEPENDS gba_recompile "${program}" "${seeds}" VERBATIM)
+        COMMAND gba_recompile --rom "${program}" --rom-base ${base}
+            --entry ${base} ${options} --symbols "${seeds}" --codegen-shards 32 --out "${output}"
+        DEPENDS gba_recompile "${program}" "${seeds}" ${config} VERBATIM)
     add_library(${target} OBJECT ${sources})
     target_link_libraries(${target} PUBLIC gbarecomp::embedded)
     set_property(TARGET ${target} PROPERTY POSITION_INDEPENDENT_CODE ON)

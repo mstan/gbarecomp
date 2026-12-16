@@ -665,6 +665,7 @@ static void tick_devices_body(gba::GbaBus* bus, gba::GbaPpu* ppu, uint32_t cycle
         GBA_DEVICE_PHASE(0,bus->audio().tick(chunk));
         GBA_DEVICE_PHASE(1,bus->io().tick_timers(chunk));
         GBA_DEVICE_PHASE(2,bus->io().tick_sio(chunk));
+        if (auto* reader = bus->ereader()) reader->tick(chunk);
 
         uint16_t vc_compare = static_cast<uint16_t>(
             (bus->io().dispstat() >> 8) & 0xFFu);

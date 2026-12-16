@@ -9,8 +9,19 @@ typedef struct GbaHost GbaHost;
 // Version of every declaration below. The embedding host checks it once
 // before gba_host_create and refuses a mismatched library; out-structs
 // also carry their caller's size so a stale layout is refused per call.
-#define GBA_HOST_ABI_VERSION 6u
+#define GBA_HOST_ABI_VERSION 7u
 uint32_t gba_host_abi_version(void);
+// path = named card, "" opens picker, NULL polls. Positive strip byte
+// count, 0 cancelled, -1 invalid, -2 picker pending.
+typedef int (*GbaHostCardLoader)(const char*,uint8_t*,unsigned,char*,unsigned,char*,unsigned);
+void gba_host_reader_files(GbaHost*,GbaHostCardLoader);
+bool gba_host_reader_ready(GbaHost*);
+unsigned gba_host_reader_strip(GbaHost*);
+bool gba_host_reader_scan(GbaHost*);
+#if GBARECOMP_HOST_REVIEW
+bool gba_host_reader_card(GbaHost*,const char* path);
+bool gba_host_reader_capture(GbaHost*,uint8_t* rgb);
+#endif
 // All calls use the same host thread. Timestamps are absolute GBA cycles.
 // Bit i attaches a machine to port i. Gaps stay physically disconnected.
 GbaHost* gba_host_create_ports(unsigned mask, const char* identity, bool hidden, bool muted);

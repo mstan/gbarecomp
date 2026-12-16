@@ -23,6 +23,7 @@ public:
     // machine with no firmware image: registers, native BIOS services,
     // native IRQ entry and interrupt waits.
     static void enter_loader(GbaInstance&);
+    void start_cartridge(GbaInstance&);
     unsigned phase() const { return static_cast<unsigned>(phase_); }
     std::uint32_t received() const { return offset_; }
     bool running() const { return phase_ == Phase::Running; }

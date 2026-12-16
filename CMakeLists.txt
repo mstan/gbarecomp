@@ -422,6 +422,7 @@ endif()
 add_library(gbarecomp_gba STATIC
     src/gba/gba_memory.cpp
     src/gba/gba_bus.cpp
+    src/gba/gba_ereader.cpp
     src/gba/gba_waitstates.cpp
     src/gba/gba_matrix_memory.cpp
     src/gba/gba_io.cpp
@@ -836,6 +837,15 @@ if(GBARECOMP_EMBEDDED)
         gbarecomp_add_multiboot(gbarecomp_client "${GBARECOMP_MULTIBOOT_DIR}")
         add_library(gbarecomp_host SHARED src/runtime/gba_host.cpp)
         target_link_gbarecomp_runtime_stack(gbarecomp_host gbarecomp_client)
+        if(GBARECOMP_LINK_CARTRIDGE STREQUAL "e-reader")
+            target_compile_definitions(gbarecomp_host PRIVATE GBARECOMP_EREADER=1)
+            # The embedded SDL2 handheld needs only the software runtime overlay.
+            # Do not link the console launcher's SDL3 or ImGui backend here.
+            target_include_directories(gbarecomp_host PRIVATE "${GBARECOMP_READER_UI_ROOT}/src")
+            target_sources(gbarecomp_host PRIVATE
+                "${GBARECOMP_READER_UI_ROOT}/src/common/recomp_runtime_ui.c"
+                "${GBARECOMP_READER_UI_ROOT}/src/common/launcher_theme_overrides.c")
+        endif()
         target_include_directories(gbarecomp_host PUBLIC src/runtime)
         file(SHA1 "${GBARECOMP_MULTIBOOT_DIR}/program.bin" program_sha1)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${GBARECOMP_MULTIBOOT_DIR}/program.bin")

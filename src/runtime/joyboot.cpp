@@ -35,6 +35,12 @@ void JoyBoot::enter_loader(GbaInstance& m) {
     m.bus.io().write8(0x300, 1);
 }
 
+void JoyBoot::start_cartridge(GbaInstance& m) {
+    enter_loader(m); // shared native BIOS state and supervisor/IRQ stacks
+    m.execution.cpu.R[15] = 0x08000000;
+    phase_ = Phase::Running;
+}
+
 bool JoyBoot::request(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsigned rx, std::uint8_t* finish) {
     *finish = 0;
     if (running()) {

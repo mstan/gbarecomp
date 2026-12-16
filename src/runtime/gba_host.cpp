@@ -30,8 +30,15 @@
 #include <mutex>
 #include <thread>
 
+#include "reader_panel.h"
 namespace {
 using namespace gbarecomp;
+#if defined(GBARECOMP_EREADER)
+constexpr bool reader = true;
+#else
+constexpr bool reader = false;
+#endif
+
 void check(bool success) {
     if (!success) throw std::runtime_error(SDL_GetError());
 }
@@ -42,6 +49,12 @@ struct Picture {
 };
 using Pictures = std::array<Picture,4>;
 struct Screen {
+    ReaderPanel* panel{};
+    bool hidden{};
+#if GBARECOMP_HOST_REVIEW
+    std::atomic_int* request{};
+    uint8_t* snapshot{};
+#endif
     SDL_Window* window{};
     SDL_Renderer* renderer{};
     SDL_Texture* activation{};
@@ -57,6 +70,7 @@ struct Screen {
     Picture previous;
     bool interpolate=false;
     ~Screen() {
+        if (panel && !hidden) panel->close();
         if (activation && SDL_GL_BindTexture(activation,nullptr,nullptr)==0)
             SDL_GL_UnbindTexture(activation);
         gpu.reset();
@@ -123,12 +137,14 @@ struct Screen {
                     throw std::invalid_argument("Invalid handheld capture frame");
             }
         }
-        const auto name = "Game Boy Advance - Player " + std::to_string(player);
+        const auto name = panel ? std::string("e-Reader") : "Game Boy Advance - Player " + std::to_string(player);
         window = SDL_CreateWindow(name.c_str(), bounds.x + 12 + slot*(width+24),
             bounds.y+bounds.h-height-24, width, height,
-            SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+            SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (hidden?SDL_WINDOW_HIDDEN:0));
         check(window);
-        arrange(slot,count,saved);
+        if (panel && !hidden) panel->open(window);
+        if (!hidden) arrange(slot,count,saved);
+        else SDL_SetWindowSize(window,240,160);
         renderer = SDL_CreateRenderer(window,-1,SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE);
         check(renderer);
         activation = SDL_CreateTexture(renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_TARGET,1,1);
@@ -140,6 +156,7 @@ struct Screen {
     }
     void draw(const Picture& picture,bool midpoint) {
         if (midpoint && !between(picture)) return;
+        if (panel && !hidden) panel->refresh(window);
         if (!window || last_frame == picture.number) return;
         const auto& frame = picture.frame;
         if (!frame) return;
@@ -167,8 +184,9 @@ struct Screen {
         check(texture && SDL_RenderClear(renderer)==0);
         if (dw>0 && dh>0) {
             const double aspect=std::clamp(double(aw)/ah,1.5,double(limit)/160);
-            const int w=std::min(dw,int(dh*aspect+0.5));
-            const int h=std::min(dh,int(dw/aspect+0.5));
+            const int whole=panel ? std::min(dw/240,dh/160) : 0;
+            const int w=whole ? whole*240 : std::min(dw,int(dh*aspect+0.5));
+            const int h=whole ? whole*160 : std::min(dh,int(dw/aspect+0.5));
             const SDL_Rect destination{(dw-w)/2,(dh-h)/2,w,h};
             if (scale>1)
                 check(SDL_SetTextureScaleMode(texture,SDL_ScaleModeLinear)==0);
@@ -194,6 +212,12 @@ struct Screen {
             std::fprintf(stderr,"[handheld] player=%u id=%u flags=%x size=%dx%d view=%ux160 presents=%u scale=%u generated=%u\n",
                          player,SDL_GetWindowID(window),SDL_GetWindowFlags(window),w,h,logical,presents,scale,generated);
         }
+#if GBARECOMP_HOST_REVIEW
+        if (request && *request==1 && dw==240 && dh==160 &&
+            !SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_RGB24,snapshot,240*3))
+            *request=2;
+#endif
+        if (panel && !hidden) panel->draw(renderer);
         SDL_RenderPresent(renderer);
         if (!midpoint) {
             last_frame = picture.number;
@@ -226,6 +250,26 @@ struct Mixer {
     }
 };
 struct Port {
+    std::vector<uint8_t> cartridge;
+    std::filesystem::path backup;
+    void save_flash() {
+        if (backup.empty() || !session) return;
+        auto& save=session->input_machine(0).bus.save();
+        if (!save.dirty()) return;
+        auto bytes=save.flash_bytes();
+        auto tmp=backup;
+        tmp+=".tmp";
+        std::ofstream out(tmp,std::ios::binary|std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+        out.close();
+        if (!out) throw std::runtime_error("Could not save e-Reader flash");
+        std::filesystem::rename(tmp,backup);
+        save.clear_dirty();
+    }
+    ~Port() {
+        try { save_flash(); }
+        catch (const std::exception& error) { std::fprintf(stderr,"[handheld] %s\n",error.what()); }
+    }
     std::unique_ptr<GbaMultiplayerSession> session;
     JoyBoot boot;
     MarginScene pending_scene{}, scene{};
@@ -239,6 +283,21 @@ struct Port {
         session->set_native_slices(true);
         session->machine(id).ppu.set_native_draw_enabled(true);
         boot=JoyBoot{};
+        if (!cartridge.empty()) {
+            auto& m=session->machine(id);
+            m.bus.set_rom(cartridge.data(),cartridge.size());
+            auto& save=m.bus.save();
+            save.configure_flash(128*1024);
+            if (std::filesystem::exists(backup)) {
+                std::ifstream in(backup,std::ios::binary);
+                std::vector<uint8_t> bytes(save.flash_size());
+                if (!in.read(reinterpret_cast<char*>(bytes.data()),bytes.size()) ||
+                    in.peek()!=EOF || !save.load_flash_bytes(bytes.data(),bytes.size()))
+                    throw std::runtime_error("Unreadable e-Reader backup");
+            }
+            m.bus.attach_ereader();
+            boot.start_cartridge(m);
+        }
         pending_scene.count=scene.count=0;
         if (mixer.stream) SDL_AudioStreamClear(mixer.stream);
     }
@@ -250,12 +309,20 @@ struct Port {
         } catch (const JoyBoot::HardReset&) {
             std::fprintf(stderr,"[handheld] multiboot hard reset after %llu transfers\n",
                          static_cast<unsigned long long>(transfers));
+            save_flash();
             boot_receiver(session->input_machine(0).descriptor);
+            if (!cartridge.empty()) start=now;
         }
     }
 };
 }
 struct GbaHost {
+    ReaderPanel panel;
+    bool hidden{};
+#if GBARECOMP_HOST_REVIEW
+    std::atomic_int request{};
+    std::array<uint8_t,240*160*3> snapshot{};
+#endif
     unsigned count{}; // port range, including holes
     unsigned active_count{};
     // This filters presentation only. Every port still receives its own
@@ -298,11 +365,19 @@ struct GbaHost {
         check(SDL_InitSubSystem(SDL_INIT_VIDEO)==0);
         initialized=true;
         std::ifstream saved;
-        if (!layout.empty()) saved.open(layout);
+        if (!hidden && !layout.empty()) saved.open(layout);
         unsigned slot=0;
         for (unsigned i=0;i<count;++i) {
             if (!visible(i)) continue;
             screens[i]=std::make_unique<Screen>();
+            screens[i]->hidden=hidden;
+            if (reader) screens[i]->panel=&panel;
+#if GBARECOMP_HOST_REVIEW
+            if (reader && hidden) {
+                screens[i]->request=&request;
+                screens[i]->snapshot=snapshot.data();
+            }
+#endif
             screens[i]->open(i,slot++,window_count(),&saved);
         }
     }
@@ -325,6 +400,7 @@ struct GbaHost {
     bool events() {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
+            if (reader && !hidden) panel.events(e);
             if (e.type==SDL_KEYDOWN && e.key.keysym.sym==SDLK_HOME &&
                 (e.key.keysym.mod&KMOD_CTRL) && !e.key.repeat) {
                 unsigned slot=0;
@@ -421,7 +497,7 @@ struct GbaHost {
     void start_video() {
         video=true;
         SDL_SetMainReady();
-        if (const char* file=std::getenv("GCNLLR_HANDHELD_LAYOUT"))
+        if (const char* file=std::getenv("GCNLLR_HANDHELD_LAYOUT"); file && !hidden)
             layout=std::filesystem::u8path(file);
 #ifdef _WIN32
         worker=std::thread(&GbaHost::run_video,this);
@@ -552,14 +628,14 @@ static GbaHost* create_host(unsigned mask, const char* identity, bool hidden, bo
     if (!path) throw std::runtime_error("Missing original multiboot input");
     std::ifstream source(std::filesystem::u8path(path),std::ios::binary|std::ios::ate);
     const std::streamoff length=source.tellg();
-    if (length<=0 || length>0x40000) throw std::runtime_error("Invalid multiboot input size");
+    if (length<=0 || (reader ? length<0x800000 || length>0x840000 : length>0x40000)) throw std::runtime_error("Invalid multiboot input size");
     std::vector<uint8_t> image(static_cast<size_t>(length));
     source.seekg(0);
     if (!source.read(reinterpret_cast<char*>(image.data()),length))
         throw std::runtime_error("Incomplete multiboot input");
     auto digest=gba::sha1(image.data(),image.size()).hex();
     if (digest!=GBARECOMP_PROGRAM_SHA1 ||
-        !runtime_bind_multiboot_image(image.data(),uint32_t(image.size()),digest.c_str()))
+        !(reader ? runtime_bind_native_ram_image : runtime_bind_multiboot_image)(image.data(),uint32_t(image.size()),digest.c_str()))
         throw std::runtime_error("Multiboot program does not match compiled code");
     auto host=std::make_unique<GbaHost>();
     host->count=count;
@@ -573,9 +649,23 @@ static GbaHost* create_host(unsigned mask, const char* identity, bool hidden, bo
         ++host->active_count;
         auto& p=host->ports[i];
         p=std::make_unique<Port>();
-        p->boot_receiver({i,identity,{},GbaBootSource::Multiboot});
+        if (reader) {
+            if (mask!=(1u<<i)) throw std::invalid_argument("Expected a single reader");
+            // Compilation may include the disc program as a separate RAM
+            // template. Only the retail cartridge belongs on the bus.
+            image.resize(0x800000);
+            digest=gba::sha1(image.data(),image.size()).hex();
+            p->cartridge=std::move(image);
+            p->backup=std::filesystem::u8path(path).parent_path()/("reader-"+digest+".sav");
+            p->boot_receiver({i,identity,digest,GbaBootSource::Cartridge});
+        } else p->boot_receiver({i,identity,{},GbaBootSource::Multiboot});
     }
     host->sound=!muted;
+    host->hidden=hidden;
+#if GBARECOMP_HOST_REVIEW
+    if (hidden && reader) host->start_video();
+#endif
+    if (reader) on_boot=false;
     host->pending_output=!hidden && on_boot;
     if (!hidden && !on_boot) host->start_output();
     return host.release();
@@ -692,7 +782,8 @@ extern "C" int gba_host_update(GbaHost* host, std::uint64_t now, const std::uint
         host->stage(GBA_HOST_STAGE_ADVANCE);
         p.advance(now);
         auto& m=p.session->machine(i);
-        m.bus.io().set_keyinput(~keys[i] & 0x3ff);
+        const unsigned pad=reader ? (host->hidden ? keys[i] : 0) | host->panel.update(*m.bus.ereader()) : keys[i];
+        m.bus.io().set_keyinput(~pad & 0x3ff);
         host->stage(GBA_HOST_STAGE_DRAW);
         if (!p.boot.running()) p.scene.count=0;
         else if (host->pending_output) host->start_output();
@@ -768,6 +859,27 @@ extern "C" bool gba_host_totals(GbaHost* host, GbaHostTotals* out) {
     *out=s;
     return true;
 }
+extern "C" void gba_host_reader_files(GbaHost* h,GbaHostCardLoader load) {
+    if (!reader || !h || !load) return;
+    h->panel.load=load;
+    if (const char* path=std::getenv("GCNLLR_READER_CARD"); path && *path) h->panel.select(path);
+}
+extern "C" bool gba_host_reader_ready(GbaHost* h) { return reader && h && h->panel.ready(); }
+extern "C" unsigned gba_host_reader_strip(GbaHost* h) { return reader && h ? h->panel.index()+1 : 0; }
+extern "C" bool gba_host_reader_scan(GbaHost* h) { return reader && h && h->panel.request(); }
+#if GBARECOMP_HOST_REVIEW
+extern "C" bool gba_host_reader_card(GbaHost* host,const char* path) {
+    return reader && host && host->hidden && host->panel.load && path && *path && host->panel.select(path);
+}
+extern "C" bool gba_host_reader_capture(GbaHost* h,uint8_t* rgb) {
+    if (!reader || !h || !h->hidden) return false;
+    if (!rgb) { h->request=1; return true; }
+    if (h->request!=2) return false;
+    std::copy(h->snapshot.begin(),h->snapshot.end(),rgb);
+    h->request=0;
+    return true;
+}
+#endif
 extern "C" void gba_host_destroy(GbaHost* host) {
     if (!host) return;
     delete host;
