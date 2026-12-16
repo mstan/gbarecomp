@@ -98,9 +98,8 @@ function(gbarecomp_target_runtime target_name)
         "${_core}/src/armv4t" "${_core}/src/gba"
         "${_core}/src/runtime" "${_core}/src/debug")
     target_link_gbarecomp_runtime_stack(${target_name} ${ARGN})
-    if(NOT ANDROID)
-        # Every consumer gets the relocatable self-heal ABI, including titles
-        # that have not moved to the new game declaration yet.
+    if(NOT ANDROID AND GBARECOMP_BUILD_PROFILE STREQUAL quick)
+        # Only engineering builds can compile overlays at runtime.
         file(GLOB _abi_headers "${_core}/src/armv4t/*.h")
         list(APPEND _abi_headers "${_core}/src/runtime/overlay_runtime_arm.h")
         add_custom_command(TARGET ${target_name} POST_BUILD

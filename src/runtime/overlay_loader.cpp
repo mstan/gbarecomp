@@ -448,6 +448,11 @@ void overlay_loader_init(const std::string& cache_root,
     return;
 #endif
 
+#if defined(GBARECOMP_PRECOMPILED_ONLY)
+    s_active = false;
+    std::printf("self_heal_recompile=DISABLED (precompiled build)\n");
+    return;
+#endif
     // Self-improving native healing is a build-time default with an env
     // override. Dynamic/overlay-heavy games can keep it ON; fixed-ROM games
     // with proven static coverage can default it OFF so player runs never spawn

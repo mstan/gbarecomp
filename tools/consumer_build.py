@@ -200,7 +200,7 @@ def main(argv=None):
     parser.add_argument("--staged-pins", action="store_true",
                         help="Quick preview only: validate clean engine/UI sources against index gitlinks")
     parser.add_argument("--package", action="store_true")
-    parser.add_argument("--profile", choices=("quick", "release"),
+    parser.add_argument("--profile", choices=("quick", "review", "release"),
                         help="Default: release when packaging, otherwise quick")
     parser.add_argument("--version", help="Release version override; otherwise use release.json")
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=2)
@@ -214,7 +214,7 @@ def main(argv=None):
     if args.staged_pins and (args.package or args.profile != "quick"):
         parser.error("--staged-pins is only for quick, unpackaged preview builds")
     if args.package and args.profile != "release":
-        parser.error("Packaging requires --profile release; quick builds are for iteration and review")
+        parser.error("Packaging requires --profile release")
     root = args.project_root.resolve()
     meta = json.loads((root / "release.json").read_text())
     try:

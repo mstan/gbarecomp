@@ -171,15 +171,6 @@ def stage_hqx(build, stage, cache):
             raise ValueError('Enabled HQx requires its complete staged corresponding source and notices')
     stage_relative_files(build, stage, {module: module, 'third-party/hqx': 'third-party/hqx'}, 'HQx runtime')
 
-def stage_windows_overlay_toolchain(engine, build, stage):
-    """Use the existing pinned TinyCC recipe, including its complete headers/tree."""
-    shell = shutil.which('pwsh') or shutil.which('powershell')
-    if not shell:
-        raise ValueError('Windows packaging requires PowerShell for tools/fetch_tcc.ps1')
-    run(shell, '-NoProfile', '-NonInteractive', '-File', engine/'tools/fetch_tcc.ps1',
-        '-Toolchain', stage/'overlay_toolchain', '-EngineRoot', engine,
-        '-CacheDir', build/'release-toolchain-cache')
-
 def rasterize_android_icon(source, destination, size=256):
     """Move the existing filled M/L/H/V/Z Android-vector icon recipe here."""
     import struct
@@ -333,12 +324,8 @@ def main():
     shutil.copy2(build/exe,stage/exe)
     if (build/'assets').is_dir():
         shutil.copytree(build/'assets',stage/'assets')
-    if (build/'overlay_toolchain').is_dir():
-        shutil.copytree(build/'overlay_toolchain',stage/'overlay_toolchain')
     try:
         stage_hqx(build, stage, cache)
-        if windows:
-            stage_windows_overlay_toolchain(engine, build, stage)
     except (OSError, ValueError) as error:
         p.error(str(error))
     if mods:

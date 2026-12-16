@@ -51,12 +51,16 @@ The engine settings are:
 
 | Setting | Default | Other named selection |
 |---|---|---|
-| `GBARECOMP_BUILD_PROFILE` | `quick`, for iteration and review | `release`, optimized distribution |
+| `GBARECOMP_BUILD_PROFILE` | `quick`, for engineering | `review`, optimized diagnostics, or `release`, optimized distribution |
 | `GBARECOMP_EXECUTION_PROFILE` | `hle`, host-native services | `lle`, reference; `qa-stop`, stop on a dispatch miss |
 
-Quick builds use `-O1`; release builds use `-O3`. Titles set neither.
+Quick builds use `-O1`. For a developer-run playtest, select
+`tools/build_game.py --profile review` with the usual game arguments.
+Both review and release use `-O3` and omit runtime compilation and its headers.
+Review keeps the development diagnostics and supports explicit
+`--tcp-observe` for pause, resume and state controls. Packaging requires release.
 The engine's `GBARECOMP_DEBUG_RINGS` property enables development rings in
-quick builds and compiles them out of player builds. Environment variables
+quick and review builds and compiles them out of player builds. Environment variables
 cannot arm a ring or disable fallback in a player build. Normal builds always
 link the counted interpreter fallback; a dispatch miss continues through it.
 Startup and exit logs name the selected profiles; the exit path audit reports
@@ -172,8 +176,8 @@ The same tool's `--qa-stop` and `--lle` modes validate named qualification and
 interpreter-reference builds; legacy strict environment switches do nothing.
 
 The shared packager stages an enabled HQx runtime module with its complete
-corresponding source and notices. Windows packages use the existing pinned
-TinyCC 0.9.27 recipe for the complete overlay compiler and headers. Packaging
+corresponding source and notices. Player packages omit the engineering
+overlay compiler and headers, even when reusing a local build tree. Packaging
 caches remain in the build tree. Linux AppImages accept committed PNG or SVG
 icons, or the supported filled-path Android vector XML used by an existing
 title; the shared packager performs that existing XML-to-PNG conversion.

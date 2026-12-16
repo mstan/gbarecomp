@@ -655,11 +655,13 @@ if(GBARECOMP_RUNTIME_UI_ROOT AND
         recomp_target_runtime_ui_sdlrenderer2(gbarecomp_runtime)
     endif()
 endif()
-# Bake the gbarecomp source root so the Stage-2 runtime compiler can find the
-# overlay shim headers (src/runtime + src/armv4t) when it invokes g++ or the
-# bundled tcc on a healed function. CMAKE_CURRENT_SOURCE_DIR is the gbarecomp
-# worktree root even
-# when a game project (MinishCapRecomp) pulls us in via add_subdirectory.
+# Keep runtime compilation out of distributed builds and review candidates,
+# even if a developer has an environment override on the machine.
+if(NOT GBARECOMP_BUILD_PROFILE STREQUAL quick)
+    set_property(SOURCE src/runtime/overlay_loader.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS GBARECOMP_PRECOMPILED_ONLY=1)
+    set(GBARECOMP_SELFHEAL_RECOMPILE_DEFAULT OFF)
+endif()
 target_compile_definitions(gbarecomp_runtime PRIVATE
     GBARECOMP_SRC_DIR="."
     GBARECOMP_SELFHEAL_RECOMPILE_DEFAULT=$<BOOL:${GBARECOMP_SELFHEAL_RECOMPILE_DEFAULT}>)

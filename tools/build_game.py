@@ -26,7 +26,7 @@ def main():
     p.add_argument('--cache-dir', type=Path)
     p.add_argument('--engine', type=Path, help='Explicit engine preview checkout during integration')
     p.add_argument('--ui', type=Path, help='Explicit shared launcher preview checkout')
-    p.add_argument('--profile', choices=('quick', 'release'), default='quick')
+    p.add_argument('--profile', choices=('quick', 'review', 'release'), default='quick')
     p.add_argument('--execution-profile', choices=('hle', 'lle', 'qa-stop'), default='hle')
     p.add_argument('--jobs', type=int, default=2)
     p.add_argument('--mingw-root', type=Path, default=Path('C:/msys64/mingw64') if os.name == 'nt' else None)
