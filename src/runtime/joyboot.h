@@ -24,6 +24,12 @@ public:
     // native IRQ entry and interrupt waits.
     static void enter_loader(GbaInstance&);
     void start_cartridge(GbaInstance&);
+    std::uint32_t checkpoint_digest() const {
+        std::uint32_t value=phase();
+        for (std::uint32_t word : {seed_,size_,offset_,std::uint32_t(crc_)})
+            value=(value^word)*16777619u;
+        return value;
+    }
     unsigned phase() const { return static_cast<unsigned>(phase_); }
     std::uint32_t received() const { return offset_; }
     bool running() const { return phase_ == Phase::Running; }

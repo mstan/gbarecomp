@@ -317,6 +317,7 @@ struct Port {
 };
 }
 struct GbaHost {
+    bool replaying{};
     ReaderPanel panel;
     bool hidden{};
 #if GBARECOMP_HOST_REVIEW
@@ -784,6 +785,10 @@ extern "C" int gba_host_update(GbaHost* host, std::uint64_t now, const std::uint
         auto& m=p.session->machine(i);
         const unsigned pad=reader ? ((host->hidden || host->panel.accepts_pad()) ? keys[i] : 0) | host->panel.update(*m.bus.ereader()) : keys[i];
         m.bus.io().set_keyinput(~pad & 0x3ff);
+        if (host->replaying) {
+            p.session->discard_audio_output();
+            continue;
+        }
         host->stage(GBA_HOST_STAGE_DRAW);
         if (!p.boot.running()) p.scene.count=0;
         else if (host->pending_output) host->start_output();
@@ -793,6 +798,7 @@ extern "C" int gba_host_update(GbaHost* host, std::uint64_t now, const std::uint
         if (host->audio) p.mixer.mix(m.bus.audio(),mix,length);
         else p.session->discard_audio_output();
     }
+    if (host->replaying) return true;
     if (host->video) {
         host->stage(GBA_HOST_STAGE_DRAW);
         if (!host->submit(std::move(pictures))) return false;
@@ -883,3 +889,60 @@ extern "C" void gba_host_destroy(GbaHost* host) {
     if (!host) return;
     delete host;
 }
+
+// Windows, render queues and sound streams stay attached to the live host.
+// JoyBoot holds the download seed, offset and checksum outside the GBA bus.
+struct GbaHostCheckpoint {
+    struct SavedPort {
+        std::vector<uint8_t> state;
+        gbarecomp::JoyBoot boot;
+        uint64_t start{};
+        MarginScene pending{},scene{};
+    };
+    GbaHost* owner{};
+    std::array<SavedPort,4> ports;
+    uint32_t digest=2166136261u;
+};
+extern "C" GbaHostCheckpoint* gba_host_capture(GbaHost* h) try {
+    if (!h || reader) return nullptr;
+    auto image=std::make_unique<GbaHostCheckpoint>();
+    image->owner=h;
+    for (unsigned i=0;i<h->count;i++) {
+        if (!h->ports[i]) continue;
+        auto& p=*h->ports[i];
+        auto& out=image->ports[i];
+        out.state=p.session->save_state();
+        out.boot=p.boot;out.start=p.start;
+        out.pending=p.pending_scene;out.scene=p.scene;
+        for (uint32_t word : {i,out.boot.checkpoint_digest(),uint32_t(out.start),
+                 uint32_t(out.start>>32),gbarecomp::GbaMultiplayerSession::state_digest(out.state)})
+            image->digest=(image->digest^word)*16777619u;
+    }
+    return image.release();
+} catch (const std::exception& e) {
+    std::fprintf(stderr,"[handheld] capture failed: %s\n",e.what());
+    return nullptr;
+}
+extern "C" bool gba_host_restore(GbaHost* h,const GbaHostCheckpoint* image) try {
+    if (!h || !image || image->owner!=h || reader) return false;
+    for (unsigned i=0;i<h->count;i++) {
+        if (!h->ports[i]) continue;
+        auto& p=*h->ports[i];
+        const auto& in=image->ports[i];
+        std::string error;
+        if (!p.session->load_state(in.state,&error)) {
+            std::fprintf(stderr,"[handheld] restore failed: %s\n",error.c_str());
+            return false;
+        }
+        p.session->machine(i).ppu.set_native_draw_enabled(true);
+        p.boot=in.boot;p.start=in.start;
+        p.pending_scene=in.pending;p.scene=in.scene;
+    }
+    return true;
+} catch (const std::exception& e) {
+    std::fprintf(stderr,"[handheld] restore failed: %s\n",e.what());
+    return false;
+}
+extern "C" uint32_t gba_host_checkpoint_digest(const GbaHostCheckpoint* s) { return s?s->digest:0; }
+extern "C" void gba_host_checkpoint_close(GbaHostCheckpoint* s) { delete s; }
+extern "C" void gba_host_replaying(GbaHost* h,bool enabled) { if (h) h->replaying=enabled; }

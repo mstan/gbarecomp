@@ -118,6 +118,14 @@ typedef struct GbaHostTotals {
     uint64_t instruction_ticks, block_boundaries, bus_calls, device_runs, scanlines;
 } GbaHostTotals;
 bool gba_host_totals(GbaHost*, GbaHostTotals*);
+// Same-host multiboot checkpoints. The owner captures and restores all ports
+// between Joy Bus operations. A failed restore must abort or restore a backup.
+typedef struct GbaHostCheckpoint GbaHostCheckpoint;
+GbaHostCheckpoint* gba_host_capture(GbaHost*);
+bool gba_host_restore(GbaHost*, const GbaHostCheckpoint*);
+uint32_t gba_host_checkpoint_digest(const GbaHostCheckpoint*);
+void gba_host_checkpoint_close(GbaHostCheckpoint*);
+void gba_host_replaying(GbaHost*, bool);
 void gba_host_destroy(GbaHost*);
 #ifdef __cplusplus
 }
