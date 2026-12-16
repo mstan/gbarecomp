@@ -233,7 +233,7 @@ void test_obj_color_effects_follow_bldcnt() {
         };
         store16(&f.oam[0], 0x0000);  // Ordinary red 8x8 OBJ0 over BG0.
         store16(&f.oam[8], 0x0200);
-        // Fire Emblem's screen fade: all layers 1st and 2nd targets, darken.
+        // A whole-screen fade: all layers 1st and 2nd targets, darken, BLDALPHA 0.
         expect(0x1140, 0x3fff, 0x0000, 8, 132, 0, 0, "darken fade must darken OBJ, not alpha-blend it to black");
         expect(0x1140, 0x3fff, 0x0000, 0, 255, 0, 0, "BLDY=0 darken must leave OBJ unchanged, not black");
         expect(0x1140, 0x3fbf, 0x0000, 8, 255, 132, 132, "brighten must brighten an OBJ 1st target");
