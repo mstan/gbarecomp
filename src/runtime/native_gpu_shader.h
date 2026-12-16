@@ -147,8 +147,23 @@ bool background(int layer,int x,int y,int dispcnt,out uint color,out int key) {
                 x=x<camera.y ? camera.y+((x-camera.y)&7) : camera.z-8+((x-camera.z)&7);
             }
         } else if (expanded!=0 && (x<0 || x>=240)) return false;
-        int tx=(x+scroll+midpoint(meta(135)[layer],sub_x))&(width-1);
-        int ty=(y+(half_at(18+layer*4)&511)+midpoint(meta(136)[layer],sub_y))&(height-1);
+        int dx=midpoint(meta(135)[layer],sub_x),dy=midpoint(meta(136)[layer],sub_y);
+        // An authored margin carries a tile entry per screen sample. Move
+        // that lookup with the pixel, including crossings of the native edge.
+        // Otherwise the first column of a tile can come from its neighbor.
+        if((row_flags&4)!=0 && (dx!=0 || dy!=0) && (background_sample.z&2)==0) {
+            int px=clamp(physical_x+dx,0,view_width-1);
+            int py=clamp(row_id+dy,0,textureSize(policy_plane,0).y-1);
+            ivec4 shifted=texelFetch(policy_plane,ivec2(layer*view_width+px,py),0);
+            if(((background_sample.z|shifted.z)&8)!=0) {
+                if((shifted.z&1)!=0)return false;
+                background_sample=shifted;
+                dx=px-physical_x;
+                dy=py-row_id;
+            }
+        }
+        int tx=(x+scroll+dx)&(width-1);
+        int ty=(y+(half_at(18+layer*4)&511)+dy)&(height-1);
         int cx=tx/8,cy=ty/8;
         int offset=screen+((cx/32)+(cy/32)*(width/256))*2048+((cy&31)*32+(cx&31))*2;
         if(offset+1>=98304)return false;
