@@ -9,12 +9,14 @@ typedef struct GbaHost GbaHost;
 // Version of every declaration below. The embedding host checks it once
 // before gba_host_create and refuses a mismatched library; out-structs
 // also carry their caller's size so a stale layout is refused per call.
-#define GBA_HOST_ABI_VERSION 7u
+#define GBA_HOST_ABI_VERSION 8u
 uint32_t gba_host_abi_version(void);
 // path = named card, "" opens picker, NULL polls. Positive strip byte
 // count, 0 cancelled, -1 invalid, -2 picker pending.
 typedef int (*GbaHostCardLoader)(const char*,uint8_t*,unsigned,char*,unsigned,char*,unsigned);
-void gba_host_reader_files(GbaHost*,GbaHostCardLoader);
+// Ten SDL scancodes in GBA key register order. A physical gamepad
+// supplies the existing per-field key mask instead of local keyboard events.
+void gba_host_reader_files(GbaHost*,GbaHostCardLoader,const int* keys,bool pad);
 bool gba_host_reader_ready(GbaHost*);
 unsigned gba_host_reader_strip(GbaHost*);
 bool gba_host_reader_scan(GbaHost*);

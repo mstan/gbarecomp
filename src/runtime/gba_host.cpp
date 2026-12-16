@@ -782,7 +782,7 @@ extern "C" int gba_host_update(GbaHost* host, std::uint64_t now, const std::uint
         host->stage(GBA_HOST_STAGE_ADVANCE);
         p.advance(now);
         auto& m=p.session->machine(i);
-        const unsigned pad=reader ? (host->hidden ? keys[i] : 0) | host->panel.update(*m.bus.ereader()) : keys[i];
+        const unsigned pad=reader ? ((host->hidden || host->panel.accepts_pad()) ? keys[i] : 0) | host->panel.update(*m.bus.ereader()) : keys[i];
         m.bus.io().set_keyinput(~pad & 0x3ff);
         host->stage(GBA_HOST_STAGE_DRAW);
         if (!p.boot.running()) p.scene.count=0;
@@ -859,10 +859,9 @@ extern "C" bool gba_host_totals(GbaHost* host, GbaHostTotals* out) {
     *out=s;
     return true;
 }
-extern "C" void gba_host_reader_files(GbaHost* h,GbaHostCardLoader load) {
-    if (!reader || !h || !load) return;
-    h->panel.load=load;
-    if (const char* path=std::getenv("GCNLLR_READER_CARD"); path && *path) h->panel.select(path);
+extern "C" void gba_host_reader_files(GbaHost* h,GbaHostCardLoader load,const int* keys,bool pad) {
+    if (!reader || !h || !load || !keys) return;
+    h->panel.initialize(load,keys,pad);
 }
 extern "C" bool gba_host_reader_ready(GbaHost* h) { return reader && h && h->panel.ready(); }
 extern "C" unsigned gba_host_reader_strip(GbaHost* h) { return reader && h ? h->panel.index()+1 : 0; }
