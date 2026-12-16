@@ -31,6 +31,12 @@ steps, input and audio remain on the original game clock.
 
 ## Trusted native mod state
 
+Set package `save_compatibility = "copy"` for content that should keep
+separate progress. Any enabled feature in such a package routes the native
+save to a sibling ending in `.mods.sav`, including for a configured path.
+Play seeds it once from the regular save if present. Packages requesting a
+copy share that file. Disabling all of them returns to the regular save.
+
 Package selection remains `mods/state.toml`; it is not save data. Trusted
 game-linked providers that need mutable native state register at startup with
 `gbarecomp::debug::register_mod_state_provider` into the bounded process-wide

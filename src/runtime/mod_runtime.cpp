@@ -128,6 +128,7 @@ struct CheatRecord {
 };
 
 struct Package {
+    bool copy_save = false;
     uint32_t format_version = 0;
     std::string id;
     std::string version;
@@ -555,6 +556,7 @@ bool read_manifest(const fs::path& path, Package& out, std::string* error) {
                              string_value == "declarative";
                 } else if (key == "save_compatibility") {
                     parsed = parse_string(value, string_value);
+                    out.copy_save = string_value == "copy";
                 } else known = false;
                 break;
             case Section::Target:
@@ -1432,8 +1434,7 @@ int provider_package_get(void*, int index,
         [&](const Diagnostic& diagnostic) {
             return diagnostic.package_id == package.id;
         });
-    copy_text(out->status, out->has_error ? "Needs attention" :
-                   (out->enabled ? "Enabled" : "Installed"));
+    copy_text(out->status, out->has_error ? "Needs attention" : "");
     return 1;
 }
 
@@ -1646,8 +1647,7 @@ int provider_feature_get(void*, int index,
             return diagnostic.package_id == package.id &&
                    diagnostic.feature_id == feature.id;
         });
-    copy_text(out->status, out->has_error ? "Needs attention" :
-                   (out->enabled ? "Enabled" : "Disabled"));
+    copy_text(out->status, out->has_error ? "Needs attention" : "");
     return 1;
 }
 
@@ -2046,6 +2046,22 @@ bool mod_runtime_commit_impl(const fs::path& rom_path, bool allow_picker,
 
 bool mod_runtime_commit(const fs::path& rom_path, std::string* error) {
     return mod_runtime_commit_impl(rom_path, false, error);
+}
+
+bool mod_runtime_save_copy(bool include_disabled) {
+    auto& runtime = state();
+    for (const auto& item : runtime.packages) {
+        const auto* package = selected_package(runtime, item.first);
+        if (!package || !package->copy_save || !target_matches(*package, runtime)) continue;
+        if (include_disabled) return true;
+        for (const auto& feature : package->features)
+            if (feature_enabled(runtime, *package, feature)) return true;
+    }
+    return false;
+}
+
+fs::path mod_save_copy_path(fs::path original) {
+    return original.replace_extension(".mods.sav");
 }
 
 int mod_runtime_saved_diagnostic_replay_enabled(const fs::path& root) {

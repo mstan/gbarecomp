@@ -39,6 +39,11 @@ bool mod_runtime_commit(const std::filesystem::path& rom_path = {},
 // Reset game-owned mod state, then invoke the committed trusted plugins.
 void mod_runtime_activate_plugins();
 
+// The launcher and Play use the same path for modded progress. A staged
+// selection may change the displayed path but never creates a file.
+bool mod_runtime_save_copy(bool include_disabled = false);
+std::filesystem::path mod_save_copy_path(std::filesystem::path original);
+
 const RecompLauncherCModProvider* mod_runtime_launcher_provider();
 
 // Returns the locally-selected, hash-verified path for an asset declared by

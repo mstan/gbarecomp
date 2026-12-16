@@ -727,10 +727,9 @@ struct NativeSaveContext {
 inline const char* native_save_path(void* opaque, const char* rom_path) {
     auto& context = *static_cast<NativeSaveContext*>(opaque);
     const auto& options = *context.options;
-    if (!context.explicit_path.empty()) return context.explicit_path.c_str();
-    if (!rom_path || !*rom_path) return nullptr;
+    if (context.explicit_path.empty() && (!rom_path || !*rom_path)) return nullptr;
     const char* selected_namespace = nullptr;
-    if (context.mods) for (std::size_t p = 0; p < options.mod_native_program_count; ++p) {
+    if (context.mods && context.explicit_path.empty()) for (std::size_t p = 0; p < options.mod_native_program_count; ++p) {
         const auto& profile = options.mod_native_programs[p];
         if (!profile.package_id || !profile.feature_id) continue;
         for (std::size_t f = 0; f < context.mods->feature_count(context.mods->ctx); ++f) {
@@ -746,9 +745,10 @@ inline const char* native_save_path(void* opaque, const char* rom_path) {
             }
         }
     }
-    auto path = std::filesystem::u8path(rom_path);
-    path.replace_extension(selected_namespace
+    auto path = std::filesystem::u8path(context.explicit_path.empty() ? rom_path : context.explicit_path.c_str());
+    if (context.explicit_path.empty()) path.replace_extension(selected_namespace
         ? std::string(".") + selected_namespace + ".sav" : ".sav");
+    if (gbarecomp::mod_runtime_save_copy()) path = gbarecomp::mod_save_copy_path(path);
     const auto utf8 = path.u8string();
     context.path.assign(utf8.begin(), utf8.end());
     return context.path.c_str();
@@ -1068,7 +1068,7 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
 #if defined(RECOMP_LAUNCHER_HAS_NATIVE_SAVE_PATH_PROVIDER) && defined(GBARECOMP_ENABLE_MODS)
     NativeSaveContext native_save_context{&opts, mod_provider, save_override, {}};
     if (!opts.launcher_native_save_managed_externally &&
-        opts.mod_native_program_count && mod_provider) {
+        mod_provider && (opts.mod_native_program_count || gbarecomp::mod_runtime_save_copy(true))) {
         gi.native_save_path_ctx = &native_save_context;
         gi.native_save_path = &gbarecomp_seam::native_save_path;
     }
