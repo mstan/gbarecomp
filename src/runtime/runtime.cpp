@@ -1833,26 +1833,6 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         std::fprintf(stderr, "[gbarecomp:mods] compiled native program=%s save=%s\n",
             rom_sha1.c_str(), args.save_path.c_str());
     }
-#if defined(GBARECOMP_ENABLE_MODS)
-    if (mods_ready && !netplay && mod_runtime_save_copy()) {
-        namespace fs = std::filesystem;
-        auto source = args.save_path.empty() ? fs::u8path(args.rom).replace_extension(".sav")
-                                             : fs::u8path(args.save_path);
-        const auto destination = mod_save_copy_path(source);
-        std::error_code ec;
-        const bool existing = fs::exists(destination, ec);
-        if (!ec && !existing && fs::exists(source, ec))
-            fs::copy_file(source, destination, fs::copy_options::none, ec);
-        if (!ec && existing && fs::exists(source, ec) && fs::equivalent(source, destination, ec))
-            ec = std::make_error_code(std::errc::file_exists);
-        if (ec) {
-            std::fprintf(stderr, "Cannot open a separate save for mods: %s\n", ec.message().c_str());
-            return 1;
-        }
-        const auto utf8 = destination.u8string();
-        args.save_path.assign(utf8.begin(), utf8.end());
-    }
-#endif
     // Declarative mod cheats ([[cheat]] records of enabled features). They
     // run in an offline session whose catalog committed them. Playback loads
     // the recorded catalog state and must execute the same programs at the
@@ -2353,6 +2333,9 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     // Clean = nothing to write (no save chip / not dirty); callers that only
     // care about success compare against Failed.
     enum class SaveFlush { Clean, Written, Failed };
+#if defined(GBARECOMP_ENABLE_MODS)
+    bool backup_pending = mods_ready && !netplay;
+#endif
     auto flush_save = [&]() -> SaveFlush {
         const bool has_save =
             bus.save().sram_enabled() || bus.save().eeprom_enabled() ||
@@ -2388,6 +2371,26 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 }
             }
         }
+#if defined(GBARECOMP_ENABLE_MODS)
+        if (backup_pending && mod_runtime_save_backup()) {
+            namespace fs = std::filesystem;
+            const auto source = fs::u8path(args.save_path);
+            auto backup = source;
+            backup += ".bak";
+            std::error_code ec;
+            const bool existing = fs::exists(backup, ec);
+            if (!ec && existing && !fs::is_regular_file(backup, ec))
+                ec = std::make_error_code(std::errc::invalid_argument);
+            if (!ec && !existing && fs::exists(source, ec))
+                fs::copy_file(source, backup, fs::copy_options::none, ec);
+            if (ec) {
+                std::fprintf(stderr, "Cannot protect the original save. Save not written: %s\n",
+                             ec.message().c_str());
+                return SaveFlush::Failed;
+            }
+            backup_pending = false;
+        }
+#endif
         const std::string tmp = args.save_path + ".tmp";
         if (!write_file(tmp, save_bytes, &err)) {
             std::fprintf(stderr, "[gbarecomp:runtime] %s\n", err.c_str());

@@ -727,9 +727,10 @@ struct NativeSaveContext {
 inline const char* native_save_path(void* opaque, const char* rom_path) {
     auto& context = *static_cast<NativeSaveContext*>(opaque);
     const auto& options = *context.options;
-    if (context.explicit_path.empty() && (!rom_path || !*rom_path)) return nullptr;
+    if (!context.explicit_path.empty()) return context.explicit_path.c_str();
+    if (!rom_path || !*rom_path) return nullptr;
     const char* selected_namespace = nullptr;
-    if (context.mods && context.explicit_path.empty()) for (std::size_t p = 0; p < options.mod_native_program_count; ++p) {
+    if (context.mods) for (std::size_t p = 0; p < options.mod_native_program_count; ++p) {
         const auto& profile = options.mod_native_programs[p];
         if (!profile.package_id || !profile.feature_id) continue;
         for (std::size_t f = 0; f < context.mods->feature_count(context.mods->ctx); ++f) {
@@ -745,10 +746,9 @@ inline const char* native_save_path(void* opaque, const char* rom_path) {
             }
         }
     }
-    auto path = std::filesystem::u8path(context.explicit_path.empty() ? rom_path : context.explicit_path.c_str());
-    if (context.explicit_path.empty()) path.replace_extension(selected_namespace
+    auto path = std::filesystem::u8path(rom_path);
+    path.replace_extension(selected_namespace
         ? std::string(".") + selected_namespace + ".sav" : ".sav");
-    if (gbarecomp::mod_runtime_save_copy()) path = gbarecomp::mod_save_copy_path(path);
     const auto utf8 = path.u8string();
     context.path.assign(utf8.begin(), utf8.end());
     return context.path.c_str();
@@ -867,7 +867,22 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
 #else
         (skip_once || cfg.skip_launcher) && !force_launcher;
 #endif
-    if (saved_or_cli_skip &&
+    std::vector<char*> save_argv;
+    for (auto& arg : args) save_argv.push_back(arg.data());
+    std::string save_override, save_error;
+    if (!gbarecomp::resolve_native_save_override(static_cast<int>(save_argv.size()),
+            save_argv.data(), opts, &save_override, &save_error)) {
+        std::fprintf(stderr, "[gbarecomp:launcher] invalid save configuration: %s\n",
+                     save_error.c_str());
+        return 1;
+    }
+    // A compatibility decision needs a visible Play button even if the
+    // player normally skips it. Keep their preference for later boots.
+    const bool check_save = saved_or_cli_skip && opts.native_save_warning &&
+        !opts.launcher_native_save_managed_externally &&
+        (save_override.empty() || opts.mod_native_program_count ||
+         opts.native_save_warning(save_override.c_str(), 0));
+    if (saved_or_cli_skip && !check_save &&
         !(opts.launcher_enable_rom_patches && cfg.rom_patch_enabled)) {
         // Boot straight in, but still honor the persisted settings.
         seam_append_setting_args(args, cfg, opts);
@@ -1044,15 +1059,6 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
         gi.aspect_experimental = 1;
         gi.widescreen_supported = 0;   // the cycle supersedes the bool toggle
     }
-    std::vector<char*> save_argv;
-    for (auto& arg : args) save_argv.push_back(arg.data());
-    std::string save_override, save_error;
-    if (!gbarecomp::resolve_native_save_override(static_cast<int>(save_argv.size()),
-            save_argv.data(), opts, &save_override, &save_error)) {
-        std::fprintf(stderr, "[gbarecomp:launcher] invalid save configuration: %s\n",
-                     save_error.c_str());
-        return 1;
-    }
     // Save row: the explicit per-game save path when the game declares one,
     // else the runtime's <rom>.sav convention derived from the seeded ROM.
     std::string save_display;
@@ -1068,7 +1074,7 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
 #if defined(RECOMP_LAUNCHER_HAS_NATIVE_SAVE_PATH_PROVIDER) && defined(GBARECOMP_ENABLE_MODS)
     NativeSaveContext native_save_context{&opts, mod_provider, save_override, {}};
     if (!opts.launcher_native_save_managed_externally &&
-        mod_provider && (opts.mod_native_program_count || gbarecomp::mod_runtime_save_copy(true))) {
+        opts.mod_native_program_count && mod_provider) {
         gi.native_save_path_ctx = &native_save_context;
         gi.native_save_path = &gbarecomp_seam::native_save_path;
     }
@@ -1076,6 +1082,9 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
 #if defined(RECOMP_LAUNCHER_HAS_NATIVE_SAVE_BYTES)
     gi.native_save_bytes = opts.launcher_native_save_managed_externally
         ? 0 : opts.launcher_native_save_bytes;
+#if defined(RECOMP_LAUNCHER_HAS_NATIVE_SAVE_WARNING)
+    gi.native_save_warning = opts.native_save_warning;
+#endif
 #endif
 
     std::string title = std::string(gi.name) + " \xE2\x80\x94 Launcher";

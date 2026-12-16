@@ -39,10 +39,11 @@ bool mod_runtime_commit(const std::filesystem::path& rom_path = {},
 // Reset game-owned mod state, then invoke the committed trusted plugins.
 void mod_runtime_activate_plugins();
 
-// The launcher and Play use the same path for modded progress. A staged
-// selection may change the displayed path but never creates a file.
-bool mod_runtime_save_copy(bool include_disabled = false);
-std::filesystem::path mod_save_copy_path(std::filesystem::path original);
+// Whether an enabled mod requests a one-time backup before a native save.
+bool mod_runtime_save_backup();
+// A title correcting incompatible progress on load can use the same guard.
+void mod_runtime_request_save_backup();
+bool mod_runtime_feature_enabled(const char* package_id, const char* feature_id);
 
 const RecompLauncherCModProvider* mod_runtime_launcher_provider();
 

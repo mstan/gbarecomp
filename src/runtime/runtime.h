@@ -342,6 +342,8 @@ struct RunOptions {
                                                 // [save].path); null => <rom>.sav
                                                 // derived from the seeded ROM
     std::size_t launcher_native_save_bytes = 0; // optional raw native import size
+    // Return a prompt before Play if the current save needs an adjustment.
+    const char* (*native_save_warning)(const char* path, int confirmed) = nullptr;
     // The host supplies its own guarded native-save exchange (e.g. Android
     // documents). Omit the legacy launcher SRAM Import/Clear descriptor.
     bool launcher_native_save_managed_externally = false;

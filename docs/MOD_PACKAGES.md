@@ -31,11 +31,16 @@ steps, input and audio remain on the original game clock.
 
 ## Trusted native mod state
 
-Set package `save_compatibility = "copy"` for content that should keep
-separate progress. Any enabled feature in such a package routes the native
-save to a sibling ending in `.mods.sav`, including for a configured path.
-Play seeds it once from the regular save if present. Packages requesting a
-copy share that file. Disabling all of them returns to the regular save.
+Use `save_compatibility = "backup"` for mods that change native progress.
+Before the first offline write with one of their features enabled, the
+runtime copies an existing save to a sibling with `.bak` appended. It
+never replaces that backup. Play continues on the regular save, including
+after the mod is disabled. A title handles any necessary compatibility
+adjustments using its own save format. The launcher requests confirmation
+when enabling a feature in such a package. Titles can use
+`RunOptions::native_save_warning` to inspect the selected save before
+Play and request confirmation for compatibility changes. Without a
+confirmed call, leave the existing data untouched.
 
 Package selection remains `mods/state.toml`; it is not save data. Trusted
 game-linked providers that need mutable native state register at startup with

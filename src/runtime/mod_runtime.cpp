@@ -128,7 +128,7 @@ struct CheatRecord {
 };
 
 struct Package {
-    bool copy_save = false;
+    bool backup_save = false;
     uint32_t format_version = 0;
     std::string id;
     std::string version;
@@ -195,6 +195,7 @@ std::vector<GBAModActivationCallback>& reset_callbacks() {
 }
 
 struct Runtime {
+    bool backup_requested = false;
     fs::path root;
     fs::path state_root;
     std::string game_id;
@@ -556,7 +557,7 @@ bool read_manifest(const fs::path& path, Package& out, std::string* error) {
                              string_value == "declarative";
                 } else if (key == "save_compatibility") {
                     parsed = parse_string(value, string_value);
-                    out.copy_save = string_value == "copy";
+                    out.backup_save = string_value == "backup";
                 } else known = false;
                 break;
             case Section::Target:
@@ -1632,9 +1633,25 @@ int provider_feature_get(void*, int index,
     copy_text(out->package_name, package.name);
     copy_text(out->name, feature.name);
     copy_text(out->author, package.author);
-    copy_text(out->description, feature.description);
+    if (package.backup_save) {
+        std::string text = feature.description;
+        if (!text.empty()) text += "\n\n";
+        text += "Uses your regular save. Before the first change, the game keeps a one-time "
+                ".bak backup of your existing save. Turning this mod off keeps your progress.";
+        copy_text(out->description, text);
+    } else {
+        copy_text(out->description, feature.description);
+    }
     copy_text(out->group, feature.group);
     out->enabled = feature_enabled(state(), package, feature);
+#if defined(RECOMP_LAUNCHER_HAS_MOD_TOGGLE_WARNING)
+    if (!out->enabled && package.backup_save) {
+        copy_text(out->toggle_warning,
+            "This mod can permanently change your regular save. Before the first write, "
+            "the game backs up your existing save once as a .bak file. Later changes "
+            "will not replace that backup. Disabling the mod does not undo saved rewards.");
+    }
+#endif
     out->option_count = (int)std::count_if(
         package.options.begin(), package.options.end(),
         [&](const Option& option) {
@@ -2048,20 +2065,28 @@ bool mod_runtime_commit(const fs::path& rom_path, std::string* error) {
     return mod_runtime_commit_impl(rom_path, false, error);
 }
 
-bool mod_runtime_save_copy(bool include_disabled) {
+void mod_runtime_request_save_backup() {
+    state().backup_requested = true;
+}
+
+bool mod_runtime_feature_enabled(const char* package_id, const char* feature_id) {
     auto& runtime = state();
+    const auto* package = selected_package(runtime, package_id);
+    if (!package || !target_matches(*package, runtime)) return false;
+    const auto* feature = find_feature(*package, feature_id);
+    return feature && feature_enabled(runtime, *package, *feature);
+}
+
+bool mod_runtime_save_backup() {
+    auto& runtime = state();
+    if (runtime.backup_requested) return true;
     for (const auto& item : runtime.packages) {
         const auto* package = selected_package(runtime, item.first);
-        if (!package || !package->copy_save || !target_matches(*package, runtime)) continue;
-        if (include_disabled) return true;
+        if (!package || !package->backup_save || !target_matches(*package, runtime)) continue;
         for (const auto& feature : package->features)
             if (feature_enabled(runtime, *package, feature)) return true;
     }
     return false;
-}
-
-fs::path mod_save_copy_path(fs::path original) {
-    return original.replace_extension(".mods.sav");
 }
 
 int mod_runtime_saved_diagnostic_replay_enabled(const fs::path& root) {
