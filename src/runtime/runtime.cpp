@@ -3384,17 +3384,22 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     struct MotionHistory {
         std::shared_ptr<const gba::GbaNativeDrawFrame> picture;
         uint64_t number = 0, timeline = 0;
+        uint64_t next_sample = 16777216;
+        unsigned hz = 0;
         uint32_t scene = 0;
         int width = 0, height = 0;
     } previous_motion;
     uint64_t motion_presented = 0;
-    unsigned motion_mask = 0;
+    unsigned motion_mask = 0, fixed_rate = 0, last_motion_rate = 0;
 #if defined(GBARECOMP_ENABLE_MODS)
     if (mods_ready && opts.motion_scene) {
         const char* rate = gba_mod_option_value(
-            "gbarecomp.feature.motion", "frame-rate", "presentation");
-        if (rate && std::strcmp(rate, "interpolated") == 0)
+            "gbarecomp.feature.motion", "frame-rate", "rate");
+        if (rate) {
+            for (unsigned hz : {60u,120u,144u,165u,240u,360u})
+                if (std::to_string(hz) == rate) fixed_rate = hz;
             motion_mask = opts.motion_backgrounds & 15u;
+        }
     }
 #endif
 #endif
@@ -3403,13 +3408,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
         sync_native_draw();
         if (auto frame=ppu.native_draw_frame()) {
-            // A second presentation must never execute another game step,
-            // audio drain, input poll, or replay event. Use the existing
-            // guest deadline and drop the extra picture if it is already late.
-            unsigned mask = 0;
+            bool sampled = false;
+            unsigned scale = 1;
             if (motion_mask) {
                 MotionHistory current;
-                // Offline capture records the same pair without sleeping.
+                // Offline capture records each display sample without sleeping.
                 const bool capturing = gbarecomp::capture::requested();
                 if (pacer && (capturing || !pacer->uncapped()) && !host_paused &&
                     win.drawable_size(&current.width, &current.height))
@@ -3418,24 +3421,39 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                     current.number = ppu.frame_count();
                     current.timeline = pacer->timeline();
                     current.picture = frame;
-                    mask = motion_mask;
+                    current.hz = fixed_rate ? fixed_rate : win.display_refresh();
+                    if (last_motion_rate != current.hz) {
+                        last_motion_rate = current.hz;
+                        std::fprintf(stderr,"[presentation] field target=%u Hz (%s)\n",
+                            current.hz, fixed_rate ? "fixed" : "display");
+                    }
+                    scale = std::clamp((current.hz + 59u) / 60u, 2u, 6u);
                     const auto& prev = previous_motion;
                     if (prev.picture && prev.picture != frame &&
                         prev.number + 1 == current.number && prev.scene == current.scene &&
                         prev.timeline == current.timeline && prev.width == current.width &&
                         prev.height == current.height &&
                         prev.picture->width() == frame->width() &&
-                        prev.picture->height() == frame->height() &&
-                        (capturing || pacer->has_midpoint_budget())) {
-                        if (!win.present_native(frame, mask, prev.picture.get()))
-                            throw native_graphics_error("the GPU could not render the midpoint");
-                        ++motion_presented;
+                        prev.picture->height() == frame->height() && prev.hz == current.hz) {
+                        // Work in exact multiples of guest cycles, carrying
+                        // fractional phase across frames even at 144/165 Hz.
+                        constexpr uint64_t interval = 16777216;
+                        const uint64_t span = 280896ull * current.hz;
+                        uint64_t t = prev.next_sample;
+                        for (; t <= span; t += interval) {
+                            if (!capturing && !pacer->wait_for_sample(t, interval, span)) continue;
+                            const unsigned weight = unsigned(((span-t)*65536 + span/2)/span);
+                            if (!win.present_native(frame, motion_mask, prev.picture.get(), weight, scale))
+                                throw native_graphics_error("the GPU could not render the display sample");
+                            ++motion_presented;
+                        }
+                        current.next_sample = t - span;
+                        sampled = true;
                     }
-                    pacer->wait_for_half_frame();
                 }
                 previous_motion = std::move(current);
             }
-            if (!win.present_native(frame, mask))
+            if (!sampled && !win.present_native(frame, 0, nullptr, 0, scale))
                 throw native_graphics_error("the GPU could not render the frame");
             if (framedump_dir)
                 std::memcpy(live_fb.data(),ppu.latched_framebuffer(),ppu.render_bytes());
@@ -5765,7 +5783,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
     if (motion_mask)
-        std::fprintf(stderr, "[presentation] interpolated midpoints=%llu\n",
+        std::fprintf(stderr, "[presentation] interpolated samples=%llu\n",
                      (unsigned long long)motion_presented);
     std::fprintf(stderr, "[GBA-PATH-AUDIT] picture_backend=native-gpu-required picture_gpu_frames=%llu picture_bootstrap_blank_frames=%llu picture_gpu_readbacks=%llu picture_gpu_failure=%d\n",
         (unsigned long long)native_gpu_presented, (unsigned long long)native_bootstrap_presented,

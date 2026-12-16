@@ -8,6 +8,7 @@ uniform usampler2D vram_plane, raster_plane;
 uniform sampler2D grading, window_plane;
 uniform isampler2D policy_plane, metadata;
 uniform int graded, scale, view_width, window_pass;
+uniform int previous_weight;
 int row_id, native_y, native_left, row_flags, physical_x, sub_x, sub_y;
 uint byte_at(int offset) { return texelFetch(raster_plane,ivec2(offset,row_id),0).r; }
 int half_at(int offset) { return int(byte_at(offset)|(byte_at(offset+1)<<8u)); }
@@ -35,10 +36,10 @@ void insert_pixel(inout Pixel top,inout Pixel second,Pixel candidate) {
     if(candidate.key<top.key){second=top;top=candidate;}
     else if(candidate.key<second.key)second=candidate;
 }
-// Map an output subpixel to the midpoint between adjacent coordinates.
-// The endpoint frames have zero displacement and use the native grid.
-int midpoint(int delta,int subpixel) {
-    return (delta >> 1) + ((delta & 1)!=0 && 2*subpixel>=scale ? 1 : 0);
+// Sample the same position in the sprite and map at any display phase.
+// The linked presenter retains its half-frame weight by default.
+int displacement(int delta,int subpixel) {
+    return floor_div(delta*previous_weight + ((2*subpixel+1)*32768)/scale,65536);
 }
 bool object_pixel(int index,int x,int y,int dispcnt,bool stencil,out uint color,out int mode,out int key) {
     int base=96+index*8;
@@ -65,8 +66,8 @@ bool object_pixel(int index,int x,int y,int dispcnt,bool stencil,out uint color,
             sx=placement.x;sy=placement.y;object_scale=placement.z;
         }
         if((flags&16)!=0) {
-            x+=midpoint(16-((flags>>5)&31),sub_x);
-            y+=midpoint(16-((flags>>10)&31),sub_y);
+            x+=displacement(16-((flags>>5)&31),sub_x);
+            y+=displacement(16-((flags>>10)&31),sub_y);
         }
         if((native_y<0 || native_y>=160) && (flags&4)==0)return false;
         if((row_flags&8)!=0 && (x<0 || x>=240))return false;
@@ -147,7 +148,7 @@ bool background(int layer,int x,int y,int dispcnt,out uint color,out int key) {
                 x=x<camera.y ? camera.y+((x-camera.y)&7) : camera.z-8+((x-camera.z)&7);
             }
         } else if (expanded!=0 && (x<0 || x>=240)) return false;
-        int dx=midpoint(meta(135)[layer],sub_x),dy=midpoint(meta(136)[layer],sub_y);
+        int dx=displacement(meta(135)[layer],sub_x),dy=displacement(meta(136)[layer],sub_y);
         // An authored margin carries a tile entry per screen sample. Move
         // that lookup with the pixel, including crossings of the native edge.
         // Otherwise the first column of a tile can come from its neighbor.

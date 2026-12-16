@@ -35,7 +35,8 @@ public:
                                unsigned hud_background = 4, unsigned hud_rows = 0,
                                unsigned camera_mask = 0,
                                const gba::GbaNativeDrawFrame* previous = nullptr,
-                               const MarginScene* scene = nullptr);
+                               const MarginScene* scene = nullptr,
+                               unsigned previous_weight = 32768);
     SDL_Texture* native_display(const runtime::ColorLut*);
     bool readback_native(std::vector<uint8_t>& rgb);
 #endif

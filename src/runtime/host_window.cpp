@@ -2728,15 +2728,23 @@ bool HostWindow::readback_native(const std::shared_ptr<const gba::GbaNativeDrawF
     if(!b->hd_gpu->render_native(*frame,nullptr,1))return false;
     return b->hd_gpu->readback_native(rgb);
 }
+unsigned HostWindow::display_refresh() const {
+    const auto* b = static_cast<const Backend*>(impl_);
+    const int index = b && b->window ? SDL_GetWindowDisplayIndex(b->window) : -1;
+    SDL_DisplayMode mode{};
+    if (index >= 0 && SDL_GetCurrentDisplayMode(index, &mode) == 0 &&
+        mode.refresh_rate > 0 && mode.refresh_rate <= 1000) return unsigned(mode.refresh_rate);
+    return 60;
+}
 bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>& frame,
-                                unsigned camera_mask, const gba::GbaNativeDrawFrame* previous) {
+                                unsigned camera_mask, const gba::GbaNativeDrawFrame* previous,
+                                unsigned previous_weight, unsigned motion_scale) {
     if(!frame || !hd_jobs_available())return false;
     auto* b=static_cast<Backend*>(impl_);
-    // Half-pixel motion needs two samples even for 1x pixel art. Use one
-    // surface size across the pair and never cache the synthetic picture.
-    const unsigned scale = camera_mask ? std::max(2u, frame->scale()) : frame->scale();
+    // Keep a stable subpixel grid across all samples of a scrolling scene.
+    const unsigned scale = std::max(motion_scale, frame->scale());
     if(previous || b->native_frame!=frame || b->native_scale!=scale) {
-        if(!b->hd_gpu->render_native(*frame,nullptr,scale,0,4,0,camera_mask,previous))return false;
+        if(!b->hd_gpu->render_native(*frame,nullptr,scale,0,4,0,camera_mask,previous,nullptr,previous_weight))return false;
         b->native_frame=previous ? nullptr : frame;
         b->native_scale=scale;
     }
@@ -3894,8 +3902,9 @@ bool HostWindow::hd_jobs_available() { return false; }
 bool HostWindow::present_hd(const gba::GbaHighResolutionFrame::DrawFrame&) { return false; }
 bool HostWindow::readback_hd(std::vector<uint8_t>&,unsigned&,unsigned&) { return false; }
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+unsigned HostWindow::display_refresh() const { return 60; }
 bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>&,
-                                unsigned, const gba::GbaNativeDrawFrame*) { return false; }
+                                unsigned, const gba::GbaNativeDrawFrame*, unsigned, unsigned) { return false; }
 bool HostWindow::readback_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>&,std::vector<uint8_t>&) { return false; }
 #endif
 void HostWindow::present(const uint8_t* /*rgb888*/) {}

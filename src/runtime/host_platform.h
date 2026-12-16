@@ -53,9 +53,8 @@ public:
     // it is unaffected. The behind-resync below still bounds real stalls.
     void wait_for_next_frame(uint64_t frames = 1);
 
-    // A presentation-only deadline. Neither call advances the guest clock.
-    bool has_midpoint_budget() const;
-    void wait_for_half_frame() const;
+    // Schedule a display sample without advancing the guest deadline.
+    bool wait_for_sample(uint64_t offset, uint64_t interval, uint64_t span) const;
     uint64_t timeline() const { return timeline_; }
 
     // Realign the deadline to "now". Call after any non-real-time jump

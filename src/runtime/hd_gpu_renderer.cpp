@@ -610,7 +610,7 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
                                          const runtime::ColorLut* lut, unsigned scale_override,
                                          unsigned presentation_width, unsigned hud_background, unsigned hud_rows,
                                          unsigned camera_mask, const gba::GbaNativeDrawFrame* previous,
-                                         const MarginScene* scene) {
+                                         const MarginScene* scene, unsigned previous_weight) {
     constexpr unsigned stride=0x60+2048, meta_width=137;
     const unsigned scale=scale_override?scale_override:frame.scale();
     // An embedded display can widen an unmodified native raster when it
@@ -924,6 +924,7 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
                 auto uniform=[&](const char* name,int value){s.gl.Uniform1i(s.gl.GetUniformLocation(s.native_program,name),value);};
                 uniform("vram_plane",0);uniform("raster_plane",1);uniform("policy_plane",2);uniform("metadata",3);
                 uniform("window_plane",4);uniform("grading",6);uniform("graded",0);uniform("scale",scale);
+                uniform("previous_weight",previous ? int(previous_weight) : 0);
                 uniform("view_width",view_width);uniform("window_pass",pass==0?1:0);
                 s.gl.Viewport(0,0,pass==0?240:width,pass==0?view_height:height);s.gl.Enable(GL_SCISSOR_TEST);
                 for(const auto& line:frame.lines()) {
@@ -1054,7 +1055,7 @@ bool HdGpuRenderer::initialize(SDL_Renderer*,SDL_Texture*){return false;}
 bool HdGpuRenderer::available()const{return false;}
 SDL_Texture* HdGpuRenderer::render(const gba::GbaHighResolutionFrame::DrawFrame&,const runtime::ColorLut*){return nullptr;}
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame&,const runtime::ColorLut*,unsigned,unsigned,unsigned,unsigned,unsigned,const gba::GbaNativeDrawFrame*,const MarginScene*){return nullptr;}
+SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame&,const runtime::ColorLut*,unsigned,unsigned,unsigned,unsigned,unsigned,const gba::GbaNativeDrawFrame*,const MarginScene*,unsigned){return nullptr;}
 SDL_Texture* HdGpuRenderer::native_display(const runtime::ColorLut*){return nullptr;}
 bool HdGpuRenderer::readback_native(std::vector<uint8_t>&){return false;}
 #endif

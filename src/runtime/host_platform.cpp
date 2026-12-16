@@ -53,12 +53,16 @@ void FramePacer::reset() {
     next_ = clock::now() + period_;
 }
 
-bool FramePacer::has_midpoint_budget() const {
-    return !uncapped_ && clock::now() < next_ - period_ / 2;
-}
-
-void FramePacer::wait_for_half_frame() const {
-    if (!uncapped_) wait_until(next_ - period_ / 2);
+bool FramePacer::wait_for_sample(uint64_t offset, uint64_t interval, uint64_t span) const {
+    // Render one display interval before the sample deadline. If already
+    // late, drop redundant presents and keep the final sample of this step.
+    auto time_at = [&](uint64_t t) {
+        return next_ - period_ * int64_t(span - t) / int64_t(span);
+    };
+    if (uncapped_ || (offset + interval <= span && clock::now() >= time_at(offset)))
+        return false;
+    if (offset > interval) wait_until(time_at(offset - interval));
+    return true;
 }
 
 void FramePacer::wait_for_next_frame(uint64_t frames) {

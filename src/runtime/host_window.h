@@ -193,9 +193,11 @@ public:
     bool present_hd(const gba::GbaHighResolutionFrame::DrawFrame& frame);
     bool readback_hd(std::vector<uint8_t>& rgb, unsigned& width, unsigned& height);
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    unsigned display_refresh() const;
     bool present_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>&,
                         unsigned camera_mask = 0,
-                        const gba::GbaNativeDrawFrame* previous = nullptr);
+                        const gba::GbaNativeDrawFrame* previous = nullptr,
+                        unsigned previous_weight = 0, unsigned motion_scale = 1);
     bool readback_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>&,
                          std::vector<uint8_t>& rgb);
 #endif

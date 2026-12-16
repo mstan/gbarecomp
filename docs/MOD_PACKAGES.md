@@ -15,16 +15,18 @@ still remains hidden unless the game supplies a catalog through
 
 For games with a verified scrolling scene, supply a declarative package
 `gbarecomp.feature.motion` with feature `frame-rate` and choice option
-`presentation`. Offer `original` (default) and `interpolated`. Set the
+`rate`. The feature switch enables interpolation. Set the default to
+`display` for the current monitor refresh rate, with numeric choices
+`60`, `120`, `144`, `165`, `240` and `360` in frames per second. Set the
 `RunOptions::motion_backgrounds` mask to the moving text-mode background
 layers. Leave fixed interface layers out. Provide `motion_scene` to read
 the current scene from EWRAM. Return a distinct nonzero key for each
 continuous map and zero during menus, transitions and unsupported scenes.
 
 The standalone native GPU presenter uses the linked renderer to sample
-motion halfway between adjacent pictures. A reset, different scene key,
-missing picture or size change drops the pair. Late frames skip the extra
-present. Offline window captures include intermediate pictures. Gameplay
+motion at each target display time between adjacent pictures. A reset, different scene key,
+missing picture or size change drops the pair. Late frames skip redundant
+samples. Offline window captures include intermediate pictures. Gameplay
 steps, input and audio remain on the original game clock.
 
 ## Trusted native mod state
