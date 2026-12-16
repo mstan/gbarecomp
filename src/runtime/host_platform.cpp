@@ -49,7 +49,16 @@ FramePacer::~FramePacer() {
 }
 
 void FramePacer::reset() {
+    ++timeline_;
     next_ = clock::now() + period_;
+}
+
+bool FramePacer::has_midpoint_budget() const {
+    return !uncapped_ && clock::now() < next_ - period_ / 2;
+}
+
+void FramePacer::wait_for_half_frame() const {
+    if (!uncapped_) wait_until(next_ - period_ / 2);
 }
 
 void FramePacer::wait_for_next_frame(uint64_t frames) {
@@ -76,38 +85,7 @@ void FramePacer::wait_for_next_frame(uint64_t frames) {
         next_ = clock::time_point(std::chrono::nanoseconds(deadline));
         return;
     }
-    // A high-resolution waitable timer is already precise enough on modern
-    // Windows. Waiting directly on it avoids a 1.2 ms yield/spin tail whose
-    // wake time becomes erratic when the game process runs at Idle priority.
-#if defined(_WIN32)
-    if (next_ > now) {
-        if (wait_timer_) {
-            const auto due_ns = std::chrono::duration_cast<
-                std::chrono::nanoseconds>(next_ - now).count();
-            LARGE_INTEGER due;
-            due.QuadPart = -static_cast<LONGLONG>(
-                due_ns >= 100 ? due_ns / 100 : 1);
-            HANDLE t = static_cast<HANDLE>(wait_timer_);
-            if (SetWaitableTimer(t, &due, 0, nullptr, nullptr, FALSE)) {
-                WaitForSingleObject(t, INFINITE);
-            } else {
-                std::this_thread::sleep_until(next_);
-            }
-        } else {
-            std::this_thread::sleep_until(next_);
-        }
-    }
-#else
-    // Hybrid wait: sleep most of the gap (cheap, but coarse), then yield
-    // through the final ~1 ms for deadline accuracy.
-    constexpr auto kSpinTail = std::chrono::microseconds(1200);
-    if (next_ - now > kSpinTail) {
-        std::this_thread::sleep_until(next_ - kSpinTail);
-    }
-#endif
-    while (clock::now() < next_) {
-        std::this_thread::yield();
-    }
+    wait_until(next_);
 
     // Never pay back a late wake with a shortened following frame. That
     // short/long pair is especially visible during steady pixel scrolling.
@@ -117,6 +95,42 @@ void FramePacer::wait_for_next_frame(uint64_t frames) {
     const clock::time_point woke = clock::now();
     next_ = clock::time_point(std::chrono::nanoseconds(
         retro_fixed_deadline_finish(ticks(next_), ticks(woke), period_.count(), 1500000)));
+}
+
+void FramePacer::wait_until(clock::time_point target) const {
+    const clock::time_point now = clock::now();
+    // A high-resolution waitable timer is already precise enough on modern
+    // Windows. Waiting directly on it avoids a 1.2 ms yield/spin tail whose
+    // wake time becomes erratic when the game process runs at Idle priority.
+#if defined(_WIN32)
+    if (target > now) {
+        if (wait_timer_) {
+            const auto due_ns = std::chrono::duration_cast<
+                std::chrono::nanoseconds>(target - now).count();
+            LARGE_INTEGER due;
+            due.QuadPart = -static_cast<LONGLONG>(
+                due_ns >= 100 ? due_ns / 100 : 1);
+            HANDLE t = static_cast<HANDLE>(wait_timer_);
+            if (SetWaitableTimer(t, &due, 0, nullptr, nullptr, FALSE)) {
+                WaitForSingleObject(t, INFINITE);
+            } else {
+                std::this_thread::sleep_until(target);
+            }
+        } else {
+            std::this_thread::sleep_until(target);
+        }
+    }
+#else
+    // Hybrid wait: sleep most of the gap (cheap, but coarse), then yield
+    // through the final ~1 ms for deadline accuracy.
+    constexpr auto kSpinTail = std::chrono::microseconds(1200);
+    if (target - now > kSpinTail) {
+        std::this_thread::sleep_until(target - kSpinTail);
+    }
+#endif
+    while (clock::now() < target) {
+        std::this_thread::yield();
+    }
 }
 
 std::vector<unsigned char> read_file(const std::string& path, std::string* error) {

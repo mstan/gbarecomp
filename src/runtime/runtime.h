@@ -142,6 +142,12 @@ struct RunOptions {
     };
     void (*presentation_request)(PresentationRequest* request) = nullptr;
 
+    // Return a stable nonzero scene key only while adjacent snapshots can
+    // share motion. The title knows its map transitions and gameplay modes.
+    // A zero key, a changed key or an absent policy presents native frames.
+    std::uint32_t (*motion_scene)(const std::uint8_t* ewram) = nullptr;
+    unsigned motion_backgrounds = 0;  // bits 0..3, one per scrolling layer
+
     // Resume the suspend state written when the OS backgrounded the app, if
     // the process was killed before returning to the foreground (mobile).
     bool resume_suspend_state_on_launch = false;

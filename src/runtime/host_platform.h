@@ -53,6 +53,11 @@ public:
     // it is unaffected. The behind-resync below still bounds real stalls.
     void wait_for_next_frame(uint64_t frames = 1);
 
+    // A presentation-only deadline. Neither call advances the guest clock.
+    bool has_midpoint_budget() const;
+    void wait_for_half_frame() const;
+    uint64_t timeline() const { return timeline_; }
+
     // Realign the deadline to "now". Call after any non-real-time jump
     // (startup, save-state load) so the pacer doesn't try to catch up.
     void reset();
@@ -64,6 +69,8 @@ public:
 
 private:
     using clock = std::chrono::steady_clock;
+    void wait_until(clock::time_point target) const;
+    uint64_t timeline_ = 0;
     std::chrono::nanoseconds period_{};
     clock::time_point next_{};
     bool uncapped_ = false;

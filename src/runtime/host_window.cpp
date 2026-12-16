@@ -364,6 +364,7 @@ struct Backend {
     bool hd_gpu_checked = false;
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
     std::shared_ptr<const gba::GbaNativeDrawFrame> native_frame;
+    unsigned native_scale = 0;
 #endif
     SDL_Texture* resident_frame = nullptr;
     Uint32        texture_format = SDL_PIXELFORMAT_RGB24;
@@ -2727,12 +2728,17 @@ bool HostWindow::readback_native(const std::shared_ptr<const gba::GbaNativeDrawF
     if(!b->hd_gpu->render_native(*frame,nullptr,1))return false;
     return b->hd_gpu->readback_native(rgb);
 }
-bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>& frame) {
+bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>& frame,
+                                unsigned camera_mask, const gba::GbaNativeDrawFrame* previous) {
     if(!frame || !hd_jobs_available())return false;
     auto* b=static_cast<Backend*>(impl_);
-    if(b->native_frame!=frame) {
-        if(!b->hd_gpu->render_native(*frame,nullptr))return false;
-        b->native_frame=frame;
+    // Half-pixel motion needs two samples even for 1x pixel art. Use one
+    // surface size across the pair and never cache the synthetic picture.
+    const unsigned scale = camera_mask ? std::max(2u, frame->scale()) : frame->scale();
+    if(previous || b->native_frame!=frame || b->native_scale!=scale) {
+        if(!b->hd_gpu->render_native(*frame,nullptr,scale,0,4,0,camera_mask,previous))return false;
+        b->native_frame=previous ? nullptr : frame;
+        b->native_scale=scale;
     }
 #if defined(GBARECOMP_ENABLE_HQ2X)
     if(hqx_scale()) {
@@ -2740,7 +2746,7 @@ bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFr
         if(!b->hd_gpu->readback_native(pixels))return false;
         // HQx is a host post-filter over GPU-rendered hardware primitives.
         // The normal presentation service retains color grading/filter order.
-        present(pixels.data(),frame->sampled_width(),frame->sampled_height());
+        present(pixels.data(),frame->width()*scale,frame->height()*scale);
         return true;
     }
 #endif
@@ -2750,7 +2756,7 @@ bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFr
     SDL_SetTextureScaleMode(texture,b->linear_filter && !b->integer_scale ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
 #endif
     b->resident_frame=texture;
-    present(nullptr,frame->sampled_width(),frame->sampled_height());
+    present(nullptr,frame->width()*scale,frame->height()*scale);
     return true;
 }
 #endif
@@ -3888,7 +3894,8 @@ bool HostWindow::hd_jobs_available() { return false; }
 bool HostWindow::present_hd(const gba::GbaHighResolutionFrame::DrawFrame&) { return false; }
 bool HostWindow::readback_hd(std::vector<uint8_t>&,unsigned&,unsigned&) { return false; }
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>&) { return false; }
+bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>&,
+                                unsigned, const gba::GbaNativeDrawFrame*) { return false; }
 bool HostWindow::readback_native(const std::shared_ptr<const gba::GbaNativeDrawFrame>&,std::vector<uint8_t>&) { return false; }
 #endif
 void HostWindow::present(const uint8_t* /*rgb888*/) {}

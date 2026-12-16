@@ -3378,13 +3378,64 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         }
     };
     FramePhaseRing frame_phase;
+    std::optional<FramePacer> pacer;
     uint64_t high_resolution_presented = 0;
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    struct MotionHistory {
+        std::shared_ptr<const gba::GbaNativeDrawFrame> picture;
+        uint64_t number = 0, timeline = 0;
+        uint32_t scene = 0;
+        int width = 0, height = 0;
+    } previous_motion;
+    uint64_t motion_presented = 0;
+    unsigned motion_mask = 0;
+#if defined(GBARECOMP_ENABLE_MODS)
+    if (mods_ready && opts.motion_scene) {
+        const char* rate = gba_mod_option_value(
+            "gbarecomp.feature.motion", "frame-rate", "presentation");
+        if (rate && std::strcmp(rate, "interpolated") == 0)
+            motion_mask = opts.motion_backgrounds & 15u;
+    }
+#endif
+#endif
     auto present_live_frame = [&]() {
         ppu.set_internal_resolution(args.internal_resolution, opts.high_resolution_affine_provider);
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
         sync_native_draw();
         if (auto frame=ppu.native_draw_frame()) {
-            if (!win.present_native(frame))
+            // A second presentation must never execute another game step,
+            // audio drain, input poll, or replay event. Use the existing
+            // guest deadline and drop the extra picture if it is already late.
+            unsigned mask = 0;
+            if (motion_mask) {
+                MotionHistory current;
+                // Offline capture records the same pair without sleeping.
+                const bool capturing = gbarecomp::capture::requested();
+                if (pacer && (capturing || !pacer->uncapped()) && !host_paused &&
+                    win.drawable_size(&current.width, &current.height))
+                    current.scene = opts.motion_scene(bus.ewram_ptr());
+                if (current.scene) {
+                    current.number = ppu.frame_count();
+                    current.timeline = pacer->timeline();
+                    current.picture = frame;
+                    mask = motion_mask;
+                    const auto& prev = previous_motion;
+                    if (prev.picture && prev.picture != frame &&
+                        prev.number + 1 == current.number && prev.scene == current.scene &&
+                        prev.timeline == current.timeline && prev.width == current.width &&
+                        prev.height == current.height &&
+                        prev.picture->width() == frame->width() &&
+                        prev.picture->height() == frame->height() &&
+                        (capturing || pacer->has_midpoint_budget())) {
+                        if (!win.present_native(frame, mask, prev.picture.get()))
+                            throw native_graphics_error("the GPU could not render the midpoint");
+                        ++motion_presented;
+                    }
+                    pacer->wait_for_half_frame();
+                }
+                previous_motion = std::move(current);
+            }
+            if (!win.present_native(frame, mask))
                 throw native_graphics_error("the GPU could not render the frame");
             if (framedump_dir)
                 std::memcpy(live_fb.data(),ppu.latched_framebuffer(),ppu.render_bytes());
@@ -3393,6 +3444,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         }
         // A fresh/resize bootstrap has no completed frame. Present an explicit
         // blank until capture completes; never rasterize it on the CPU.
+        previous_motion = {};
         std::fill(live_fb.begin(),live_fb.end(),0);
         win.present(live_fb.data());
         ++native_bootstrap_presented;
@@ -3513,10 +3565,6 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         }
         return true;
     };
-    // Wall-clock frame limiter — constructed only for windowed runs so
-    // the Windows timer-resolution bump doesn't apply to headless/TCP
-    // batch runs (which intentionally run uncapped).
-    std::optional<FramePacer> pacer;
     uint64_t last_presented_frame = ppu.frame_count();
     // Marshal windowed commands to the frame boundary, including captures
     // and memory mutations. While paused the native event loop keeps serving.
@@ -5716,6 +5764,9 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     if (args.window) win.close();
 
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    if (motion_mask)
+        std::fprintf(stderr, "[presentation] interpolated midpoints=%llu\n",
+                     (unsigned long long)motion_presented);
     std::fprintf(stderr, "[GBA-PATH-AUDIT] picture_backend=native-gpu-required picture_gpu_frames=%llu picture_bootstrap_blank_frames=%llu picture_gpu_readbacks=%llu picture_gpu_failure=%d\n",
         (unsigned long long)native_gpu_presented, (unsigned long long)native_bootstrap_presented,
         (unsigned long long)native_gpu_readbacks, native_gpu_failed ? 1 : 0);
