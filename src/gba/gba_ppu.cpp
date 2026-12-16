@@ -2,6 +2,7 @@
 
 #include "gba_ppu.h"
 #include "gba_color.h"
+#include "gba_blend.h"
 #include "gba_ui_layers.h"
 #include "gba_render_profile.h"
 #include "foreign_presentation_internal.h"
@@ -773,6 +774,7 @@ void render_scanline_impl(uint8_t* rgb,
         bool target1 = false;
         bool target2 = false;
         bool valid = false;
+        bool semi = false;  // semi-transparent OBJ (gba_blend.h)
     };
 
     // â”€â”€ Windows (GBATEK "LCD I/O Windows") â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -829,7 +831,6 @@ void render_scanline_impl(uint8_t* rgb,
 #endif
     std::array<uint8_t, UiDual ? GbaPpu::kScreenWidth : 1> ui_control{}, world_control{};
     unsigned ui_variants = 3;
-    bool ui_object_alpha = false;
     if constexpr (UiDual) {
         for (unsigned x = 0; x < kScreenWidth; ++x) if ((*ui_needed)[x]) {
             ui_control[x] = static_cast<uint8_t>(window_control(x));
@@ -923,7 +924,8 @@ void render_scanline_impl(uint8_t* rgb,
                       int key,
                       uint8_t layer,
                       bool target1,
-                      bool target2) {
+                      bool target2,
+                      bool semi = false) {
         PixelCandidate cand;
         cand.color = color;
 #if !defined(GBARECOMP_SCANLINE_HLE)
@@ -934,21 +936,16 @@ void render_scanline_impl(uint8_t* rgb,
         cand.target1 = target1;
         cand.target2 = target2;
         cand.valid = true;
+        cand.semi = semi;
         if constexpr (UiDual) {
-            auto insert = [](PixelCandidate& first, PixelCandidate& next,
-                             const PixelCandidate& value) {
-                if (value.key < first.key) { next = first; first = value; }
-                else if (value.key < next.key) next = value;
-            };
             if ((ui_variants & 1) && (ui_control[x] & (1u << layer)) &&
                 (layer >= 4 || (dispcnt & (0x100u << layer))))
-                insert(top[x], second[x], cand);
+                blend::insert(top[x], second[x], cand);
             if ((ui_variants & 2) && !(ui_job->world_hidden_layers & (1u << layer)) &&
                 (world_control[x] & (1u << layer)) &&
                 (layer >= 4 || (dispcnt & (0x100u << layer)))) {
-                cand.target1 = layer == 4 ? ui_object_alpha :
-                    (world_control[x] & 0x20) && (first_targets & (1u << layer)) != 0;
-                insert(world_top[x], world_second[x], cand);
+                cand.target1 = (world_control[x] & 0x20) && (first_targets & (1u << layer)) != 0;
+                blend::insert(world_top[x], world_second[x], cand);
             }
             return;
         }
@@ -956,28 +953,25 @@ void render_scanline_impl(uint8_t* rgb,
             if (coverage[x] == 2) return;
             if (coverage[x] == 0) {
                 top[x] = cand;
-                if ((effect == 1 || layer == 4) && target1) {
+                if (blend::needs_second(effect, target1, semi)) {
                     coverage[x] = 1;
                 } else {
                     coverage[x] = 2;
                     --unresolved;
                 }
             } else {
-                // The immediate next candidate is authoritative even when it
-                // cannot blend (including OBJ behind OBJ). Never search for
-                // a more distant second target.
+                // The OBJ layer offers only its frontmost pixel; an OBJ behind
+                // it is hidden. Otherwise the immediate next candidate is
+                // authoritative even when it cannot blend. Never search for a
+                // more distant second target.
+                if (layer == blend::kObjLayer && top[x].layer == blend::kObjLayer) return;
                 second[x] = cand;
                 coverage[x] = 2;
                 --unresolved;
             }
             return;
         }
-        if (key < top[x].key) {
-            second[x] = top[x];
-            top[x] = cand;
-        } else if (key < second[x].key) {
-            second[x] = cand;
-        }
+        blend::insert(top[x], second[x], cand);
     };
 
     uint32_t bg_mode = dispcnt & 0x07u;
@@ -1359,7 +1353,6 @@ void render_scanline_impl(uint8_t* rgb,
         bool disable_or_double = (attr0 & 0x0200u) != 0;
         if (!rot_scale && disable_or_double) return;
         uint32_t obj_mode = (attr0 >> 10) & 0x3u;
-        if constexpr (UiDual) ui_object_alpha = obj_mode == 1;
         if (obj_mode == 2 || obj_mode == 3) return;
         uint32_t shape = (attr0 >> 14) & 0x3u;
         if (shape >= 3) return;
@@ -1419,10 +1412,11 @@ void render_scanline_impl(uint8_t* rgb,
             }
             const uint16_t color = load_u16_le(&obj_pal[pal_index * 2]);
             uint32_t ux = static_cast<uint32_t>(screen_x);
-            // Semi-transparent OBJ forces alpha independently of the window
-            // color-effect flag. The OBJ layer visibility was checked above.
-            const bool t1 = obj_mode == 1;
-            submit(ux, color, key, 4, t1, obj_target2);
+            // OBJ is an ordinary BLDCNT 1st target inside an effect window.
+            // Semi-transparent OBJ also forces alpha independently of the
+            // window color-effect flag. OBJ visibility was checked above.
+            const bool t1 = blend_enabled(ux) && (first_targets & (1u << 4)) != 0;
+            submit(ux, color, key, 4, t1, obj_target2, obj_mode == 1);
         };
         if (rot_scale) {
             int bw = disable_or_double ? sw * 2 : sw;
@@ -1557,17 +1551,17 @@ void render_scanline_impl(uint8_t* rgb,
         // EVA=0/EVB=16 is a valid blend (1st target fully fades into the 2nd) â€”
         // the Oak-intro character fade endpoint that previously snapped back to
         // opaque, leaving body/feet (BG2 + semi-transparent OBJ) out of sync.
-        if ((effect == 1 || first.layer == 4) &&
-            first.target1 && next.valid && next.target2 &&
-            !(first.layer == 4 && next.layer == 4)) {
+        const blend::Op op = blend::select(effect, first.target1, first.semi,
+                                           next.valid && next.target2);
+        if (op == blend::Op::Alpha) {
             const uint16_t blended = blend_alpha_gba555(
                 first.color, next.color,
                 bldalpha & 0x1Fu, (bldalpha >> 8) & 0x1Fu);
             to_rgb888(blended, dst);
-        } else if ((effect == 2u || effect == 3u) && bldy != 0u && first.target1) {
+        } else if (op != blend::Op::None && bldy != 0u) {
             // Brightness, like alpha, operates on native GBA channels before
             // RGB888 expansion and observes palette bit 15 as green precision.
-            const uint16_t adjusted = effect == 2u
+            const uint16_t adjusted = op == blend::Op::Brighten
                 ? brighten_gba555(first.color, bldy)
                 : darken_gba555(first.color, bldy);
             to_rgb888(adjusted, dst);
@@ -1654,6 +1648,7 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
         bool target1 = false;
         bool target2 = false;
         bool valid = false;
+        bool semi = false;  // semi-transparent OBJ (gba_blend.h)
     };
 
     const bool win0_en   = (dispcnt & 0x2000u) != 0;
@@ -1787,8 +1782,8 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
         top[x].valid = true;
     }
     auto submit = [&](uint32_t x, uint16_t color, int key, uint8_t layer,
-                      bool target1, bool target2) {
-        if (hd) hd->submit(x, color, key, layer, target1, target2);
+                      bool target1, bool target2, bool semi = false) {
+        if (hd) hd->submit(x, color, key, layer, target1, target2, semi);
         PixelCandidate cand;
         cand.color = color;
 #if !defined(GBARECOMP_SCANLINE_HLE)
@@ -1799,8 +1794,8 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
         cand.target1 = target1;
         cand.target2 = target2;
         cand.valid = true;
-        if (key < top[x].key) { second[x] = top[x]; top[x] = cand; }
-        else if (key < second[x].key) { second[x] = cand; }
+        cand.semi = semi;
+        blend::insert(top[x], second[x], cand);
     };
 
     // The best two candidates of a union can be found by merging each
@@ -1809,11 +1804,13 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
     // even when that candidate is not a blend target. Later OBJ insertion can
     // only promote the already retained BG top/second, never a discarded third.
     // The same bound rejects hidden OBJ texels before their VRAM/palette reads.
+    // OBJ candidates only: an OBJ behind the frontmost OBJ is hidden.
     auto useful = [&](uint32_t x, int key) {
         if constexpr (!Ordered) return true;
         if (key < top[x].key) return true;
-        const bool alpha = (effect == 1 || top[x].layer == 4) && top[x].target1;
-        return alpha && key < second[x].key;
+        return top[x].layer != blend::kObjLayer &&
+               blend::needs_second(effect, top[x].target1, top[x].semi) &&
+               key < second[x].key;
     };
 
     uint32_t bg_mode = dispcnt & 0x07u;
@@ -2527,8 +2524,10 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
                 }
                 const uint16_t color = load_u16_le(&obj_pal[pal_index * 2]);
                 uint32_t ux = static_cast<uint32_t>(screen_x);
-                const bool t1 = obj_mode == 1;
-                submit(ux, color, key, 4, t1, obj_target2);
+                // Ordinary BLDCNT 1st target inside an effect window; mode 1
+                // also forces alpha regardless of the window effect flag.
+                const bool t1 = blend_enabled(ux) && (first_targets & (1u << 4)) != 0;
+                submit(ux, color, key, 4, t1, obj_target2, obj_mode == 1);
             };
             auto emit_obj = [&](int tex_x, int tex_y, int screen_x) {
                 if (!repeat_native_x) {
@@ -2635,8 +2634,8 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
                 if ((pixel.color & 0x8000) || pixel.priority > 3 ||
                     (!layer_enabled(x, 4) && (authoritative_windows || !g_ws_authored_margin_layers))) continue;
                 submit(x, pixel.color, pixel.priority * 256 + (pixel.order & 127), 4,
-                       pixel.semi_transparent,
-                       (second_targets & (1u << 4)) != 0);
+                       blend_enabled(x) && (first_targets & (1u << 4)) != 0,
+                       (second_targets & (1u << 4)) != 0, pixel.semi_transparent);
             }
         }
     }
@@ -2674,15 +2673,15 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
         // EVA=0/EVB=16 is a valid blend (1st target fully fades into the 2nd) â€”
         // the Oak-intro character fade endpoint that previously snapped back to
         // opaque, leaving body/feet (BG2 + semi-transparent OBJ) out of sync.
-        if ((effect == 1 || top[x].layer == 4) &&
-            top[x].target1 && second[x].valid && second[x].target2 &&
-            !(top[x].layer == 4 && second[x].layer == 4)) {
+        const blend::Op op = blend::select(effect, top[x].target1, top[x].semi,
+                                           second[x].valid && second[x].target2);
+        if (op == blend::Op::Alpha) {
             const uint16_t blended = blend_alpha_gba555(
                 top[x].color, second[x].color,
                 bldalpha & 0x1Fu, (bldalpha >> 8) & 0x1Fu);
             to_rgb888(blended, dst);
-        } else if ((effect == 2u || effect == 3u) && bldy != 0u && top[x].target1) {
-            const uint16_t adjusted = effect == 2u
+        } else if (op != blend::Op::None && bldy != 0u) {
+            const uint16_t adjusted = op == blend::Op::Brighten
                 ? brighten_gba555(top[x].color, bldy)
                 : darken_gba555(top[x].color, bldy);
             to_rgb888(adjusted, dst);
@@ -2869,8 +2868,11 @@ GbaNativeDrawFrame::RowPolicy capture_native_policy(
             for(int i=0;i<count;++i) {
                 const int x=int(row.native_left)+left+i,hx=x-int(row.native_left);
                 if(x<0 || x>=int(geometry.width) || (native_row && hx>=0 && hx<240) || (pixels[i].color&0x8000))continue;
+                // target1 names the BLDCNT OBJ 1st-target bit; the compositor
+                // applies the window effect flag of the output column.
                 row.margin_objects[x]={pixels[i].color,int(pixels[i].priority)*256+(pixels[i].order&127),4,true,
-                    pixels[i].semi_transparent!=0,(bld&0x1000)!=0,row.authored_margin_layers&&!row.authoritative_windows};
+                    (bld&0x10)!=0,(bld&0x1000)!=0,row.authored_margin_layers&&!row.authoritative_windows,
+                    pixels[i].semi_transparent!=0};
             }
         }
     }

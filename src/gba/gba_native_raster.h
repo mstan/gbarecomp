@@ -16,6 +16,7 @@ struct NativeRasterPixel {
     int key = 0x7fffffff;
     unsigned layer = 5;
     bool target1 = false, target2 = false, valid = false;
+    bool semi = false;  // semi-transparent OBJ (gba_blend.h)
 };
 struct NativeAffineCoordinates { std::int64_t u = 0, v = 0; }; // Q8 texel position
 

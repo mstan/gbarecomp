@@ -203,6 +203,64 @@ void test_semitransparent_obj_ignores_window_effect_mask() {
     }
 }
 
+// BLDCNT effects on OBJ (GBATEK "Color Special Effects"). An ordinary OBJ
+// named as a 1st target follows the BLDCNT effect like any BG: brightness
+// never reads the layer beneath it, so a brightness fade with BLDALPHA=0 must
+// not alpha-blend the OBJ to black. Only effect 1 or a semi-transparent OBJ
+// alpha-blends, and an OBJ hidden behind the front OBJ is never its 2nd target.
+void test_obj_color_effects_follow_bldcnt() {
+    Fixture f;
+    disable_all_objects(f);
+    store16(&f.io[0x08], 0x0181);                    // Opaque blue BG0, priority 1.
+    std::fill_n(f.vram.begin(), 64, 1);
+    std::fill_n(f.vram.begin() + 0x10000, 32, 0x11);  // OBJ tile 0: red.
+    std::fill_n(f.vram.begin() + 0x10020, 32, 0x22);  // OBJ tile 1: yellow.
+    store16(&f.pal[0], 0x03e0);
+    store16(&f.pal[2], 0x7c00);
+    store16(&f.pal[0x202], 0x001f);
+    store16(&f.pal[0x204], 0x03ff);
+    std::vector<uint8_t> image(gba::GbaPpu::kMaxFramebufferBytes);
+    for (unsigned width : {240u, 288u}) {
+        const unsigned margin = (width - 240) / 2;
+        f.ppu.set_view_margins(margin, margin, 0, 0);
+        const auto expect = [&](uint16_t dispcnt, uint16_t bldcnt, uint16_t alpha, uint16_t bldy,
+                                uint8_t r, uint8_t g, uint8_t b, const char* label) {
+            store16(&f.io[0x50], bldcnt);
+            store16(&f.io[0x52], alpha);
+            store16(&f.io[0x54], bldy);
+            f.ppu.render(image.data(), dispcnt, f.io.data(), f.vram.data(), f.oam.data(), f.pal.data());
+            expect_pixel(image.data() + (4 * width + margin + 4) * 3, r, g, b, label);
+        };
+        store16(&f.oam[0], 0x0000);  // Ordinary red 8x8 OBJ0 over BG0.
+        store16(&f.oam[8], 0x0200);
+        // A whole-screen fade: all layers 1st and 2nd targets, darken, BLDALPHA 0.
+        expect(0x1140, 0x3fff, 0x0000, 8, 132, 0, 0, "darken fade must darken OBJ, not alpha-blend it to black");
+        expect(0x1140, 0x3fff, 0x0000, 0, 255, 0, 0, "BLDY=0 darken must leave OBJ unchanged, not black");
+        expect(0x1140, 0x3fbf, 0x0000, 8, 255, 132, 132, "brighten must brighten an OBJ 1st target");
+        expect(0x1140, 0x3fef, 0x0000, 8, 255, 0, 0, "OBJ that is not a 1st target must not be darkened");
+        expect(0x1140, 0x0150, 0x0808, 0, 132, 0, 132, "effect 1 must alpha-blend an ordinary OBJ 1st target");
+        // A window without the color-effect flag disables BLDCNT effects.
+        store16(&f.io[0x40], 0x00ff);
+        store16(&f.io[0x44], 0x00ff);
+        store16(&f.io[0x48], 0x001f);
+        expect(0x3140, 0x3fff, 0x0000, 8, 255, 0, 0, "window effect flag must gate OBJ brightness");
+        store16(&f.io[0x48], 0x0000);
+        store16(&f.io[0x40], 0); store16(&f.io[0x44], 0);
+        // Semi-transparent OBJ0 in front of ordinary OBJ1: OBJ1 is hidden, so
+        // the 2nd target is BG0 beneath the OBJ layer.
+        store16(&f.oam[0], 0x0400);
+        store16(&f.oam[8], 0x0000);
+        store16(&f.oam[12], 0x0001);
+        expect(0x1140, 0x0100, 0x0808, 0, 132, 0, 132, "semi-transparent OBJ must blend with the BG beneath the OBJ layer");
+        expect(0x1140, 0x00d0, 0x0808, 8, 132, 0, 0, "semi-transparent OBJ without a 2nd target takes the BLDCNT brightness");
+        expect(0x1140, 0x01d0, 0x0808, 8, 132, 0, 132, "semi-transparent OBJ over a 2nd target alpha-blends, not brightness");
+        store16(&f.oam[0], 0x0200);
+        store16(&f.oam[8], 0x0200);
+        store16(&f.oam[12], 0x0000);
+    }
+    f.ppu.set_view_margins(0, 0, 0, 0);
+}
+
 int portrait_tiles(int bg, int, int y, uint16_t* tile) {
     if (bg != 1) return 0;
     *tile = y < 0 ? 1 : 2;
@@ -2232,6 +2290,7 @@ int main() {
     test_alpha_native_domain_and_green_precision();
     test_brightness_native_domain_and_green_precision();
     test_semitransparent_obj_ignores_window_effect_mask();
+    test_obj_color_effects_follow_bldcnt();
     test_extended_view_geometry_and_clamp();
     test_authored_portrait_geometry_and_composition();
     test_authored_ui_xy_uses_source_window_and_effects();

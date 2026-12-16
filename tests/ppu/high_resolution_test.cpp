@@ -27,7 +27,8 @@ void opaque_and_forced_alpha() {
         CHECK(hd.begin_line(y,0,0,0x0401,io.data(),vram.data(),pal.data(),authorize,false));
         for(unsigned x=0;x<240;++x) {
             hd.window(x,0x3f);
-            hd.submit(x,31,0,4,(x&1)!=0,false);
+            // Odd columns: semi-transparent OBJ (not a BLDCNT 1st target).
+            hd.submit(x,31,0,4,false,false,(x&1)!=0);
         }
         hd.resolve();
     }
