@@ -47,8 +47,8 @@
 namespace gbarecomp {
 
 namespace fs = std::filesystem;
-using debug::ReplayHash;
-using debug::ReplayWriter;
+using recomp::diagnostics::ReplayHash;
+using recomp::diagnostics::ReplayWriter;
 
 namespace {
 
@@ -481,7 +481,7 @@ bool DiagnosticReplay::playback_checkpoint(const std::string& line) {
     if (std::fseek(p.states, static_cast<long>(offset), SEEK_SET) != 0 ||
         std::fread(p.checkpoint.data(), 1, p.checkpoint.size(), p.states) !=
             p.checkpoint.size() ||
-        debug::replay_hash(p.checkpoint.data(), p.checkpoint.size()) != digest) {
+        recomp::diagnostics::replay_hash(p.checkpoint.data(), p.checkpoint.size()) != digest) {
         fail_playback("missing or damaged machine checkpoint in segment " +
                       std::to_string(p.segment));
         return false;
@@ -689,7 +689,7 @@ void DiagnosticReplay::playback_end() {
     std::string detail, advisory;
     for (std::size_t i = 0; i < regions.size(); ++i) {
         const bool match =
-            debug::replay_hash(regions[i].data, regions[i].size) == expected[i];
+            recomp::diagnostics::replay_hash(regions[i].data, regions[i].size) == expected[i];
         if (regions[i].advisory) {
             if (!match) advisory += std::string(advisory.empty() ? "" : ",") + regions[i].name;
         } else {

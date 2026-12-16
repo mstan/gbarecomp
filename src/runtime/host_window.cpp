@@ -2925,6 +2925,20 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
     }
     if (!gbarecomp::capture::requested()) render_host_layers(b);
     // Unattended capture: read back exactly what a window of this size shows.
+#ifdef GBARECOMP_DESKTOP_REVIEW
+    if (auto* shot = review_image) {
+        int w = 0, h = 0;
+        if (SDL_GetRendererOutputSize(b->renderer, &w, &h) == 0 &&
+            w > 0 && h > 0 && w <= 8192 && h <= 8192) {
+            shot->rgba.resize(size_t(w) * h * 4);
+            if (SDL_RenderReadPixels(b->renderer, nullptr, SDL_PIXELFORMAT_RGBA32,
+                                     shot->rgba.data(), w * 4) == 0) {
+                shot->width = w;
+                shot->height = h;
+            }
+        }
+    }
+#endif
     const bool cap_frame = gbarecomp::capture::requested();
     if (cap_frame) {
         std::vector<uint8_t> rgb;

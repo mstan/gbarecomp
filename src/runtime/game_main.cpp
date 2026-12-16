@@ -1,6 +1,9 @@
 #include "game_entry.h"
 #include "game_launcher_boot.h"
 #include "mobile_platform.h"
+#ifdef GBARECOMP_DESKTOP_REVIEW
+#include <recomp_diagnostics/review_server.h>
+#endif
 #if defined(GBAGAME_NETPLAY)
 #include "multiplayer_launch.h"
 #endif
@@ -58,6 +61,17 @@ int game_main(int argc, char** argv) {
             const int result = entry.prepare_arguments(args, opts, on_mobile);
             if (result >= 0) return result;
         }
+#ifdef GBARECOMP_DESKTOP_REVIEW
+        char endpoint[4096]{}, profile[4096]{};
+        if (recomp_review_environment("RECOMP_REVIEW_ENDPOINT_FILE", endpoint, sizeof endpoint)) {
+            if (recomp_review_environment("RECOMP_REVIEW_PROFILE_DIR", profile, sizeof profile) != 1) {
+                std::fprintf(stderr, "Review requires an isolated profile directory.\n");
+                return 1;
+            }
+            opts.config_dir = profile;
+            args.emplace_back("--start-paused");
+        }
+#endif
         select_game_config(args, opts.launcher_game_config);
 #if defined(GBAGAME_NETPLAY)
         if (opts.netplay) gbarecomp::parse_gba_netplay_arguments(args, *opts.netplay);

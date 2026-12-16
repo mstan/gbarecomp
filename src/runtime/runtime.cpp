@@ -35,6 +35,9 @@
 #include "gba_rom_header.h"
 #include "host_platform.h"
 #include "host_window.h"
+#ifdef GBARECOMP_DESKTOP_REVIEW
+#include "review_session.h"
+#endif
 #include "host_capture.h"
 #include "color_lut.h"
 #include "touch_input.h"
@@ -4233,8 +4236,38 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                         assist_script_events.size());
     }
 
+#ifdef GBARECOMP_DESKTOP_REVIEW
+    ReviewSession review;
+    if (args.window && !input_replay_requested && !diag.playing() && !observer) {
+        review.frame = [&] { return ppu.frame_count(); };
+        review.paused = [&] { return host_paused; };
+        review.pause = [&](bool paused) {
+            host_paused = paused;
+            win.reset_audio();
+            bus.audio().discard_playback();
+            if (pacer) pacer->reset();
+        };
+        review.restore = [&](const std::string& path, std::string& detail) {
+            if (!do_savestate_load(path, detail)) return false;
+            runtime_request_present_unwind();
+            last_presented_frame = ppu.frame_count() - 1;
+            if (pacer) pacer->reset();
+            return true;
+        };
+        review.render = [&](HostWindow::ReviewImage& image) {
+            win.review_image = &image;
+            present_live_frame();
+            win.review_image = nullptr;
+        };
+        review.quit = [&] { host_quit = true; };
+        if (!review.start()) return 1;
+    }
+#endif
     auto pump_host_input = [&]() {
         if (!args.window) return;
+#ifdef GBARECOMP_DESKTOP_REVIEW
+        review.poll();
+#endif
         capture_rewind_point();
         if (observer_exited.load()) host_quit = true;
         auto ev = win.pump();

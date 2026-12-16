@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 #include "gba_high_resolution.h"
 
 struct RecompRuntimeUi;
@@ -177,6 +178,14 @@ public:
     // The enhanced texture is uploaded and presented directly, without a
     // native-resolution intermediate render target.
     void present(const uint8_t* rgb888, unsigned width, unsigned height);
+#ifdef GBARECOMP_DESKTOP_REVIEW
+    // Filled on demand from the fully composed window before the swap.
+    struct ReviewImage {
+        int width = 0, height = 0;
+        std::vector<std::uint8_t> rgba;
+    };
+    ReviewImage* review_image = nullptr;
+#endif
     // Resident GPU presentation of immutable jobs. Native graphics require
     // availability and successful presentation/readback; failure is fatal.
     void prefer_gpu_hd(bool enabled) { prefer_gpu_hd_ = enabled; }
