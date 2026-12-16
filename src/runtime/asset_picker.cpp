@@ -54,7 +54,8 @@ std::string read_cache(const std::string& path) {
 }
 
 void write_cache(const std::string& path, const std::string& asset_path) {
-    gbarecomp_seam::write_single_line(path, fs::absolute(asset_path).string());
+    gbarecomp_seam::write_single_line(path, gbarecomp_seam::is_network_input(asset_path)
+        ? asset_path : fs::absolute(asset_path).string());
 }
 
 bool sha1_eq_lower(const std::string& got_hex, const char* expected) {
@@ -224,9 +225,11 @@ AssetResult resolve_asset(const std::string& argv_path,
 
     // 2. Cached path from a prior successful pick.
     if (spec.persist_cache) {
-        fs::path cached = read_cache(cache);
+        const std::string value = read_cache(cache);
+        fs::path cached(value);
         if (!cached.empty()) {
-            if (cached.is_relative()) cached = fs::path(exe_dir) / cached;
+            if (!gbarecomp_seam::is_network_input(value) && cached.is_relative())
+                cached = fs::path(exe_dir) / cached;
             std::error_code ec;
             if (fs::exists(cached, ec) && !ec) {
                 auto r = load_and_validate(cached.string(), spec);

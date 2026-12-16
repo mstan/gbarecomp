@@ -887,10 +887,12 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
         [](const std::string& value, const std::string& cache_path) {
             if (value.empty()) return std::string{};
             std::filesystem::path path(value);
-            if (path.is_relative())
+            const bool network = gbarecomp_seam::is_network_input(value);
+            if (!network && path.is_relative())
                 path = std::filesystem::path(cache_path).parent_path() / path;
             std::error_code ec;
             if (!std::filesystem::exists(path, ec) || ec) return std::string{};
+            if (network) return value;
             const std::filesystem::path absolute =
                 std::filesystem::weakly_canonical(path, ec);
             return (ec ? path.lexically_normal() : absolute).string();
