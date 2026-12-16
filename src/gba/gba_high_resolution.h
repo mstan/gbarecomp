@@ -29,7 +29,7 @@ public:
                     HighResolutionAffineProvider provider, bool filter);
     void window(unsigned x, uint8_t control);
     void submit(unsigned x, uint16_t color, int key, uint8_t layer,
-                bool target1, bool target2);
+                bool target1, bool target2, bool semi = false);
     void black_column(unsigned x) { black_[x] = true; }
     void resolve();
     // Resolve this prepared, captured line at exact native sample positions.
@@ -58,6 +58,7 @@ public:
         int key = 0x7fffffff;
         uint8_t layer = 5;
         bool target1 = false, target2 = false, valid = false;
+        bool semi = false;  // semi-transparent OBJ (gba_blend.h)
     };
     struct Affine {
         bool active = false;

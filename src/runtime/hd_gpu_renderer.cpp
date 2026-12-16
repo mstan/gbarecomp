@@ -69,12 +69,14 @@ uniform usampler2D palette_plane, surface0, surface1;
 uniform sampler2D grading;
 uniform ivec2 source_size, output_size;
 uniform int scale, graded;
-struct Pixel { uint color; int key, layer; bool t1,t2,valid; };
+// Color-effect selection and OBJ-layer merging mirror src/gba/gba_blend.h.
+struct Pixel { uint color; int key, layer; bool t1,t2,valid,semi; };
 Pixel pixel(ivec4 data) {
     int f=data.z;
-    return Pixel(uint(data.x),data.y,f&7,(f&8)!=0,(f&16)!=0,(f&32)!=0);
+    return Pixel(uint(data.x),data.y,f&7,(f&8)!=0,(f&16)!=0,(f&32)!=0,(f&64)!=0);
 }
 void insert_pixel(inout Pixel top,inout Pixel second,Pixel candidate) {
+    if(candidate.layer==4 && top.layer==4) { if(candidate.key<top.key) top=candidate; return; }
     if(candidate.key<top.key) { second=top; top=candidate; }
     else if(candidate.key<second.key) second=candidate;
 }
@@ -173,12 +175,12 @@ void main() {
         if(!sample_color(i,a.y,u,v,native.y,extra.y!=0,color)) continue;
         insert_pixel(top,second,Pixel(color,(a.y&3)*256+130+i,layer,
             (window&32)!=0 && (config.z&(1<<layer))!=0,
-            (config.z&(256<<layer))!=0,true));
+            (config.z&(256<<layer))!=0,true,false));
     }
     int effect=(config.z>>6)&3;
     uint color=top.color;
-    if((effect==1 || top.layer==4) && top.t1 && second.valid && second.t2 &&
-        !(top.layer==4 && second.layer==4)) color=blend(color,second.color,config.w&31,(config.w>>8)&31);
+    bool partner=second.valid && second.t2;
+    if((top.semi && partner) || (top.t1 && effect==1 && partner)) color=blend(color,second.color,config.w&31,(config.w>>8)&31);
     else if(top.t1 && effect==2) color=brightness(color,extra.x,true);
     else if(top.t1 && effect==3) color=brightness(color,extra.x,false);
     ivec3 c=channels(color);
@@ -283,7 +285,7 @@ struct State {
     }
 };
 int pixel_flags(const Hd::Pixel& p) {
-    return p.layer | (int(p.target1)<<3) | (int(p.target2)<<4) | (int(p.valid)<<5);
+    return p.layer | (int(p.target1)<<3) | (int(p.target2)<<4) | (int(p.valid)<<5) | (int(p.semi)<<6);
 }
 bool within(int64_t n,int64_t limit) {return n>=-limit && n<=limit;}
 } // namespace
@@ -776,7 +778,7 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
             auto* primitive=policy(5,x);
             if(!p.margin_objects.empty()) {
                 const auto& o=p.margin_objects[x];primitive[0]=o.color;primitive[1]=o.key;
-                primitive[2]=int(o.valid)|(int(o.target1)<<1)|(int(o.target2)<<2)|(int(o.bypass_window)<<3);
+                primitive[2]=int(o.valid)|(int(o.target1)<<1)|(int(o.target2)<<2)|(int(o.bypass_window)<<3)|(int(o.semi)<<4);
             }
             if(!p.ui.empty()){w[3]=p.ui[x].valid;primitive[3]=p.ui[x].color;}
             auto* authored=policy(6,x);

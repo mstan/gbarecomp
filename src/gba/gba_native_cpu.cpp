@@ -17,7 +17,7 @@ template<class T> void validate_width(const std::vector<T>& values, unsigned wid
         throw std::invalid_argument("native row policy width mismatch");
 }
 NativeRasterPixel primitive(const Frame::PixelPrimitive& p) {
-    return {p.color, p.key, p.layer, p.target1, p.target2, p.valid};
+    return {p.color, p.key, p.layer, p.target1, p.target2, p.valid, p.semi};
 }
 int modulo(int value, int period) { return (value % period + period) % period; }
 
@@ -175,14 +175,19 @@ std::vector<std::uint8_t> render_ui_snapshot(const Frame& frame, unsigned scale 
                     auto candidate = native_object_pixel(memory, object, source_x, line.native_y, ox, oy,
                         placement.captured ? placement.scale_q8 : 256, &mode);
                     if (mode == 2) continue;
-                    // Semi-transparent OBJ forces alpha even when the window
-                    // disables ordinary color effects. OBJ visibility is separate.
-                    candidate.target1 = mode == 1 || (candidate.target1 && (control & 32));
+                    // An OBJ is an ordinary 1st target inside an effect window.
+                    // Semi-transparent OBJ (candidate.semi) forces alpha even
+                    // when the window disables effects. Visibility is separate.
+                    candidate.target1 = candidate.target1 && (control & 32);
                     native_insert_pixel(top, second, candidate);
                 }
                 if (!policy.margin_objects.empty() && policy.margin_objects[x].valid) {
                     const auto& p = policy.margin_objects[x];
-                    if (p.bypass_window || (control & (1u << p.layer))) native_insert_pixel(top, second, primitive(p));
+                    if (p.bypass_window || (control & (1u << p.layer))) {
+                        auto candidate = primitive(p);
+                        candidate.target1 = candidate.target1 && (control & 32);
+                        native_insert_pixel(top, second, candidate);
+                    }
                 }
                 if (!policy.ui.empty() && policy.ui[x].valid) {
                     const auto& p = policy.ui[x];

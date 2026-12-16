@@ -1,5 +1,6 @@
 #include "gba_native_raster.h"
 #include "gba_color.h"
+#include "gba_blend.h"
 #include <algorithm>
 
 namespace gba {
@@ -30,8 +31,9 @@ bool inside_window(int coordinate, unsigned value, int limit) {
 NativeRasterPixel pixel(const NativeRasterMemory& m, unsigned layer,
                          unsigned color, int key, bool semi = false) {
     const unsigned blend = half(m.io, 0x50);
+    // target1 is the BLDCNT bit only; callers apply the window effect flag.
     return {static_cast<std::uint16_t>(color), key, layer,
-        semi || bool(blend & (1u << layer)), bool(blend & (0x100u << layer)), true};
+        bool(blend & (1u << layer)), bool(blend & (0x100u << layer)), true, semi};
 }
 }
 
@@ -188,18 +190,20 @@ NativeRasterPixel native_object_pixel(const NativeRasterMemory& m, unsigned obje
 
 void native_insert_pixel(NativeRasterPixel& top, NativeRasterPixel& second, NativeRasterPixel candidate) {
     if (!candidate.valid) return;
-    if (candidate.key < top.key) { second = top; top = candidate; }
-    else if (candidate.key < second.key) second = candidate;
+    blend::insert(top, second, candidate);
 }
 std::uint16_t native_resolve_pixel(const NativeRasterMemory& m,
     const NativeRasterPixel& top, const NativeRasterPixel& second) {
     const unsigned effect = (half(m.io, 0x50) >> 6) & 3;
-    if ((effect == 1 || top.layer == 4) && top.target1 && second.valid && second.target2 && !(top.layer == 4 && second.layer == 4)) {
+    switch (blend::select(effect, top.target1, top.semi, second.valid && second.target2)) {
+    case blend::Op::Alpha: {
         const unsigned alpha = half(m.io, 0x52);
         return color::blend_alpha_gba555(top.color, second.color, alpha & 31, (alpha >> 8) & 31);
     }
-    if (top.target1 && effect == 2) return color::brighten_gba555(top.color, half(m.io, 0x54) & 31);
-    if (top.target1 && effect == 3) return color::darken_gba555(top.color, half(m.io, 0x54) & 31);
+    case blend::Op::Brighten: return color::brighten_gba555(top.color, half(m.io, 0x54) & 31);
+    case blend::Op::Darken: return color::darken_gba555(top.color, half(m.io, 0x54) & 31);
+    case blend::Op::None: break;
+    }
     return top.color;
 }
 unsigned native_window_control(const NativeRasterMemory& m, int x, int y, bool object_window, bool* rectangular) {

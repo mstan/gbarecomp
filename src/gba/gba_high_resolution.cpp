@@ -1,5 +1,6 @@
 #include "gba_high_resolution.h"
 #include "gba_color.h"
+#include "gba_blend.h"
 #include "gba_render_profile.h"
 
 #include <algorithm>
@@ -184,13 +185,12 @@ void GbaHighResolutionFrame::window(unsigned x, uint8_t control) {
     top_[x].target1 = (control & 0x20) && (bldcnt_ & 0x20);
 }
 void GbaHighResolutionFrame::insert(Pixel& top, Pixel& second, const Pixel& p) {
-    if (p.key < top.key) { second = top; top = p; }
-    else if (p.key < second.key) second = p;
+    blend::insert(top, second, p);
 }
 void GbaHighResolutionFrame::submit(unsigned x, uint16_t color, int key,
-    uint8_t layer, bool target1, bool target2) {
+    uint8_t layer, bool target1, bool target2, bool semi) {
     if (selected_ & (1u << layer)) return;
-    insert(top_[x], second_[x], {color, key, layer, target1, target2, true});
+    insert(top_[x], second_[x], {color, key, layer, target1, target2, true, semi});
 }
 // Keep the cached sample inside the subpixel loop so the compiler can hoist
 // the row's fixed palette/surface/layout inputs and avoid a call per sample.
@@ -245,12 +245,12 @@ bool GbaHighResolutionFrame::sample(const Affine& a, int64_t u, int64_t v,
 void GbaHighResolutionFrame::write_color(uint8_t* dst, const Pixel& top,
                                         const Pixel& second) const {
     const unsigned effect = (bldcnt_ >> 6) & 3;
-    const bool alpha = (effect == 1 || top.layer == 4) && top.target1 &&
-        second.valid && second.target2 && !(top.layer == 4 && second.layer == 4);
+    const blend::Op op = blend::select(effect, top.target1, top.semi,
+                                       second.valid && second.target2);
     uint16_t c = top.color;
-    if (alpha) c = color::blend_alpha_gba555(c, second.color, alpha_ & 31, (alpha_ >> 8) & 31);
-    else if (top.target1 && effect == 2) c = color::brighten_gba555(c, brightness_);
-    else if (top.target1 && effect == 3) c = color::darken_gba555(c, brightness_);
+    if (op == blend::Op::Alpha) c = color::blend_alpha_gba555(c, second.color, alpha_ & 31, (alpha_ >> 8) & 31);
+    else if (op == blend::Op::Brighten) c = color::brighten_gba555(c, brightness_);
+    else if (op == blend::Op::Darken) c = color::darken_gba555(c, brightness_);
     color::to_rgb888(c, dst);
 }
 void GbaHighResolutionFrame::wrote_line(unsigned y) {
@@ -317,7 +317,7 @@ void GbaHighResolutionFrame::resolve_prepared() {
             // texels and rebuilding the same candidate stack per subpixel.
             const Pixel& base = top_[x];
             const unsigned effect = (bldcnt_ >> 6) & 3u;
-            bool fixed = !((effect == 1 || base.layer == 4) && base.target1);
+            bool fixed = !blend::needs_second(effect, base.target1, base.semi);
             for (unsigned i = 0; fixed && i < 2; ++i) {
                 const auto& a = affine_[i];
                 if (a.active && (windows_[x] & (1u << (i + 2))) &&

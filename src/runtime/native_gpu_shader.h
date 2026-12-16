@@ -29,10 +29,14 @@ int floor256(int v) { return floor_div(v,256); }
 int modulo(int v,int d) { return v-floor_div(v,d)*d; }
 ivec4 policy(int slot,int x) { return texelFetch(policy_plane,ivec2(slot*view_width+x,row_id),0); }
 ivec4 meta(int slot) { return texelFetch(metadata,ivec2(slot,row_id),0); }
-struct Pixel { uint color; int key,layer; bool t1,t2,valid; };
-Pixel empty_pixel() { return Pixel(0u,2147483647,5,false,false,false); }
+// Color-effect selection and OBJ-layer merging mirror src/gba/gba_blend.h:
+// t1 = BLDCNT 1st target inside an effect window; semi = semi-transparent OBJ.
+// The OBJ layer offers only its frontmost pixel, never a hidden OBJ beneath.
+struct Pixel { uint color; int key,layer; bool t1,t2,valid,semi; };
+Pixel empty_pixel() { return Pixel(0u,2147483647,5,false,false,false,false); }
 void insert_pixel(inout Pixel top,inout Pixel second,Pixel candidate) {
     if(!candidate.valid)return;
+    if(candidate.layer==4 && top.layer==4){if(candidate.key<top.key)top=candidate;return;}
     if(candidate.key<top.key){second=top;top=candidate;}
     else if(candidate.key<second.key)second=candidate;
 }
@@ -290,10 +294,10 @@ void main() {
     int control=raw_window(w.x-shift,native_y,w.y-shift,dispcnt);
     if((row_flags&1)==0 && (row_flags&2)!=0 && (row_flags&4)==0 && horizontal_margin)control=window_controls_uniform?uniform_control:0;
     int bldcnt=half_at(80),alpha=half_at(82),effect=(bldcnt>>6)&3;
-    Pixel top=Pixel(palette(0),1879048192,5,(control&32)!=0 && (bldcnt&32)!=0,(bldcnt&8192)!=0,true),second=empty_pixel();
+    Pixel top=Pixel(palette(0),1879048192,5,(control&32)!=0 && (bldcnt&32)!=0,(bldcnt&8192)!=0,true,false),second=empty_pixel();
     ivec4 authored=policy(6,physical_x);
     bool foreign=(row_flags&256)!=0;
-    if(foreign)top=Pixel(uint(authored.z),65536,2,(control&32)!=0 && (bldcnt&4)!=0,(bldcnt&1024)!=0,true);
+    if(foreign)top=Pixel(uint(authored.z),65536,2,(control&32)!=0 && (bldcnt&4)!=0,(bldcnt&1024)!=0,true,false);
     bool foreign_hud=false;
     for(int layer=0;layer<4;++layer) {
         ivec4 background_sample=policy(layer,physical_x);int flags=background_sample.z;
@@ -304,28 +308,30 @@ void main() {
         uint color;int key;
         if(background(layer,hx,native_y,dispcnt,color,key)) {
             int blend_control=((flags&4)!=0 && (row_flags&1)==0)?raw_window(background_sample.x,background_sample.y,background_sample.x,dispcnt):control;
-            Pixel candidate=Pixel(color,key,layer,(blend_control&32)!=0 && (bldcnt&(1<<layer))!=0,(bldcnt&(256<<layer))!=0,true);
+            Pixel candidate=Pixel(color,key,layer,(blend_control&32)!=0 && (bldcnt&(1<<layer))!=0,(bldcnt&(256<<layer))!=0,true,false);
             if(foreign && !foreign_hud){top=candidate;second=empty_pixel();foreign_hud=true;}
             else insert_pixel(top,second,candidate);
         }
     }
     if(!foreign && authored.y!=0 && (control&4)!=0) {
         Pixel old=top;top=Pixel(blend(uint(authored.x),old.color,authored.y,16-authored.y),65536,2,
-            (control&32)!=0 && (bldcnt&4)!=0,(bldcnt&1024)!=0,true);second=old;
+            (control&32)!=0 && (bldcnt&4)!=0,(bldcnt&1024)!=0,true,false);second=old;
     }
     if((dispcnt&4096)!=0)for(int index=0;index<128;++index) {
         ivec4 placement=meta(index);bool bypass=(row_flags&1)==0 && (row_flags&4)!=0 && margin && (placement.w&4)!=0;
         if((control&16)==0 && !bypass)continue;
         uint color;int mode,key;
         if(object_pixel(index,hx-shift,native_y,dispcnt,false,color,mode,key) && mode!=2)
-            insert_pixel(top,second,Pixel(color,key,4,mode==1 || ((control&32)!=0 && (bldcnt&16)!=0),(bldcnt&4096)!=0,true));
+            insert_pixel(top,second,Pixel(color,key,4,(control&32)!=0 && (bldcnt&16)!=0,(bldcnt&4096)!=0,true,mode==1));
     }
     ivec4 authored_primitive=policy(5,physical_x);
     if((authored_primitive.z&1)!=0 && ((authored_primitive.z&8)!=0 || (control&16)!=0))
-        insert_pixel(top,second,Pixel(uint(authored_primitive.x),authored_primitive.y,4,(authored_primitive.z&2)!=0,(authored_primitive.z&4)!=0,true));
-    if(w.w!=0)insert_pixel(top,second,Pixel(uint(authored_primitive.w),-1,0,false,false,true));
+        insert_pixel(top,second,Pixel(uint(authored_primitive.x),authored_primitive.y,4,
+            (authored_primitive.z&2)!=0 && (control&32)!=0,(authored_primitive.z&4)!=0,true,(authored_primitive.z&16)!=0));
+    if(w.w!=0)insert_pixel(top,second,Pixel(uint(authored_primitive.w),-1,0,false,false,true,false));
     uint color=top.color;
-    if((effect==1 || top.layer==4) && top.t1 && second.valid && second.t2 && !(top.layer==4 && second.layer==4))color=blend(color,second.color,alpha&31,(alpha>>8)&31);
+    bool partner=second.valid && second.t2;
+    if((top.semi && partner) || (top.t1 && effect==1 && partner))color=blend(color,second.color,alpha&31,(alpha>>8)&31);
     else if(top.t1 && effect==2)color=brightness(color,half_at(84)&31,true);
     else if(top.t1 && effect==3)color=brightness(color,half_at(84)&31,false);
     output_color(color);

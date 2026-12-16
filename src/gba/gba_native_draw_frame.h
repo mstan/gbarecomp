@@ -48,6 +48,7 @@ public:
         std::uint8_t layer = 0;
         bool valid = false, target1 = false, target2 = false;
         bool bypass_window = false;
+        bool semi = false;  // semi-transparent OBJ (gba_blend.h)
     };
     struct OverlayPixel {
         // Native authored overlay over composed BGs, before hardware OBJs.
