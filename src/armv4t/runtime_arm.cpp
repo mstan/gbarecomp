@@ -41,8 +41,11 @@
 extern "C" const DispatchEntry kDispatchTable[];
 extern "C" const unsigned kDispatchTableLen;
 static std::vector<uint8_t> multiboot_image;
+static const RuntimeNativeProgram* multiboot_program;
+static const RuntimeNativeProgram* g_selected_native_program = nullptr;
 extern "C" int runtime_bind_multiboot_image(const uint8_t* image, uint32_t size,
                                              const char* verified_sha1) {
+    multiboot_program = g_selected_native_program;
     multiboot_image.clear();
     if (!image || !size || size>0x40000 || !runtime_bind_native_ram_image(image,size,verified_sha1))
         return 0;
@@ -50,7 +53,6 @@ extern "C" int runtime_bind_multiboot_image(const uint8_t* image, uint32_t size,
     return 1;
 }
 namespace {
-const RuntimeNativeProgram* g_selected_native_program = nullptr;
 const RuntimeNativeImageDependencies* g_original_image_dependencies = nullptr;
 bool g_original_cart_instruction_accounting = false;
 bool g_bios_instruction_accounting = false;
@@ -1093,7 +1095,7 @@ void reset_native_ram_binding(const RuntimeNativeProgram& ram) {
 
 bool guarded_code_address(uint32_t pc, bool thumb) {
     const auto region=pc>>24;
-    if (region==2 && !multiboot_image.empty() && !g_selected_native_program) {
+    if (region==2 && !multiboot_image.empty() && (!g_selected_native_program || multiboot_program==g_selected_native_program)) {
         const uint32_t offset=pc-0x02000000u;
         const unsigned width=thumb ? 2u : 4u;
         if (offset+width>multiboot_image.size() || !g_runtime_ram_code_view) return true;

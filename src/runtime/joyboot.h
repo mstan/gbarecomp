@@ -24,6 +24,11 @@ public:
     // native IRQ entry and interrupt waits.
     static void enter_loader(GbaInstance&);
     void start_cartridge(GbaInstance&);
+    // Borrow the verified, expanded client from the owning port.
+    void wait_cartridge(const std::uint8_t* client, std::uint32_t size) {
+        client_ = client;
+        client_size_ = size;
+    }
     unsigned phase() const { return static_cast<unsigned>(phase_); }
     std::uint32_t received() const { return offset_; }
     bool running() const { return phase_ == Phase::Running; }
@@ -35,6 +40,10 @@ public:
     gba::JoybusReject last_joybus_reject() const { return joybus_reject_; }
 private:
     enum class Phase { Waiting, Challenge, Length, Download, Receipt, Running };
+    bool game_download(GbaInstance&, std::uint8_t*, unsigned, unsigned);
+    const std::uint8_t* client_ = nullptr;
+    std::uint32_t client_size_ = 0, checksum_ = 0;
+    unsigned step_ = 0;
     Phase phase_ = Phase::Waiting;
     std::uint32_t seed_ = 0, size_ = 0, offset_ = 0;
     std::uint16_t crc_ = 0;

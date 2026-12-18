@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "gba_host.h"
 #include "joyboot.h"
+#include "native_program.h"
+#ifdef GBARECOMP_ALTERNATE_SHA1
+extern "C" const RuntimeNativeProgram alt_kNativeProgram;
+#endif
 #include "runtime_arm.h"
 #include "../gba/sha1.h"
 #include "../armv4t/runtime_stats.h"
@@ -250,7 +254,20 @@ struct Mixer {
     }
 };
 struct Port {
-    std::vector<uint8_t> cartridge;
+    std::vector<uint8_t> cartridge, client;
+    const RuntimeNativeProgram* program{};
+    static inline thread_local const Port* current=nullptr;
+    void select_client() {
+        if (client.empty()) return;
+        // All ports advance serially on the console thread. Change the
+        // dispatch table and live code guard as one before running a slice.
+        if (current==this) return;
+        runtime_select_native_program(program);
+        const auto digest=gba::sha1(client.data(),client.size()).hex();
+        if (!runtime_bind_multiboot_image(client.data(),uint32_t(client.size()),digest.c_str()))
+            throw std::runtime_error("Invalid GBA link client");
+        current=this;
+    }
     std::filesystem::path backup;
     void save_flash() {
         if (backup.empty() || !session) return;
@@ -262,11 +279,12 @@ struct Port {
         std::ofstream out(tmp,std::ios::binary|std::ios::trunc);
         out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
         out.close();
-        if (!out) throw std::runtime_error("Could not save e-Reader flash");
+        if (!out) throw std::runtime_error("Could not save GBA flash");
         std::filesystem::rename(tmp,backup);
         save.clear_dirty();
     }
     ~Port() {
+        if (current==this) current=nullptr;
         try { save_flash(); }
         catch (const std::exception& error) { std::fprintf(stderr,"[handheld] %s\n",error.what()); }
     }
@@ -293,10 +311,13 @@ struct Port {
                 std::vector<uint8_t> bytes(save.flash_size());
                 if (!in.read(reinterpret_cast<char*>(bytes.data()),bytes.size()) ||
                     in.peek()!=EOF || !save.load_flash_bytes(bytes.data(),bytes.size()))
-                    throw std::runtime_error("Unreadable e-Reader backup");
+                    throw std::runtime_error("Unreadable GBA backup");
             }
-            m.bus.attach_ereader();
-            boot.start_cartridge(m);
+            if (!client.empty()) boot.wait_cartridge(client.data(),uint32_t(client.size()));
+            else {
+                m.bus.attach_ereader();
+                boot.start_cartridge(m);
+            }
         }
         pending_scene.count=scene.count=0;
         if (mixer.stream) SDL_AudioStreamClear(mixer.stream);
@@ -305,6 +326,7 @@ struct Port {
         if (!boot.running()) return;
         if (now < start) throw std::logic_error("handheld clock reversed");
         try {
+            select_client();
             session->run_until(now-start);
         } catch (const JoyBoot::HardReset&) {
             std::fprintf(stderr,"[handheld] multiboot hard reset after %llu transfers\n",
@@ -649,6 +671,36 @@ static GbaHost* create_host(unsigned mask, const char* identity, bool hidden, bo
         ++host->active_count;
         auto& p=host->ports[i];
         p=std::make_unique<Port>();
+#ifdef GBARECOMP_ALTERNATE_SHA1
+        const auto key="GCNLLR_GAME_"+std::to_string(i+1);
+        const auto* rom=std::getenv(key.c_str());
+        const auto* save=std::getenv((key+"_SAVE").c_str());
+        const auto* alt=std::getenv((key+"_CLIENT").c_str());
+        if (!rom || !save) throw std::invalid_argument("Missing GBA cartridge or save");
+        auto read=[](const char* name,size_t limit) {
+            std::ifstream file(std::filesystem::u8path(name),std::ios::binary|std::ios::ate);
+            const auto length=file.tellg();
+            if (length<=0 || size_t(length)>limit) throw std::runtime_error("Invalid GBA input");
+            std::vector<uint8_t> contents(static_cast<size_t>(length));
+            file.seekg(0);
+            if (!file.read(reinterpret_cast<char*>(contents.data()),length))
+                throw std::runtime_error("Incomplete GBA input");
+            return contents;
+        };
+        p->cartridge=read(rom,1<<24);
+        if (p->cartridge.size()!=1<<24) throw std::runtime_error("Invalid cartridge size");
+        p->backup=std::filesystem::u8path(save);
+        if (!std::filesystem::is_regular_file(p->backup)) throw std::runtime_error("Missing GBA backup");
+        p->client=alt ? read(alt,0x40000) : image;
+        if (alt) {
+            if (gba::sha1(p->client.data(),p->client.size()).hex()!=GBARECOMP_ALTERNATE_SHA1)
+                throw std::runtime_error("Incompatible cartridge link program");
+            p->program=&alt_kNativeProgram;
+        }
+        const auto hash=gba::sha1(p->cartridge.data(),p->cartridge.size()).hex();
+        p->boot_receiver({i,identity,hash,GbaBootSource::Cartridge});
+        on_boot=true;
+#else
         if (reader) {
             if (mask!=(1u<<i)) throw std::invalid_argument("Expected a single reader");
             // Compilation may include the disc program as a separate RAM
@@ -659,6 +711,7 @@ static GbaHost* create_host(unsigned mask, const char* identity, bool hidden, bo
             p->backup=std::filesystem::u8path(path).parent_path()/("reader-"+digest+".sav");
             p->boot_receiver({i,identity,digest,GbaBootSource::Cartridge});
         } else p->boot_receiver({i,identity,{},GbaBootSource::Multiboot});
+#endif
     }
     host->sound=!muted;
     host->hidden=hidden;
@@ -768,6 +821,18 @@ extern "C" int gba_host_transfer(GbaHost* host, unsigned port, std::uint64_t now
     const int result=gba_host_transfer_begin(host,port,now,buffer,tx,rx,&finish,nullptr);
     if (result>0 && gba_host_transfer_end(host,port,now,finish)<0) return -1;
     return result;
+}
+
+extern "C" bool gba_host_power_off(GbaHost* host, unsigned port) try {
+    if (!host || port>=host->count || !host->ports[port]) return false;
+    auto& p=*host->ports[port];
+    if (p.client.empty()) return false;
+    p.save_flash();
+    p.boot_receiver(p.session->input_machine(0).descriptor);
+    return true;
+} catch (const std::exception& error) {
+    std::fprintf(stderr,"[handheld] power off failed: %s\n",error.what());
+    return false;
 }
 
 extern "C" int gba_host_update(GbaHost* host, std::uint64_t now, const std::uint16_t* keys) try {

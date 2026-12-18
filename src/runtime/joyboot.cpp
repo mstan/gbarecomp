@@ -54,6 +54,96 @@ void JoyBoot::finish(GbaInstance& m, std::uint8_t code) {
     if (running() && code) m.bus.io().joybus_finish(code);
 }
 
+// Cartridge multiboot uses a different reset response, length and receipt
+// protocol from the empty-slot BIOS. Service the serial interrupt at the
+// wire boundary, with a deterministic pair of scanline/counter samples.
+bool JoyBoot::game_download(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsigned rx) {
+    auto& io=m.bus.io();
+    const auto cmd=buffer[0];
+    constexpr std::uint32_t game=0x45565841, counter=0x35, key_b=0x49350000u | 0x5200u;
+    constexpr std::uint32_t receipt=(0x49u<<24)-1;
+    auto hash=[](std::uint32_t v) {
+        for (unsigned i=0;i<32;i++) v=(v>>1)^((v&1)?0xa1c1u:0u);
+        return v;
+    };
+    io.write16(0x134,0xc000);
+    if (!io.joybus_transfer(buffer,tx,rx,&joybus_reject_)) return reject(Reject::Joybus);
+    if (!cmd) return true;
+    io.write16(control,7);
+    if (cmd==0xff) {
+        io.read32(receive);
+        io.write32(transmit,game);
+        io.write16(status,0x10);
+        offset_=size_=step_=0;
+        phase_=Phase::Challenge;
+        return true;
+    }
+    if (cmd==0x14) {
+        switch (step_) {
+        case 0: case 3: case 7: ++step_; return true;
+        case 6:
+            io.write32(transmit,(hash(checksum_^receipt)<<8)|0xff);
+            ++step_;
+            return true;
+        default: return reject(Reject::Command);
+        }
+    }
+    if (cmd!=0x15) return reject(Reject::Command);
+    auto word=io.read32(receive);
+    switch (step_) {
+    case 1:
+        if (word!=game) return reject(Reject::Command);
+        ++step_;
+        return true;
+    case 2:
+        if (word>>24!=0xdd) return reject(Reject::Command);
+        checksum_=word^key_b;
+        seed_=multiplier*checksum_+1;
+        io.write32(transmit,key_b|0xee);
+        io.write16(status,0x30);
+        phase_=Phase::Length;
+        ++step_;
+        return true;
+    case 4:
+        if (word>=0x4000 || word<23) return reject(Reject::Capacity);
+        size_=(word+1)*8;
+        phase_=Phase::Download;
+        ++step_;
+        return true;
+    case 5:
+        io.write16(status,(offset_&4)?0x30:0x20);
+        if (offset_>=0xa0) {
+            word=(word^seed_)+checksum_;
+            checksum_=hash(checksum_^word);
+            seed_=multiplier*seed_+1;
+        }
+        m.bus.write32(base+offset_,word);
+        offset_+=4;
+        if (offset_==size_) {
+            io.write32(transmit,(counter<<8)|0xcc);
+            phase_=Phase::Receipt;
+            ++step_;
+        }
+        return true;
+    case 8: {
+        if (word>>24!=0xbb || (word&0xffff)!=hash(receipt^0xbb)) return reject(Reject::Checksum);
+        const auto code=m.bus.read32(base+0xac);
+        if (client_size_>capacity || client_size_<header || code!=0x65366347)
+            return reject(Reject::Download);
+        // The loader expands over itself, preserving the game's identifier.
+        // Use the exact expansion already checked against the native program.
+        for (unsigned i=0;i<client_size_;++i) m.bus.write8(base+i,client_[i]);
+        m.bus.write32(base+0xac,code);
+        io.write16(status,0);
+        enter_loader(m);
+        m.execution.cpu.R[15]=base+header;
+        phase_=Phase::Running;
+        return true;
+    }
+    default: return reject(Reject::Command);
+    }
+}
+
 bool JoyBoot::transfer(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsigned rx) {
     auto& io = m.bus.io();
     reject_ = Reject::None;
@@ -64,6 +154,7 @@ bool JoyBoot::transfer(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsign
         joybus_reject_ = gba::JoybusReject::NoBuffer;
         return reject(Reject::Joybus);
     }
+    if (client_) return game_download(m,buffer,tx,rx);
     io.write16(0x134, 0xc000);
     const auto command = buffer[0];
     // In the BIOS receive loop the idle handheld writes zero to JOY_TRANS
