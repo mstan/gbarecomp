@@ -2,6 +2,7 @@
 #include "gba_host.h"
 #include "joyboot.h"
 #include "native_program.h"
+#include "multiboot_client.h"
 #ifdef GBARECOMP_ALTERNATE_SHA1
 extern "C" const RuntimeNativeProgram alt_kNativeProgram;
 #endif
@@ -254,20 +255,8 @@ struct Mixer {
     }
 };
 struct Port {
-    std::vector<uint8_t> cartridge, client;
-    const RuntimeNativeProgram* program{};
-    static inline thread_local const Port* current=nullptr;
-    void select_client() {
-        if (client.empty()) return;
-        // All ports advance serially on the console thread. Change the
-        // dispatch table and live code guard as one before running a slice.
-        if (current==this) return;
-        runtime_select_native_program(program);
-        const auto digest=gba::sha1(client.data(),client.size()).hex();
-        if (!runtime_bind_multiboot_image(client.data(),uint32_t(client.size()),digest.c_str()))
-            throw std::runtime_error("Invalid GBA link client");
-        current=this;
-    }
+    std::vector<uint8_t> cartridge;
+    MultibootClient client;
     std::filesystem::path backup;
     void save_flash() {
         if (backup.empty() || !session) return;
@@ -284,7 +273,6 @@ struct Port {
         save.clear_dirty();
     }
     ~Port() {
-        if (current==this) current=nullptr;
         try { save_flash(); }
         catch (const std::exception& error) { std::fprintf(stderr,"[handheld] %s\n",error.what()); }
     }
@@ -313,8 +301,10 @@ struct Port {
                     in.peek()!=EOF || !save.load_flash_bytes(bytes.data(),bytes.size()))
                     throw std::runtime_error("Unreadable GBA backup");
             }
-            if (!client.empty()) boot.wait_cartridge(client.data(),uint32_t(client.size()));
-            else {
+            if (client) {
+                const auto& bytes = runtime_multiboot_image(client);
+                boot.wait_cartridge(bytes.data(),uint32_t(bytes.size()));
+            } else {
                 m.bus.attach_ereader();
                 boot.start_cartridge(m);
             }
@@ -326,7 +316,7 @@ struct Port {
         if (!boot.running()) return;
         if (now < start) throw std::logic_error("handheld clock reversed");
         try {
-            select_client();
+            if (client) runtime_select_multiboot_client(client);
             session->run_until(now-start);
         } catch (const JoyBoot::HardReset&) {
             std::fprintf(stderr,"[handheld] multiboot hard reset after %llu transfers\n",
@@ -656,9 +646,16 @@ static GbaHost* create_host(unsigned mask, const char* identity, bool hidden, bo
     if (!source.read(reinterpret_cast<char*>(image.data()),length))
         throw std::runtime_error("Incomplete multiboot input");
     auto digest=gba::sha1(image.data(),image.size()).hex();
-    if (digest!=GBARECOMP_PROGRAM_SHA1 ||
-        !(reader ? runtime_bind_native_ram_image : runtime_bind_multiboot_image)(image.data(),uint32_t(image.size()),digest.c_str()))
+    if (digest!=GBARECOMP_PROGRAM_SHA1)
         throw std::runtime_error("Multiboot program does not match compiled code");
+    runtime_select_native_program(nullptr);
+#ifdef GBARECOMP_ALTERNATE_SHA1
+    MultibootClient primary, alternate;
+#else
+    if (!(reader ? runtime_bind_native_ram_image : runtime_bind_multiboot_image)(
+            image.data(),uint32_t(image.size()),digest.c_str()))
+        throw std::runtime_error("Invalid handheld program");
+#endif
     auto host=std::make_unique<GbaHost>();
     host->count=count;
     if (const char* value=std::getenv("GBARECOMP_VISIBLE_PORT")) {
@@ -691,12 +688,23 @@ static GbaHost* create_host(unsigned mask, const char* identity, bool hidden, bo
         if (p->cartridge.size()!=1<<24) throw std::runtime_error("Invalid cartridge size");
         p->backup=std::filesystem::u8path(save);
         if (!std::filesystem::is_regular_file(p->backup)) throw std::runtime_error("Missing GBA backup");
-        p->client=alt ? read(alt,0x40000) : image;
+        // Each cartridge retains its own bus and flash. Verify each supplied
+        // client, then prepare the shared program and guard bytes once.
         if (alt) {
-            if (gba::sha1(p->client.data(),p->client.size()).hex()!=GBARECOMP_ALTERNATE_SHA1)
+            auto bytes=read(alt,0x40000);
+            const auto hash=gba::sha1(bytes.data(),bytes.size()).hex();
+            if (hash!=GBARECOMP_ALTERNATE_SHA1 ||
+                (alternate && bytes!=runtime_multiboot_image(alternate)))
                 throw std::runtime_error("Incompatible cartridge link program");
-            p->program=&alt_kNativeProgram;
+            if (!alternate)
+                alternate=runtime_prepare_multiboot_client(&alt_kNativeProgram,std::move(bytes),hash.c_str());
+            p->client=alternate;
+        } else {
+            if (!primary)
+                primary=runtime_prepare_multiboot_client(nullptr,std::move(image),digest.c_str());
+            p->client=primary;
         }
+        if (!p->client) throw std::runtime_error("Invalid GBA link client");
         const auto hash=gba::sha1(p->cartridge.data(),p->cartridge.size()).hex();
         p->boot_receiver({i,identity,hash,GbaBootSource::Cartridge});
         on_boot=true;
@@ -826,7 +834,7 @@ extern "C" int gba_host_transfer(GbaHost* host, unsigned port, std::uint64_t now
 extern "C" bool gba_host_power_off(GbaHost* host, unsigned port) try {
     if (!host || port>=host->count || !host->ports[port]) return false;
     auto& p=*host->ports[port];
-    if (p.client.empty()) return false;
+    if (!p.client) return false;
     p.save_flash();
     p.boot_receiver(p.session->input_machine(0).descriptor);
     return true;

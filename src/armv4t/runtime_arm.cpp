@@ -37,21 +37,11 @@
 // Forward decls of the per-game dispatch table. Each game's
 // generated/dispatch_table.cpp defines these.
 #include "native_program.h"
+#include "multiboot_client.h"
 #include "../gba/gba_matrix_memory.h"
 extern "C" const DispatchEntry kDispatchTable[];
 extern "C" const unsigned kDispatchTableLen;
-static std::vector<uint8_t> multiboot_image;
-static const RuntimeNativeProgram* multiboot_program;
 static const RuntimeNativeProgram* g_selected_native_program = nullptr;
-extern "C" int runtime_bind_multiboot_image(const uint8_t* image, uint32_t size,
-                                             const char* verified_sha1) {
-    multiboot_program = g_selected_native_program;
-    multiboot_image.clear();
-    if (!image || !size || size>0x40000 || !runtime_bind_native_ram_image(image,size,verified_sha1))
-        return 0;
-    multiboot_image.assign(image,image+size);
-    return 1;
-}
 namespace {
 const RuntimeNativeImageDependencies* g_original_image_dependencies = nullptr;
 bool g_original_cart_instruction_accounting = false;
@@ -1065,6 +1055,20 @@ struct NativeRamGuardStorage {
     std::vector<std::vector<uint8_t>> spans;
     std::vector<RuntimeNativeRamTemplate> bound;
 };
+}  // namespace
+
+struct RuntimeMultibootClient {
+    const RuntimeNativeProgram* program;
+    std::vector<uint8_t> image;
+    NativeRamGuardStorage guards;
+    bool has_cart_templates = false;
+};
+
+namespace {
+MultibootClient& active_multiboot_client() {
+    static MultibootClient active;
+    return active;
+}
 NativeRamGuardStorage& native_ram_guard_storage() {
     // Generated registration can run before this translation unit's dynamic
     // initialization, so construct the cold storage on first use.
@@ -1088,6 +1092,7 @@ void reset_native_ram_binding(const RuntimeNativeProgram& ram) {
     for (uint32_t i=0;ram.ram_templates && i<ram.ram_template_count;++i)
         g_native_ram_has_cart_templates |= ram.ram_templates[i].cart_fn != nullptr;
     auto& storage = native_ram_guard_storage();
+    active_multiboot_client().reset();
     storage.bound.clear();
     std::vector<std::vector<uint8_t>>().swap(storage.spans);
     for (auto& cached : g_native_ram_cache) cached = {};
@@ -1095,7 +1100,8 @@ void reset_native_ram_binding(const RuntimeNativeProgram& ram) {
 
 bool guarded_code_address(uint32_t pc, bool thumb) {
     const auto region=pc>>24;
-    if (region==2 && !multiboot_image.empty() && (!g_selected_native_program || multiboot_program==g_selected_native_program)) {
+    if (region==2 && active_multiboot_client()) {
+        const auto& multiboot_image=active_multiboot_client()->image;
         const uint32_t offset=pc-0x02000000u;
         const unsigned width=thumb ? 2u : 4u;
         if (offset+width>multiboot_image.size() || !g_runtime_ram_code_view) return true;
@@ -1370,10 +1376,8 @@ extern "C" void runtime_select_native_program(const RuntimeNativeProgram* progra
     reset_native_ram_binding(ram);
 }
 
-extern "C" int runtime_bind_native_ram_image(const uint8_t* image, uint32_t size,
-                                             const char* verified_sha1) try {
-    const auto& ram = g_selected_native_program ? *g_selected_native_program : g_original_ram_program;
-    reset_native_ram_binding(ram);
+static bool prepare_ram_guards(NativeRamGuardStorage& storage, const RuntimeNativeProgram& ram,
+                               const uint8_t* image, uint32_t size, const char* verified_sha1) {
     if (!ram.ram_template_count) return 1;
     if (!ram.ram_templates) return 0;
     std::vector<std::vector<uint8_t>> spans(ram.ram_template_count);
@@ -1414,12 +1418,8 @@ extern "C" int runtime_bind_native_ram_image(const uint8_t* image, uint32_t size
         if (valid) t.bytes=bytes.data();
         else { std::vector<uint8_t>().swap(bytes); complete=false; }
     }
-    auto& storage = native_ram_guard_storage();
     storage.spans.swap(spans);
     storage.bound.swap(bound);
-    g_native_ram_templates = storage.bound.data();
-    g_native_ram_template_count = ram.ram_template_count;
-    for (auto& cached : g_native_ram_cache) cached = {};
     uint64_t guarded_bytes=0, guarded_capacity=0;
     uint32_t bound_count=0;
     for (std::size_t i=0;i<storage.bound.size();++i) {
@@ -1432,7 +1432,64 @@ extern "C" int runtime_bind_native_ram_image(const uint8_t* image, uint32_t size
         ram.ram_template_count,bound_count,ram.ram_template_count-bound_count,
         static_cast<unsigned long long>(guarded_bytes),
         static_cast<unsigned long long>(guarded_capacity));
-    return complete ? 1 : 0;
+    return complete;
+}
+
+extern "C" int runtime_bind_native_ram_image(const uint8_t* image, uint32_t size,
+                                             const char* verified_sha1) try {
+    const auto& ram = g_selected_native_program ? *g_selected_native_program : g_original_ram_program;
+    reset_native_ram_binding(ram);
+    auto& storage = native_ram_guard_storage();
+    const bool complete = prepare_ram_guards(storage, ram, image, size, verified_sha1);
+    if (!storage.bound.empty()) g_native_ram_templates = storage.bound.data();
+    return complete;
+} catch (const std::exception&) {
+    return 0;
+}
+
+MultibootClient runtime_prepare_multiboot_client(const RuntimeNativeProgram* program,
+    std::vector<uint8_t> image, const char* verified_sha1) {
+    if (image.empty() || image.size()>0x40000) return {};
+    auto client = std::make_shared<RuntimeMultibootClient>();
+    client->program = program;
+    client->image = std::move(image);
+    const auto& ram = program ? *program : g_original_ram_program;
+    if (!prepare_ram_guards(client->guards, ram, client->image.data(),
+                            uint32_t(client->image.size()), verified_sha1)) return {};
+    for (const auto& t : client->guards.bound)
+        client->has_cart_templates |= t.cart_fn != nullptr;
+    return client;
+}
+
+const std::vector<uint8_t>& runtime_multiboot_image(const MultibootClient& client) {
+    return client->image;
+}
+
+void runtime_select_multiboot_client(const MultibootClient& client) {
+    auto& active = active_multiboot_client();
+    if (active == client) return;
+    // Only immutable code and expected bytes are shared. Even cache hits in
+    // lookup_native_ram compare the current machine's live bytes on each use.
+    const auto& ram = client->program ? *client->program : g_original_ram_program;
+    active = client;
+    g_selected_native_program = client->program;
+    g_native_ram_templates = client->guards.bound.data();
+    g_native_ram_template_count = ram.ram_template_count;
+    g_native_ram_entries = ram.ram_entries;
+    g_native_ram_entry_count = ram.ram_entry_count;
+    g_native_ram_has_cart_templates = client->has_cart_templates;
+    for (auto& cached : g_native_ram_cache) cached = {};
+}
+
+extern "C" int runtime_bind_multiboot_image(const uint8_t* image, uint32_t size,
+                                            const char* verified_sha1) try {
+    const auto* program = g_selected_native_program;
+    runtime_select_native_program(program);
+    if (!image || !size || size>0x40000) return 0;
+    auto client = runtime_prepare_multiboot_client(program, {image, image+size}, verified_sha1);
+    if (!client) return 0;
+    runtime_select_multiboot_client(client);
+    return 1;
 } catch (const std::exception&) {
     return 0;
 }
