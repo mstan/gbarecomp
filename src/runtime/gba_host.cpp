@@ -6,6 +6,9 @@
 #ifdef GBARECOMP_ALTERNATE_SHA1
 extern "C" const RuntimeNativeProgram alt_kNativeProgram;
 #endif
+#ifndef GBARECOMP_LINK_CODE
+#define GBARECOMP_LINK_CODE 0x65366347u  // original single-download cartridge profile
+#endif
 #include "runtime_arm.h"
 #include "../gba/sha1.h"
 #include "../armv4t/runtime_stats.h"
@@ -256,7 +259,8 @@ struct Mixer {
 };
 struct Port {
     std::vector<uint8_t> cartridge;
-    MultibootClient client;
+    MultibootClient client, secondary;
+    uint32_t stream_offset{};
     std::filesystem::path backup;
     void save_flash() {
         if (backup.empty() || !session) return;
@@ -303,7 +307,13 @@ struct Port {
             }
             if (client) {
                 const auto& bytes = runtime_multiboot_image(client);
-                boot.wait_cartridge(bytes.data(),uint32_t(bytes.size()));
+                JoyBoot::Client other{};
+                if (secondary) {
+                    const auto& second=runtime_multiboot_image(secondary);
+                    other={second.data(),uint32_t(second.size())};
+                }
+                boot.wait_cartridge({bytes.data(),uint32_t(bytes.size())},
+                                    GBARECOMP_LINK_CODE,other,stream_offset);
             } else {
                 m.bus.attach_ereader();
                 boot.start_cartridge(m);
@@ -316,7 +326,7 @@ struct Port {
         if (!boot.running()) return;
         if (now < start) throw std::logic_error("handheld clock reversed");
         try {
-            if (client) runtime_select_multiboot_client(client);
+            if (client) runtime_select_multiboot_client(boot.secondary_selected() ? secondary : client);
             session->run_until(now-start);
         } catch (const JoyBoot::HardReset&) {
             std::fprintf(stderr,"[handheld] multiboot hard reset after %llu transfers\n",
@@ -672,7 +682,12 @@ static GbaHost* create_host(unsigned mask, const char* identity, bool hidden, bo
         const auto key="GCNLLR_GAME_"+std::to_string(i+1);
         const auto* rom=std::getenv(key.c_str());
         const auto* save=std::getenv((key+"_SAVE").c_str());
+#ifdef GBARECOMP_LINK_STREAM_OFFSET
+        const auto* alt=std::getenv("GCNLLR_HANDHELD_SECONDARY");
+        if (!alt) throw std::runtime_error("Missing second disc download");
+#else
         const auto* alt=std::getenv((key+"_CLIENT").c_str());
+#endif
         if (!rom || !save) throw std::invalid_argument("Missing GBA cartridge or save");
         auto read=[](const char* name,size_t limit) {
             std::ifstream file(std::filesystem::u8path(name),std::ios::binary|std::ios::ate);
@@ -698,8 +713,15 @@ static GbaHost* create_host(unsigned mask, const char* identity, bool hidden, bo
                 throw std::runtime_error("Incompatible cartridge link program");
             if (!alternate)
                 alternate=runtime_prepare_multiboot_client(&alt_kNativeProgram,std::move(bytes),hash.c_str());
+            if (!alternate) throw std::runtime_error("Invalid second link program");
+#ifdef GBARECOMP_LINK_STREAM_OFFSET
+            p->secondary=alternate;
+            p->stream_offset=GBARECOMP_LINK_STREAM_OFFSET;
+#else
             p->client=alternate;
-        } else {
+#endif
+        }
+        if (!p->client) {
             if (!primary)
                 primary=runtime_prepare_multiboot_client(nullptr,std::move(image),digest.c_str());
             p->client=primary;

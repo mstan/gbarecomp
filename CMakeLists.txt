@@ -844,6 +844,15 @@ if(GBARECOMP_EMBEDDED)
             file(SHA1 "${alt}" alt_sha1)
             set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${alt}")
             target_compile_definitions(gbarecomp_host PRIVATE GBARECOMP_ALTERNATE_SHA1="${alt_sha1}")
+            if(DEFINED GBARECOMP_LINK_STREAM_OFFSET)
+                if(NOT GBARECOMP_LINK_STREAM_OFFSET MATCHES "^[0-9]+$" OR
+                   NOT GBARECOMP_LINK_CODE MATCHES "^[0-9]+$")
+                    message(FATAL_ERROR "Disc downloads require a numeric stream offset and console code")
+                endif()
+                target_compile_definitions(gbarecomp_host PRIVATE
+                    GBARECOMP_LINK_STREAM_OFFSET=${GBARECOMP_LINK_STREAM_OFFSET}u
+                    GBARECOMP_LINK_CODE=${GBARECOMP_LINK_CODE}u)
+            endif()
         endif()
         if(GBARECOMP_LINK_CARTRIDGE STREQUAL "e-reader")
             target_compile_definitions(gbarecomp_host PRIVATE GBARECOMP_EREADER=1)

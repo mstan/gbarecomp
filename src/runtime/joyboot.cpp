@@ -128,11 +128,25 @@ bool JoyBoot::game_download(GbaInstance& m, std::uint8_t* buffer, unsigned tx, u
     case 8: {
         if (word>>24!=0xbb || (word&0xffff)!=hash(receipt^0xbb)) return reject(Reject::Checksum);
         const auto code=m.bus.read32(base+0xac);
-        if (client_size_>capacity || client_size_<header || code!=0x65366347)
+        if (code!=expected_code_) return reject(Reject::Download);
+        // Multiple downloads share the same console identifier. The real
+        // LZ10 header gives the expanded extent of the transferred program.
+        // Both images were independently checked against compiled identities.
+        auto client=primary_;
+        if (secondary_.data) {
+            if (stream_offset_>size_-4 || (stream_offset_&3) ||
+                secondary_.size==primary_.size) return reject(Reject::Download);
+            const auto stream=m.bus.read32(base+stream_offset_);
+            if ((stream&0xff)!=0x10) return reject(Reject::Download);
+            selected_secondary_=(stream>>8)==secondary_.size;
+            if (selected_secondary_) client=secondary_;
+            if ((stream>>8)!=client.size) return reject(Reject::Download);
+        }
+        if (client.size>capacity || client.size<header)
             return reject(Reject::Download);
         // The loader expands over itself, preserving the game's identifier.
         // Use the exact expansion already checked against the native program.
-        for (unsigned i=0;i<client_size_;++i) m.bus.write8(base+i,client_[i]);
+        for (unsigned i=0;i<client.size;++i) m.bus.write8(base+i,client.data[i]);
         m.bus.write32(base+0xac,code);
         io.write16(status,0);
         enter_loader(m);
@@ -154,7 +168,7 @@ bool JoyBoot::transfer(GbaInstance& m, std::uint8_t* buffer, unsigned tx, unsign
         joybus_reject_ = gba::JoybusReject::NoBuffer;
         return reject(Reject::Joybus);
     }
-    if (client_) return game_download(m,buffer,tx,rx);
+    if (primary_.data) return game_download(m,buffer,tx,rx);
     io.write16(0x134, 0xc000);
     const auto command = buffer[0];
     // In the BIOS receive loop the idle handheld writes zero to JOY_TRANS

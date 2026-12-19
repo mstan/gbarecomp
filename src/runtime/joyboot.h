@@ -24,11 +24,19 @@ public:
     // native IRQ entry and interrupt waits.
     static void enter_loader(GbaInstance&);
     void start_cartridge(GbaInstance&);
-    // Borrow the verified, expanded client from the owning port.
-    void wait_cartridge(const std::uint8_t* client, std::uint32_t size) {
-        client_ = client;
-        client_size_ = size;
+    // The port owns both expansions for the receiver's entire lifetime.
+    struct Client {
+        const std::uint8_t* data{};
+        std::uint32_t size{};
+    };
+    void wait_cartridge(Client primary, std::uint32_t code, Client secondary,
+                        std::uint32_t stream_offset) {
+        primary_ = primary;
+        secondary_ = secondary;
+        expected_code_ = code;
+        stream_offset_ = stream_offset;
     }
+    bool secondary_selected() const { return selected_secondary_; }
     unsigned phase() const { return static_cast<unsigned>(phase_); }
     std::uint32_t received() const { return offset_; }
     bool running() const { return phase_ == Phase::Running; }
@@ -41,8 +49,9 @@ public:
 private:
     enum class Phase { Waiting, Challenge, Length, Download, Receipt, Running };
     bool game_download(GbaInstance&, std::uint8_t*, unsigned, unsigned);
-    const std::uint8_t* client_ = nullptr;
-    std::uint32_t client_size_ = 0, checksum_ = 0;
+    Client primary_{}, secondary_{};
+    std::uint32_t stream_offset_{}, expected_code_{}, checksum_{};
+    bool selected_secondary_{};
     unsigned step_ = 0;
     Phase phase_ = Phase::Waiting;
     std::uint32_t seed_ = 0, size_ = 0, offset_ = 0;
