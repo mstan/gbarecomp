@@ -37,6 +37,10 @@
 #include "touch_input.h"
 #if defined(GBARECOMP_RUNTIME_UI)
 #include "recomp_runtime_ui.h"
+#if __has_include("recomp_camera.h")
+#include "recomp_camera.h"
+#define GBA_CAMERA_INPUT 1
+#endif
 #endif
 
 #if defined(GBARECOMP_HAVE_SDL2)
@@ -372,6 +376,7 @@ struct Backend {
     std::vector<uint8_t> presentation_upload;
     SDL_AudioDeviceID audio_dev = 0;
     SDL_GameController* controller = nullptr;
+    SDL_Rect camera{};
     SDL_JoystickID      controller_id = -1;
     bool                controller_gyro = false;
     SDL_Sensor*         device_gyro = nullptr;
@@ -1474,7 +1479,12 @@ void render_host_layers(Backend* b) {
     const bool chrome = !menu_open &&
         (b->host_overlay || b->fps_readout || (b->pad_visible && b->touch_controls) ||
          pad_toggle_available(b) || touch_input_enabled(b));
+#ifdef GBA_CAMERA_INPUT
+    const char* zoom_label = menu_open ? nullptr : recomp_camera_indicator();
+    if (!zoom_label && !chrome && !menu_open) return;
+#else
     if (!chrome && !menu_open) return;
+#endif
 
     // Native GBA presentation uses a 240x160 SDL logical size. Host chrome
     // renders into the full drawable, then the exact game state is restored.
@@ -1501,6 +1511,15 @@ void render_host_layers(Backend* b) {
         ImGui::NewFrame();
         ImGuiOverlay ov(b, ImGui::GetBackgroundDrawList(), now);
         draw_host_chrome(b, ov, menu_open);
+#ifdef GBA_CAMERA_INPUT
+        if (zoom_label) {
+            auto* list=ImGui::GetForegroundDrawList();
+            const auto size=ImGui::CalcTextSize(zoom_label);
+            const float y=ImGui::GetIO().DisplaySize.y-size.y-22;
+            list->AddRectFilled({10,y-5},{26+size.x,y+size.y+5},IM_COL32(0,0,0,195),4);
+            list->AddText({18,y},IM_COL32_WHITE,zoom_label);
+        }
+#endif
         if (menu_open) recomp_runtime_ui_render_imgui(b->runtime_ui);
         ImGui::Render();
         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), b->renderer);
@@ -2863,8 +2882,12 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
 #endif
     int drawable_w = 0;
     int drawable_h = 0;
-    const PresentationLayout layout =
+    PresentationLayout layout =
         current_presentation_layout(b, &drawable_w, &drawable_h);
+    const auto& crop=b->camera;
+    const bool cropped=crop.w>0 && crop.h>0 && crop.x>=0 && crop.y>=0 &&
+        crop.x+crop.w<=b->base_w && crop.y+crop.h<=b->base_h;
+    if (cropped) layout=compute_adaptive_presentation_layout(drawable_w,drawable_h,crop.w,crop.h);
     const bool presentation_changed =
         drawable_w != b->last_drawable_w || drawable_h != b->last_drawable_h ||
         layout.x != b->last_layout.x || layout.y != b->last_layout.y ||
@@ -2913,8 +2936,14 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
                 layout.x, layout.y, layout.width, layout.height};
             const int sharp_factor = b->sharp_filter && sampled_w == unsigned(b->base_w) && sampled_h == unsigned(b->base_h)
                 ? compute_sharp_prescale_factor(layout, b->base_w, b->base_h) : 0;
-            rp_sdl2_copy(b->presentation, frame_texture, nullptr, &destination,
-                         b->base_w, b->base_h, sharp_factor);
+            if (cropped) {
+                int tw=0,th=0;
+                SDL_QueryTexture(frame_texture,nullptr,nullptr,&tw,&th);
+                SDL_Rect src{crop.x*tw/b->base_w,crop.y*th/b->base_h,
+                             crop.w*tw/b->base_w,crop.h*th/b->base_h};
+                rp_sdl2_copy(b->presentation,frame_texture,&src,&destination,crop.w,crop.h,0);
+            } else rp_sdl2_copy(b->presentation, frame_texture, nullptr, &destination,
+                                b->base_w, b->base_h, sharp_factor);
         }
     }
 #endif
@@ -3365,6 +3394,9 @@ void HostWindow::set_presentation_anchor_top(bool anchor_top) {
     static_cast<Backend*>(impl_)->anchor_top = anchor_top;
 }
 
+void HostWindow::set_camera_view(int x,int y,int w,int h) {
+    if (open_ && impl_) static_cast<Backend*>(impl_)->camera = {x,y,w,h};
+}
 void HostWindow::set_scene_presentation(bool anchor_top, bool black_bars) {
     set_presentation_anchor_top(anchor_top);
     if (open_ && impl_) static_cast<Backend*>(impl_)->black_bars = black_bars;
@@ -3504,6 +3536,9 @@ HostWindow::Events HostWindow::pump() {
             ImGui_ImplSDL2_ProcessEvent(&e);
         }
         if (runtime_ui_event(b, e)) continue;
+#ifdef GBA_CAMERA_INPUT
+        if (!runtime_menu_open(b)) recomp_camera_event(&e,b->controller_id);
+#endif
 #endif
         if (e.type == SDL_QUIT) {
             ev.quit = true;
@@ -3947,6 +3982,7 @@ void HostWindow::set_view_margins(std::uint32_t, std::uint32_t, std::uint32_t,
 void HostWindow::set_host_overlay(void (*)(HostOverlay*)) {}
 float HostWindow::px_per_mm() const { return 96.0f / 25.4f; }
 void HostWindow::set_presentation_anchor_top(bool) {}
+void HostWindow::set_camera_view(int,int,int,int) {}
 void HostWindow::set_scene_presentation(bool, bool) {}
 bool HostWindow::wait_for_foreground() { return false; }
 void HostWindow::haptic_pulse(int, float) {}

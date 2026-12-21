@@ -74,6 +74,10 @@
 #include "ws_sidecar.h"
 #if defined(GBARECOMP_RUNTIME_UI)
 #include "recomp_runtime_ui.h"
+#if __has_include("recomp_camera.h")
+#include "recomp_camera.h"
+#define GBA_CAMERA_INPUT 1
+#endif
 #include "touch_controls_ui.h"
 #endif
 
@@ -3430,7 +3434,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         ppu.set_internal_resolution(args.internal_resolution, opts.high_resolution_affine_provider);
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
         sync_native_draw();
-        if (auto frame=ppu.native_draw_frame()) {
+        auto frame=ppu.native_draw_frame();
+        if (!frame && (host_paused || opts.camera_zoom_feature)) {
+            frame=ppu.native_snapshot(bus.io().read16(0x000),bus.io().raw(),
+                bus.vram_read_view().data(),bus.oam_ptr(),bus.pal_ptr());
+        }
+        if (frame) {
             bool sampled = false;
             unsigned scale = 1;
             if (motion_mask) {
@@ -3573,6 +3582,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         // in portrait). Evaluated every present so it follows scene changes.
         RunOptions::PresentationRequest request;
         if (opts.presentation_request) opts.presentation_request(&request);
+#ifdef GBA_CAMERA_INPUT
+        if (opts.camera_zoom_feature && !resize_view_enabled) {
+            recomp_camera_update(false,0);
+            win.set_camera_view(0,0,0,0);
+        }
+#endif
         win.set_scene_presentation(request.anchor_top, request.black_bars);
         if (!resize_view_enabled) return false;
         int drawable_w = 0;
@@ -3595,6 +3610,19 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         }
         if (!request.native_view && opts.view_geometry)
             opts.view_geometry(&geometry, drawable_w, drawable_h);
+#ifdef GBA_CAMERA_INPUT
+        if (opts.camera_zoom_feature && opts.camera_view) {
+            RunOptions::CameraView view;
+            const bool eligible=request.camera_active && !request.native_view;
+            const bool menu=runtime_ui_context.ui && recomp_runtime_ui_is_open(runtime_ui_context.ui);
+            auto minimum=[](int extent,int limit) { return limit>0 ? (extent*100+limit-1)/limit : 0; };
+            int level=recomp_camera_update_bounded(eligible && !menu,0,
+                std::max(minimum(geometry.width,request.camera_width_limit),
+                         minimum(geometry.height,request.camera_height_limit)));
+            opts.camera_view(&geometry,eligible ? level : 100,&view);
+            win.set_camera_view(view.x,view.y,view.width,view.height);
+        }
+#endif
         if (!apply_runtime_view_geometry(geometry)) return false;
         if (!args.quiet) {
             std::fprintf(stderr,
@@ -4338,6 +4366,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         };
         review.restore = [&](const std::string& path, std::string& detail) {
             if (!do_savestate_load(path, detail)) return false;
+            (void)sync_resize_driven_view();
             runtime_request_present_unwind();
             last_presented_frame = ppu.frame_count() - 1;
             if (pacer) pacer->reset();

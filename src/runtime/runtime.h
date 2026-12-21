@@ -135,7 +135,14 @@ struct RunOptions {
     // exact native 240x160 view so it is drawn as large as possible, and, in
     // portrait, anchored to the top of the screen so host-drawn controls get
     // the space below. Null keeps the resize-driven geometry for every scene.
+    // Optional desktop camera. The title owns scene eligibility, authored
+    // bounds, the crop within the render surface and HUD placement.
+    const char* camera_zoom_feature = nullptr;
+    struct CameraView { int x=0, y=0, width=0, height=0; };
+    void (*camera_view)(ViewGeometry*, int percent, CameraView*) = nullptr;
     struct PresentationRequest {
+        bool camera_active = false;
+        int camera_width_limit = 0, camera_height_limit = 0;
         bool native_view = false;
         bool anchor_top = false;
         bool black_bars = false;

@@ -73,6 +73,7 @@ extern "C" int g_ws_obj_native_clip = 0;
 extern "C" int (*g_ws_obj_x_period_provider)(int, std::uint16_t,
     std::uint16_t, std::uint16_t) = nullptr;
 extern "C" int (*g_ws_obj_window_x_provider)(int, int, int*) = nullptr;
+extern "C" unsigned (*g_ws_obj_scale_provider)(int) = nullptr;
 extern "C" int (*g_ws_obj_attr_y_provider)(int, std::uint16_t,
                                             std::uint16_t, std::uint16_t,
                                             int*) = nullptr;
@@ -2860,6 +2861,10 @@ GbaNativeDrawFrame::RowPolicy capture_native_policy(
         const auto transform=apply_foreign_obj_focus(&sx,&sy,w*(affine && (a0&0x200)?2:1),h*(affine && (a0&0x200)?2:1),a2&1023,!affine,index);
         object.enabled=transform.action!=ForeignObjFocusAction::kSuppress;
         object.x=sx;object.y=sy;object.scale_q8=uint16_t(transform.scale_q8_8);
+        if(wide && g_ws_obj_scale_provider) {
+            unsigned scale=g_ws_obj_scale_provider(index);
+            if(scale) object.scale_q8=uint16_t(scale);
+        }
     }
     if(wide && (dispcnt&0x1000) && g_ws_obj_margin_provider && !row.pillarbox) {
         int left=0,count=0;const auto* pixels=g_ws_obj_margin_provider(y,&left,&count);
@@ -2909,13 +2914,9 @@ GbaNativeDrawFrame::RowPolicy capture_native_policy(
 }
 #endif
 
-void GbaPpu::render(uint8_t* rgb,
-                    uint16_t dispcnt,
-                    const uint8_t* io,
-                    const uint8_t* vram,
-                    const uint8_t* oam,
-                    const uint8_t* pal) const {
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+std::shared_ptr<const GbaNativeDrawFrame> GbaPpu::native_snapshot(uint16_t dispcnt,
+        const uint8_t* io, const uint8_t* vram, const uint8_t* oam, const uint8_t* pal) const {
     GbaNativeDrawBuilder builder;
     const GbaNativeDrawFrame::Geometry geometry{render_width(),render_height(),extra_left_,extra_top_,internal_resolution()};
     builder.configure(geometry);
@@ -2929,6 +2930,18 @@ void GbaPpu::render(uint8_t* rgb,
     }
     const auto frame=builder.finish();
     if(!frame)throw std::logic_error("native snapshot incomplete");
+    return frame;
+}
+#endif
+
+void GbaPpu::render(uint8_t* rgb,
+                    uint16_t dispcnt,
+                    const uint8_t* io,
+                    const uint8_t* vram,
+                    const uint8_t* oam,
+                    const uint8_t* pal) const {
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    const auto frame=native_snapshot(dispcnt,io,vram,oam,pal);
     const auto pixels=read_native_pixels(frame);
     std::copy(pixels.begin(),pixels.end(),rgb);
     return;
