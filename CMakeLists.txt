@@ -1771,9 +1771,22 @@ if(GBARECOMP_SDL2_OK AND EXISTS "${GBARECOMP_RUNTIME_UI_ROOT}/src/consoles/gba/g
         tools/bios_smoke/dispatch_stub.cpp)
     target_link_gbarecomp_runtime_stack(gba_controller_menu_contract_tests)
     recomp_target_launcher_ui(gba_controller_menu_contract_tests CONSOLE gba)
+    # The launcher seam includes the native frame API, which requires C++20.
+    target_compile_features(gba_controller_menu_contract_tests PRIVATE cxx_std_20)
     add_test(NAME gba_controller_menu_contract COMMAND gba_controller_menu_contract_tests
         "${CMAKE_CURRENT_BINARY_DIR}/controller-contract-fixture")
     set_tests_properties(gba_controller_menu_contract PROPERTIES SKIP_RETURN_CODE 77)
+    file(STRINGS "${GBARECOMP_RUNTIME_UI_ROOT}/src/common/pad_binds.h" _rui_wheel_binds REGEX "RUI_PAD_BINDS_HAS_WHEEL")
+    if(_rui_wheel_binds)
+        add_executable(gba_racing_wheel_contract_tests tests/host_input/racing_wheel_contract.cpp
+            tools/bios_smoke/dispatch_stub.cpp)
+        target_link_gbarecomp_runtime_stack(gba_racing_wheel_contract_tests)
+        recomp_target_launcher_ui(gba_racing_wheel_contract_tests CONSOLE gba)
+        target_compile_features(gba_racing_wheel_contract_tests PRIVATE cxx_std_20)
+        add_test(NAME gba_racing_wheel_contract COMMAND gba_racing_wheel_contract_tests
+            "${CMAKE_CURRENT_BINARY_DIR}/racing-wheel-fixture")
+        set_tests_properties(gba_racing_wheel_contract PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
     if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT APPLE)
         if(GBARECOMP_ENABLE_MODS)
             add_executable(mod_native_save_path_tests tests/mod_runtime/native_save_path_test.cpp
