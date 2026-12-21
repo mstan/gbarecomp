@@ -1034,6 +1034,9 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
     gi.adaptive_view_supported = opts.launcher_expose_adaptive_view &&
         opts.resize_driven_view && opts.max_resize_view_width > 240 ? 1 : 0;
     gi.config_path = config_path.c_str();
+#ifdef RECOMP_LAUNCHER_HAS_CAMERA_ZOOM
+    gi.camera_zoom_feature = opts.camera_zoom_feature;
+#endif
     gi.keybinds_path = keybinds_path.c_str();
     gbarecomp_seam::seam_assist_metadata(opts, gi);
     gi.boxart_path = opts.launcher_boxart;   // NULL => default assets/img/boxart.tga

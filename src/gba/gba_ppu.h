@@ -218,6 +218,10 @@ public:
     using NativePixelReader = std::function<bool(
         const std::shared_ptr<const GbaNativeDrawFrame>&, std::vector<uint8_t>&)>;
     void set_native_draw_enabled(bool enabled, NativePixelReader reader = {});
+    // Rebuild the display from the current snapshot without stepping the
+    // guest, e.g. when paused immediately after restore or a viewport change.
+    std::shared_ptr<const GbaNativeDrawFrame> native_snapshot(uint16_t dispcnt,
+        const uint8_t* io, const uint8_t* vram, const uint8_t* oam, const uint8_t* pal) const;
     std::shared_ptr<const GbaNativeDrawFrame> native_draw_frame() const { return native_latched_; }
     void invalidate_native_draw();
     uint64_t native_draw_rows() const { return native_draw_rows_; }
@@ -390,6 +394,8 @@ extern "C" int (*g_ws_obj_attr_x_provider)(int oam_index,
 // Authenticated sprite Y in native-relative coordinates. Only objects
 // accepted by this hook may draw outside the native vertical band; raw OAM
 // keeps its original 8-bit wrap interpretation and cannot authorize margins.
+// Optional Q8 display scale for a captured object after authored placement.
+extern "C" unsigned (*g_ws_obj_scale_provider)(int oam_index);
 extern "C" int (*g_ws_obj_attr_y_provider)(int oam_index,
                                             std::uint16_t attr0,
                                             std::uint16_t attr1,
