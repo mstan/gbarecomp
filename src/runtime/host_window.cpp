@@ -47,6 +47,7 @@
 
 #include <SDL.h>
 #include <retro_presentation/sdl2.h>
+#include "audio_dc_blocker.h"
 #include "stereo_audio_stream.h"
 
 #if defined(GBARECOMP_RUNTIME_UI)
@@ -538,7 +539,8 @@ struct Backend {
     int          scale = 3;             // current integer window scale
     int          fullscreen = 0;        // 0 windowed, 1 borderless, 2 exclusive
     int          volume = 100;          // 0..100 gain on pushed samples
-    std::vector<int16_t> volume_buf;    // scratch for gain != 100
+    std::vector<int16_t> output_buf;    // filtered and scaled host samples
+    AudioDcBlocker dc_blocker;
     // FPS readout (DisplayPerf hotkey): presents/sec in the title bar and on screen.
     bool         fps_readout = false;
     double       fps_value = 0.0;   // last readout, also drawn on screen
@@ -2296,16 +2298,17 @@ void HostWindow::push_audio_stereo_block(const int16_t* samples, std::size_t cou
     }
     if (b->audio_dev == 0) return;
 
-    // Volume (launcher setting + VolumeUp/Down hotkeys): scale into scratch
-    // before the bridge. 100 = passthrough, byte-identical to before.
+    // Host output only: captures and guest state keep the exact mix.
+    b->output_buf.resize(count * 2);
+    b->dc_blocker.process(samples, count, rate, b->output_buf.data());
+
+    // Volume (launcher setting + VolumeUp/Down hotkeys): scale before the bridge.
     if (b->volume != 100) {
-        b->volume_buf.resize(count * 2);
         const int v = b->volume;
-        for (std::size_t i = 0; i < count * 2; ++i)
-            b->volume_buf[i] = static_cast<int16_t>(
-                (static_cast<int32_t>(samples[i]) * v) / 100);
-        samples = b->volume_buf.data();
+        for (auto& sample : b->output_buf)
+            sample = static_cast<int16_t>((static_cast<int32_t>(sample) * v) / 100);
     }
+    samples = b->output_buf.data();
 
     if (b->audio_direct) {
         const Uint32 queued_before = SDL_GetQueuedAudioSize(b->audio_dev);

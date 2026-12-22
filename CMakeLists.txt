@@ -1250,6 +1250,9 @@ add_test(NAME recompile_config_tests COMMAND recompile_config_tests)
 add_executable(audio_drc_tests tests/runtime/audio_drc_test.cpp)
 target_include_directories(audio_drc_tests PRIVATE src/runtime)
 add_test(NAME audio_drc_tests COMMAND audio_drc_tests)
+add_executable(audio_dc_blocker_tests tests/runtime/audio_dc_blocker_test.cpp)
+target_include_directories(audio_dc_blocker_tests PRIVATE src/runtime)
+add_test(NAME audio_dc_blocker_tests COMMAND audio_dc_blocker_tests)
 
 # Independent whole-bridge oracle producer. Build explicitly and use --emit
 # against a separately built reference to compare PCM and pointer-free state.
