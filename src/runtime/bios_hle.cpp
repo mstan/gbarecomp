@@ -759,6 +759,10 @@ void bios_hle_boot_skip(uint32_t cart_entry) {
     // multiboot, and POSTFLG marks completed BIOS startup.
     bus_write_u16(0x04000134u, 0x8000u);
     bus_write_u8(0x04000300u, 1u);
+    // The BIOS leaves both affine matrices (BG2PA/PD, BG3PA/PD) at 1.0.
+    // Bitmap modes draw through BG2, so a game may never set them itself.
+    for (const uint32_t reg : {0x04000020u, 0x04000026u, 0x04000030u, 0x04000036u})
+        bus_write_u16(reg, 0x0100u);
     if (auto* bus = gbarecomp::active_bus(); bus && bus->native_bios())
         bus->latch_bios_prefetch(0xdcu, false);
 }
