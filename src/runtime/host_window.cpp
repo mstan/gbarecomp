@@ -46,6 +46,7 @@
 #if defined(GBARECOMP_HAVE_SDL2)
 
 #include <SDL.h>
+#include <recomp_input_sdl_wheel.h>
 #include <retro_presentation/sdl2.h>
 #include "stereo_audio_stream.h"
 
@@ -130,11 +131,16 @@ struct HotkeyBind {
     Uint16      mods = 0;             // required KMOD_CTRL/ALT/SHIFT bits
 };
 
+// The gate is null for everything but a racing wheel.
+int controller_axis(SDL_GameController* controller, int axis, ri_pedal_gate* gate) {
+    return ri_sdl_controller_axis(controller, axis, gate);
+}
+
 constexpr int assist_pad_axis(int code, bool positive) {
     return 100 + code * 2 + (positive ? 1 : 0);
 }
 
-bool assist_pad_down(SDL_GameController* controller, int binding) {
+bool assist_pad_down(SDL_GameController* controller, int binding, ri_pedal_gate* gate) {
     if (!controller || !SDL_GameControllerGetAttached(controller)) return false;
     ri_device sample{};
     if (binding > 0 && binding < 100) {
@@ -145,7 +151,7 @@ bool assist_pad_down(SDL_GameController* controller, int binding) {
     } else if (binding >= 100) {
         const int axis = (binding - 100) / 2;
         if (axis >= SDL_CONTROLLER_AXIS_MAX || axis >= RI_MAX_AXES) return false;
-        sample.axes[axis] = SDL_GameControllerGetAxis(controller, static_cast<SDL_GameControllerAxis>(axis));
+        sample.axes[axis] = static_cast<int16_t>(controller_axis(controller, axis, gate));
     }
     return ri_binding_held(&sample, static_cast<uint32_t>(binding), 15999) != 0;
 }
@@ -378,6 +384,9 @@ struct Backend {
     SDL_GameController* controller = nullptr;
     SDL_Rect camera{};
     SDL_JoystickID      controller_id = -1;
+    bool                controller_wheel = false;
+    ri_pedal_gate       pedal_gate{};
+    ri_pedal_gate* wheel_gate() { return controller_wheel ? &pedal_gate : nullptr; }
     bool                controller_gyro = false;
     SDL_Sensor*         device_gyro = nullptr;
     bool                device_gyro_motion_logged = false;
@@ -549,6 +558,21 @@ struct Backend {
     PresentCadence cadence;
 };
 
+// Rewind and fast-forward default to the triggers, which are a wheel's pedals.
+// On a wheel a control that drives the game is not also an Assist shortcut.
+bool assist_control_down(Backend* b, int binding) {
+#if defined(GBARECOMP_GBA_PAD_BINDS)
+    if (b->controller_wheel && binding > 0) {
+        for (int i = 0; i < kRuiGbaPadSpec.count && i < 20; ++i) {
+            if (b->pad_buttons[i] >= 0 && binding == 1 + b->pad_buttons[i]) return false;
+            if (b->pad_axes[i] >= 0 &&
+                binding == assist_pad_axis(b->pad_axes[i], b->pad_axis_dirs[i] > 0)) return false;
+        }
+    }
+#endif
+    return assist_pad_down(b->controller, binding, b->wheel_gate());
+}
+
 void close_game_controller(Backend* b) {
     if (!b || !b->controller) return;
 #if SDL_VERSION_ATLEAST(2, 0, 14)
@@ -560,6 +584,8 @@ void close_game_controller(Backend* b) {
     b->controller = nullptr;
     b->controller_id = -1;
     b->controller_gyro = false;
+    b->controller_wheel = false;
+    b->pedal_gate = {};
 }
 
 #if defined(GBARECOMP_GBA_PAD_BINDS)
@@ -602,7 +628,16 @@ bool open_game_controller(Backend* b, int device_index) {
     b->controller = controller;
     SDL_Joystick* joystick = SDL_GameControllerGetJoystick(controller);
     b->controller_id = joystick ? SDL_JoystickInstanceID(joystick) : -1;
+    b->controller_wheel = ri_sdl_controller_is_wheel(controller) != 0;
+    b->pedal_gate = {};
 #if defined(GBARECOMP_GBA_PAD_BINDS)
+#if defined(RUI_PAD_BINDS_HAS_WHEEL)
+    if (b->controller_wheel) {
+        char wheel_guid[40];
+        SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(joystick), wheel_guid, sizeof(wheel_guid));
+        rui_pad_binds_note_wheel(wheel_guid);
+    }
+#endif
     load_controller_bindings(b);
 #endif
 #if SDL_VERSION_ATLEAST(2, 0, 14)
@@ -624,6 +659,7 @@ bool open_game_controller(Backend* b, int device_index) {
 
 void open_first_game_controller(Backend* b) {
     if (!b || b->controller) return;
+    ri_sdl_map_wheels();
     for (int i = 0; i < SDL_NumJoysticks(); ++i) {
         if (open_game_controller(b, i)) return;
     }
@@ -3551,6 +3587,10 @@ HostWindow::Events HostWindow::pump() {
         } else if (e.type == SDL_APP_TERMINATING) {
             ev.terminating = true;
             ev.quit = true;
+        } else if (e.type == SDL_JOYDEVICEADDED) {
+            // SDL announces an unmapped wheel only as a joystick.
+            if (!b->controller && !SDL_IsGameController(e.jdevice.which))
+                open_first_game_controller(b);
         } else if (e.type == SDL_CONTROLLERDEVICEADDED) {
             if (!b->controller) open_game_controller(b, e.cdevice.which);
         } else if (e.type == SDL_CONTROLLERDEVICEREMOVED) {
@@ -3771,7 +3811,7 @@ HostWindow::Events HostWindow::pump() {
             bool pressed=b->pad_buttons[i]>=0 && SDL_GameControllerGetButton(
                 b->controller,(SDL_GameControllerButton)b->pad_buttons[i]);
             if(b->pad_axes[i]>=0) {
-                const int value=SDL_GameControllerGetAxis(b->controller,(SDL_GameControllerAxis)b->pad_axes[i]);
+                const int value=controller_axis(b->controller,b->pad_axes[i],b->wheel_gate());
                 pressed|=b->pad_axis_dirs[i]>0?value>=b->pad_deadzone:value<=-b->pad_deadzone;
             }
             if(pressed)keys&=static_cast<uint16_t>(~(1u<<kRuiGbaKeyBits[i%10]));
@@ -3793,7 +3833,7 @@ HostWindow::Events HostWindow::pump() {
             {9, SDL_CONTROLLER_BUTTON_LEFTSHOULDER},
         };
         for (const auto& binding : pad_map) {
-            if (assist_pad_down(b->controller, 1 + binding.button))
+            if (assist_pad_down(b->controller, 1 + binding.button, nullptr))
                 keys &= static_cast<uint16_t>(~(1u << binding.bit));
         }
 #endif
@@ -3880,13 +3920,13 @@ HostWindow::Events HostWindow::pump() {
     // immediately without HostWindow carrying a stale copy of that live state.
     const SDL_Scancode fast_sc = b->assist_key[1];
     if ((fast_sc > SDL_SCANCODE_UNKNOWN && fast_sc < SDL_NUM_SCANCODES &&
-         ks[fast_sc]) || assist_pad_down(b->controller, b->assist_pad[1]))
+         ks[fast_sc]) || assist_control_down(b, b->assist_pad[1]))
         ev.fast_forward = true;
 
     const SDL_Scancode rewind_sc = b->assist_key[0];
     const bool rewind_down =
         (rewind_sc > SDL_SCANCODE_UNKNOWN && rewind_sc < SDL_NUM_SCANCODES &&
-         ks[rewind_sc]) || assist_pad_down(b->controller, b->assist_pad[0]);
+         ks[rewind_sc]) || assist_control_down(b, b->assist_pad[0]);
     const Uint32 rewind_now = SDL_GetTicks();
     ev.rewind = rewind_down &&
         (!b->assist_rewind_was_down ||
