@@ -2298,16 +2298,10 @@ void HostWindow::push_audio_stereo_block(const int16_t* samples, std::size_t cou
     }
     if (b->audio_dev == 0) return;
 
-    // Host output only: captures and guest state keep the exact mix.
+    // Host output only: captures and guest state keep the exact mix. Also applies
+    // the volume (launcher setting + VolumeUp/Down hotkeys) before the bridge.
     b->output_buf.resize(count * 2);
-    b->dc_blocker.process(samples, count, rate, b->output_buf.data());
-
-    // Volume (launcher setting + VolumeUp/Down hotkeys): scale before the bridge.
-    if (b->volume != 100) {
-        const int v = b->volume;
-        for (auto& sample : b->output_buf)
-            sample = static_cast<int16_t>((static_cast<int32_t>(sample) * v) / 100);
-    }
+    b->dc_blocker.process(samples, count, rate, b->volume, b->output_buf.data());
     samples = b->output_buf.data();
 
     if (b->audio_direct) {
@@ -2490,6 +2484,7 @@ void HostWindow::push_audio_block(const int16_t* samples, std::size_t count, uin
 void HostWindow::reset_audio() {
     if (!impl_) return;
     auto* b = static_cast<Backend*>(impl_);
+    b->dc_blocker.reset();
     if (b->audio_direct) {
         if (b->audio_dev) { SDL_PauseAudioDevice(b->audio_dev, 1); SDL_ClearQueuedAudio(b->audio_dev); }
         b->audio_direct_stream.reset();
