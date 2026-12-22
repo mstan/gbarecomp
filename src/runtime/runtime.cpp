@@ -1463,7 +1463,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         GBARECOMP_BUILD_PROFILE, GBARECOMP_EXECUTION_PROFILE, GBARECOMP_DEBUG_RINGS, GBARECOMP_QA_STOP);
     const auto player_dir = player_config_directory(
         opts, argc > 0 && argv ? argv[0] : nullptr);
-    runtime_select_native_program(nullptr);
+    runtime_select_native_program(opts.native_program);
     // Game runners install this before entering run_game(). Clear it on every
     // return path so a later game launched in the same process cannot call a
     // stale game-specific copied-code dispatcher.
