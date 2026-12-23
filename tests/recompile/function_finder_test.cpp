@@ -1419,6 +1419,16 @@ int main() {
         return 1;
     }
 
+    // A data range may start before the ROM and end after it.
+    gbarecomp::FunctionFinder wide_range(gap_rom.data(), gap_rom.size(), kBase);
+    wide_range.add_data_range(kBase - 0x100u, 0xFFFFFFFFu, "everything");
+    wide_range.add_seed({kBase, gbarecomp::CpuMode::Thumb, "", 0, false, false});
+    wide_range.run();
+    if (wide_range.collisions().empty()) {
+        std::fprintf(stderr, "data range: a seed inside it was accepted\n");
+        return 1;
+    }
+
     std::printf("function_finder_tests: PASS\n");
     return 0;
 }

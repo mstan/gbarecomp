@@ -306,6 +306,8 @@ private:
     FinderStats stats_{};
 
     std::vector<DataRange>           data_ranges_;
+    // One flag per ROM byte inside a data range. Walks ask for every instruction.
+    std::vector<bool>                rom_data_;
     std::vector<CodeCopyRange>       code_copies_;
     std::vector<ConstantCodePatch>   constant_code_patches_;
     std::vector<DataRangeCollision>  collisions_;
