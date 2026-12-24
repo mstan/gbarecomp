@@ -407,6 +407,14 @@ extern "C" int (*g_ws_obj_attr_y_provider)(int oam_index,
 // providers above run first and may re-place known-safe sprites. Default 0
 // keeps the established expanded-viewport OBJ test.
 extern "C" int g_ws_obj_native_clip;
+// Opt-in world edge for expanded rendering. Return 1 with the native-relative
+// half-open X range that holds world content on this row (empty when the row
+// lies outside the world). World OBJ dots in the margins outside it are not
+// drawn, so a sprite parked past a room edge stays as hidden as on hardware.
+// The native 240x160 screen is never clipped. A sprite the attr_x provider
+// placed with kWsObjScreenSpace is exempt.
+constexpr int kWsObjScreenSpace = 2;
+extern "C" int (*g_ws_obj_world_bounds_provider)(int screen_y, int* left, int* right);
 
 // Optional display-only continuation of a cyclic native scanline. Return 240
 // for a world OBJ whose visible native texels should repeat into wide margins,

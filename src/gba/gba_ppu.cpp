@@ -70,6 +70,7 @@ extern "C" int (*g_ws_obj_attr_x_provider)(int, std::uint16_t,
 // still run first, so a game can re-place known-safe HUD sprites and clip the
 // rest.
 extern "C" int g_ws_obj_native_clip = 0;
+extern "C" int (*g_ws_obj_world_bounds_provider)(int, int*, int*) = nullptr;
 extern "C" int (*g_ws_obj_x_period_provider)(int, std::uint16_t,
     std::uint16_t, std::uint16_t) = nullptr;
 extern "C" int (*g_ws_obj_window_x_provider)(int, int, int*) = nullptr;
@@ -2458,6 +2459,9 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
             int key = 0;
         };
         ObjectDot object_dots[GbaPpu::kMaxRenderWidth];
+        int world_left = 0, world_right = 0;
+        const bool world_bounds = g_ws_obj_world_bounds_provider &&
+            g_ws_obj_world_bounds_provider(y, &world_left, &world_right);
         for (int idx = 0; idx < 128; ++idx) {
             const uint8_t* entry = oam + idx * 8;
             uint16_t attr0 = load_u16_le(&entry[0]);
@@ -2488,16 +2492,17 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
             if (native_equivalent && authored_y && authored_sy!=sy) *native_equivalent=false;
             if (!native_row && !authored_y) continue;
             if (authored_y) sy = authored_sy;
+            bool screen_space = false;
             auto resolve_sx = [&] {
                 int provided_sx = sx;
                 if (obj_window) {
                     if (sx & 0x100) sx -= 0x200;
                     return;
                 }
-                if (g_ws_obj_attr_x_provider &&
-                    g_ws_obj_attr_x_provider(idx, attr0, attr1, attr2,
-                                             &provided_sx)) {
+                if (const int placed = g_ws_obj_attr_x_provider
+                        ? g_ws_obj_attr_x_provider(idx, attr0, attr1, attr2, &provided_sx) : 0) {
                     sx = provided_sx;
+                    screen_space = placed == kWsObjScreenSpace;
                 } else if (g_ws_obj_x_provider &&
                     g_ws_obj_x_provider(raw_sx, &provided_sx)) {
                     sx = provided_sx;
@@ -2540,6 +2545,10 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
                     (screen_x < static_cast<int>(ox) ||
                      screen_x >= static_cast<int>(ox) + static_cast<int>(kVanW)))
                     return;
+                const int hx = screen_x - static_cast<int>(ox);
+                if (world_bounds && !screen_space &&
+                    (!native_row || hx < 0 || hx >= static_cast<int>(kVanW)) &&
+                    (hx < world_left || hx >= world_right)) return;
                 const bool authored_margin = !authoritative_windows && authored_y && g_ws_authored_margin_layers &&
                     (!native_row || screen_x < static_cast<int>(ox) ||
                      screen_x >= static_cast<int>(ox) + static_cast<int>(kVanW));
@@ -2897,6 +2906,12 @@ GbaNativeDrawFrame::RowPolicy capture_native_policy(
                 ((unsigned(b.x)+hofs)&(map_w-1))/8,((unsigned(b.y)+vofs)&(map_h-1))/8,unsigned(hx),unsigned(y)))b.flags|=Frame::BgForeignHud;
         }
     }
+    if(wide && g_ws_obj_world_bounds_provider) {
+        int left=0,right=0;
+        if(g_ws_obj_world_bounds_provider(y,&left,&right)) {
+            row.world_bounds=true;row.world_left=left;row.world_right=right;
+        }
+    }
     for(unsigned index=0;index<128;++index) {
         const auto* e=oam+index*8;const unsigned a0=load_u16_le(e),a1=load_u16_le(e+2),a2=load_u16_le(e+4);
         const bool affine=a0&0x100;const unsigned shape=a0>>14,size=a1>>14;
@@ -2908,8 +2923,9 @@ GbaNativeDrawFrame::RowPolicy capture_native_policy(
         if(!native_row && !object.authored_y){object.enabled=false;continue;}
         if(wide) {
             int mapped=raw_x;
-            if((g_ws_obj_attr_x_provider && g_ws_obj_attr_x_provider(index,a0,a1,a2,&mapped)) ||
-                (g_ws_obj_x_provider && g_ws_obj_x_provider(raw_x,&mapped)))sx=mapped;
+            const int placed=g_ws_obj_attr_x_provider ? g_ws_obj_attr_x_provider(index,a0,a1,a2,&mapped) : 0;
+            object.screen_space=placed==kWsObjScreenSpace;
+            if(placed || (g_ws_obj_x_provider && g_ws_obj_x_provider(raw_x,&mapped)))sx=mapped;
             object.repeat_native_x=g_ws_obj_x_period_provider && g_ws_obj_x_period_provider(index,a0,a1,a2)==240;
         }
         const int w=kSpriteWH[shape][size][0],h=kSpriteWH[shape][size][1];

@@ -1008,6 +1008,54 @@ void test_extended_view_obj_native_clip_is_opt_in() {
     gba::g_ws_obj_native_clip = 0;
 }
 
+int world_bounds_row(int y, int* left, int* right) {
+    *left = y < 8 ? -2 : 0;
+    *right = y < 8 ? 244 : 0;
+    return 1;
+}
+int screen_space_object_one(int index, uint16_t, uint16_t, uint16_t, int* x) {
+    if (index != 1) return 0;
+    *x = -20;
+    return gba::kWsObjScreenSpace;
+}
+
+// A world OBJ parked past the room edge must not show in the margin, dot by
+// dot; the native screen and screen-space OBJs are untouched.
+void test_world_bounds_clip_only_margin_world_objects() {
+    Fixture f;
+    disable_all_objects(f);
+    std::fill_n(f.vram.begin() + 0x10000, 32, 0x11);
+    store16(&f.pal[0x202], 0x001f);
+    const auto obj = [&](int index, int x, int y) {
+        store16(&f.oam[index * 8], static_cast<uint16_t>(y));
+        store16(&f.oam[index * 8 + 2], static_cast<uint16_t>(x & 511));
+        store16(&f.oam[index * 8 + 4], 0);
+    };
+    obj(0, -4, 0);     // Left edge: two margin dots inside the world.
+    obj(1, 100, 0);    // Placed at -20 as a screen-space OBJ.
+    obj(2, 238, 0);    // Right edge: native dots plus margin dots to 243.
+    obj(3, -4, 16);    // A row outside the world.
+    gba::g_ws_obj_attr_x_provider = &screen_space_object_one;
+    gba::g_ws_obj_world_bounds_provider = &world_bounds_row;
+    f.ppu.set_view_margins(24, 24, 0, 0);
+    std::vector<uint8_t> wide(gba::GbaPpu::kMaxFramebufferBytes, 0);
+    f.ppu.render(wide.data(), 0x1040, f.io.data(), f.vram.data(), f.oam.data(), f.pal.data());
+    const auto expect = [&](int x, int y, bool drawn, const char* label) {
+        expect_pixel(wide.data() + (y * 288 + 24 + x) * 3, drawn ? 255 : 0, 0, 0, label);
+    };
+    expect(-3, 0, false, "world OBJ leaked past the left world edge");
+    expect(-2, 0, true, "world bounds removed an OBJ dot inside the world");
+    expect(0, 0, true, "world bounds changed the native screen");
+    expect(-20, 0, true, "world bounds clipped a screen-space OBJ");
+    expect(243, 0, true, "world bounds removed a right-margin dot inside the world");
+    expect(244, 0, false, "world OBJ leaked past the right world edge");
+    expect(-2, 16, false, "world OBJ leaked on a row outside the world");
+    expect(0, 16, true, "an empty world row must not clip the native screen");
+    gba::g_ws_obj_world_bounds_provider = nullptr;
+    gba::g_ws_obj_attr_x_provider = nullptr;
+    f.ppu.set_view_margins(0, 0, 0, 0);
+}
+
 bool margin_object_semitransparent = false;
 const gba::WsMarginObjPixel* margin_object_row(int, int* left, int* width) {
     static std::array<gba::WsMarginObjPixel, 288> row;
@@ -2364,6 +2412,7 @@ int main() {
     test_extended_view_obj_x_is_explicitly_opt_in();
     test_extended_view_obj_attr_x_is_explicitly_opt_in();
     test_extended_view_obj_native_clip_is_opt_in();
+    test_world_bounds_clip_only_margin_world_objects();
     test_authored_margin_objects_preserve_center_and_depth();
     test_extended_view_extends_nearest_window_edge();
     test_wide_window_mapping_circle_and_native_isolation();

@@ -166,6 +166,8 @@ std::vector<std::uint8_t> render_ui_snapshot(const Frame& frame, unsigned scale 
                     if (placement.captured && !placement.enabled) continue;
                     if (!native_row && (!placement.captured || !placement.authored_y)) continue;
                     if (policy.native_obj_clip && (hx < 0 || hx >= 240)) continue;
+                    if (policy.world_bounds && margin && !placement.screen_space &&
+                        (hx < policy.world_left || hx >= policy.world_right)) continue;
                     if (!(control & 16) && !(placement.authored_y && policy.authored_margin_layers && margin && !policy.authoritative_windows)) continue;
                     const unsigned a0 = half(line.oam, object * 8), a1 = half(line.oam, object * 8 + 2);
                     int ox = a1 & 511, oy = a0 & 255;

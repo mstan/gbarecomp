@@ -321,9 +321,12 @@ void main() {
     }
     // One OBJ-layer pixel in OAM order (blend::cover_object in gba_blend.h).
     Pixel object=empty_pixel();
+    ivec4 world=meta(133);
+    bool world_clip=(row_flags&512)!=0 && margin && (hx-shift<world.z || hx-shift>=world.w);
     if((dispcnt&4096)!=0)for(int index=0;index<128;++index) {
         ivec4 placement=meta(index);bool bypass=(row_flags&1)==0 && (row_flags&4)!=0 && margin && (placement.w&4)!=0;
         if((control&16)==0 && !bypass)continue;
+        if(world_clip && (placement.w&32768)==0)continue;
         uint color;int mode,key;
         int hit=object_pixel(index,hx-shift,native_y,dispcnt,false,color,mode,key);
         if(hit==0 || (object.valid && key/256>=object.key/256))continue;
