@@ -3,6 +3,7 @@
 #include <SDL.h>
 #include <array>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -44,7 +45,11 @@ int main(int argc,char** argv) {
         if(!window.open(1,240,160,"audio fixture",nullptr,false,false,false,false,host_rate))return 3;
         window.set_volume(50);
         std::array<int16_t,4096> pcm{};
-        for(unsigned i=0;i<2048;++i){pcm[i*2]=12000;pcm[i*2+1]=-6000;}
+        // A tone, not a constant: the host output drops constant levels.
+        for(unsigned i=0;i<2048;++i){
+            const double wave=std::sin(2*3.14159265358979*i/32); // 1024 Hz
+            pcm[i*2]=int16_t(std::lround(12000*wave));pcm[i*2+1]=int16_t(std::lround(-6000*wave));
+        }
         for(unsigned block=0;block<40;++block) {
             window.push_audio_stereo_block(pcm.data(),2048,32768);
             SDL_Delay(16);
@@ -59,15 +64,16 @@ int main(int argc,char** argv) {
         if(!input)return 4;
         const auto bytes=input.tellg();if(bytes<=0||bytes%4)return 5;
         std::vector<int16_t> out(size_t(bytes)/2);input.seekg(0);input.read(reinterpret_cast<char*>(out.data()),bytes);
-        int peak=0;size_t steady=0,longest=0;
+        int peak=0,window_peak=0;size_t steady=0,longest=0;
         for(size_t i=0;i<out.size()/2;++i){
             peak=std::max(peak,std::abs(int(out[i*2])));
-            if(std::abs(int(out[i*2])+2*int(out[i*2+1]))>3)return 6;
-            if(std::abs(int(out[i*2])-6000)<=60&&std::abs(int(out[i*2+1])+3000)<=30)
-                longest=std::max(longest,++steady);
-            else steady=0;
+            if(std::abs(int(out[i*2])+2*int(out[i*2+1]))>12)return 6; // rounding only
+            window_peak=std::max(window_peak,std::abs(int(out[i*2])));
+            if(i%64!=63)continue; // at least one period at every host rate
+            steady=std::abs(window_peak-6000)<=60?steady+64:0;
+            longest=std::max(longest,steady);window_peak=0;
         }
-        // Band-limited conversion may ring at the initial DC step. Check
+        // Band-limited conversion may ring when the tone starts. Check
         // sustained gain as well as a bounded peak, rather than forbidding it.
         if(longest<1024||peak>9000)return 7;
         if(!std::all_of(out.end()-std::min<size_t>(out.size(),2048),out.end(),[](int16_t v){return v==0;}))return 8;

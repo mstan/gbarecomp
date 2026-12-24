@@ -48,6 +48,7 @@
 #include <SDL.h>
 #include <recomp_input_sdl_wheel.h>
 #include <retro_presentation/sdl2.h>
+#include "audio_dc_blocker.h"
 #include "stereo_audio_stream.h"
 
 #if defined(GBARECOMP_RUNTIME_UI)
@@ -547,7 +548,8 @@ struct Backend {
     int          scale = 3;             // current integer window scale
     int          fullscreen = 0;        // 0 windowed, 1 borderless, 2 exclusive
     int          volume = 100;          // 0..100 gain on pushed samples
-    std::vector<int16_t> volume_buf;    // scratch for gain != 100
+    std::vector<int16_t> output_buf;    // filtered and scaled host samples
+    AudioDcBlocker dc_blocker;
     // FPS readout (DisplayPerf hotkey): presents/sec in the title bar and on screen.
     bool         fps_readout = false;
     double       fps_value = 0.0;   // last readout, also drawn on screen
@@ -2332,16 +2334,11 @@ void HostWindow::push_audio_stereo_block(const int16_t* samples, std::size_t cou
     }
     if (b->audio_dev == 0) return;
 
-    // Volume (launcher setting + VolumeUp/Down hotkeys): scale into scratch
-    // before the bridge. 100 = passthrough, byte-identical to before.
-    if (b->volume != 100) {
-        b->volume_buf.resize(count * 2);
-        const int v = b->volume;
-        for (std::size_t i = 0; i < count * 2; ++i)
-            b->volume_buf[i] = static_cast<int16_t>(
-                (static_cast<int32_t>(samples[i]) * v) / 100);
-        samples = b->volume_buf.data();
-    }
+    // Host output only: captures and guest state keep the exact mix. Also applies
+    // the volume (launcher setting + VolumeUp/Down hotkeys) before the bridge.
+    b->output_buf.resize(count * 2);
+    b->dc_blocker.process(samples, count, rate, b->volume, b->output_buf.data());
+    samples = b->output_buf.data();
 
     if (b->audio_direct) {
         const Uint32 queued_before = SDL_GetQueuedAudioSize(b->audio_dev);
@@ -2523,6 +2520,7 @@ void HostWindow::push_audio_block(const int16_t* samples, std::size_t count, uin
 void HostWindow::reset_audio() {
     if (!impl_) return;
     auto* b = static_cast<Backend*>(impl_);
+    b->dc_blocker.reset();
     if (b->audio_direct) {
         if (b->audio_dev) { SDL_PauseAudioDevice(b->audio_dev, 1); SDL_ClearQueuedAudio(b->audio_dev); }
         b->audio_direct_stream.reset();
