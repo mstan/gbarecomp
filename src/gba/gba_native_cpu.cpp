@@ -1,6 +1,7 @@
 #include "gba_native_draw_frame.h"
 #include "gba_native_raster.h"
 #include "gba_color.h"
+#include "gba_blend.h"
 #include "gba_ui_layers.h"
 #include "foreign_presentation_internal.h"
 #include <algorithm>
@@ -159,6 +160,7 @@ std::vector<std::uint8_t> render_ui_snapshot(const Frame& frame, unsigned scale 
                         0x10000, 2, bool((control & 32) && (blend & 4)), bool(blend & 0x400), true};
                     second = old;
                 }
+                NativeRasterPixel object_pixel;
                 if (display & 0x1000) for (unsigned object = 0; object < 128; ++object) {
                     const auto& placement = policy.objects[object];
                     if (placement.captured && !placement.enabled) continue;
@@ -171,16 +173,21 @@ std::vector<std::uint8_t> render_ui_snapshot(const Frame& frame, unsigned scale 
                     if (oy >= 160) oy -= 256;
                     if (placement.captured) { ox = placement.x; oy = placement.y; }
                     const int source_x = placement.repeat_native_x ? modulo(hx, 240) : hx;
+                    const unsigned priority = (half(line.oam, object * 8 + 4) >> 10) & 3;
+                    if (!blend::object_can_change(object_pixel.valid, object_pixel.key, priority)) continue;
                     unsigned mode = 0;
+                    bool covered = false;
                     auto candidate = native_object_pixel(memory, object, source_x, line.native_y, ox, oy,
-                        placement.captured ? placement.scale_q8 : 256, &mode);
-                    if (mode == 2) continue;
+                        placement.captured ? placement.scale_q8 : 256, &mode, &covered);
+                    // An opaque OBJ-window dot only sets the native stencil.
+                    if (!covered || (mode == 2 && (candidate.valid || margin))) continue;
                     // An OBJ is an ordinary 1st target inside an effect window.
                     // Semi-transparent OBJ (candidate.semi) forces alpha even
                     // when the window disables effects. Visibility is separate.
                     candidate.target1 = candidate.target1 && (control & 32);
-                    native_insert_pixel(top, second, candidate);
+                    blend::cover_object(object_pixel, priority, candidate.valid, candidate);
                 }
+                native_insert_pixel(top, second, object_pixel);
                 if (!policy.margin_objects.empty() && policy.margin_objects[x].valid) {
                     const auto& p = policy.margin_objects[x];
                     if (p.bypass_window || (control & (1u << p.layer))) {

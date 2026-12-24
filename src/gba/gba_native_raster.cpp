@@ -128,7 +128,8 @@ NativeRasterPixel native_background_pixel(const NativeRasterMemory& m, unsigned 
 }
 
 NativeRasterPixel native_object_pixel(const NativeRasterMemory& m, unsigned object,
-    int x, int y, int sx, int sy, unsigned scale256, unsigned* object_mode) {
+    int x, int y, int sx, int sy, unsigned scale256, unsigned* object_mode, bool* covered) {
+    if (covered) *covered = false;
     if (object >= 128 || !scale256) return {};
     const unsigned base = object * 8;
     const unsigned a0 = half(m.oam, base), a1 = half(m.oam, base + 2), a2 = half(m.oam, base + 4);
@@ -183,6 +184,7 @@ NativeRasterPixel native_object_pixel(const NativeRasterMemory& m, unsigned obje
     if (offset >= m.vram.size()) return {};
     unsigned index = byte(m.vram, offset);
     if (!color256) index = (index >> ((px & 1) * 4)) & 15;
+    if (covered) *covered = true;
     if (!index) return {};
     if (!color256) index |= ((a2 >> 12) & 15) << 4;
     return pixel(m, 4, half(m.palette, 512 + index * 2), ((a2 >> 10) & 3) * 256 + object, mode == 1);

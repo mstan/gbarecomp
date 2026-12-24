@@ -1343,6 +1343,15 @@ void render_scanline_impl(uint8_t* rgb,
     constexpr uint32_t obj_tile_base = 0x10000u;
     const bool obj_1d_mapping = (dispcnt & 0x0040u) != 0;
     const uint8_t* obj_pal = pal + 0x200;
+    // The OBJ layer is one pixel per dot, built in ascending OAM order before it
+    // meets the BGs (blend::cover_object).
+    struct ObjectDot {
+        uint16_t color = 0;
+        bool valid = false, semi = false;
+        int key = 0;
+    };
+    ObjectDot object_dots[GbaPpu::kScreenWidth];
+    ObjectDot world_object_dots[UiDual ? GbaPpu::kScreenWidth : 1];
     auto render_obj = [&](int idx, unsigned variants = 3, bool double_bounds = false) {
         if constexpr (UiDual) ui_variants = variants;
         const uint8_t* entry = oam + idx * 8;
@@ -1354,7 +1363,7 @@ void render_scanline_impl(uint8_t* rgb,
         bool disable_or_double = (attr0 & 0x0200u) != 0;
         if (!rot_scale && disable_or_double) return;
         uint32_t obj_mode = (attr0 >> 10) & 0x3u;
-        if (obj_mode == 2 || obj_mode == 3) return;
+        if (obj_mode == 3) return;
         uint32_t shape = (attr0 >> 14) & 0x3u;
         if (shape >= 3) return;
         uint32_t size  = (attr1 >> 14) & 0x3u;
@@ -1380,10 +1389,20 @@ void render_scanline_impl(uint8_t* rgb,
         // tops). The stride MUST exceed 128 so OBJ idx (0..127) can't bleed
         // into the next priority's BG band.
         int key = priority * 256 + idx;
-        bool obj_target2 = (second_targets & (1u << 4)) != 0;
         auto emit_obj = [&](int tex_x, int tex_y, int screen_x) {
             if (screen_x < 0 || screen_x >= static_cast<int>(kScreenWidth)) return;
-            if (!layer_enabled(static_cast<uint32_t>(screen_x), 4)) return;
+            const uint32_t ux = static_cast<uint32_t>(screen_x);
+            if constexpr (!UiDual) {
+                const ObjectDot& dot = object_dots[ux];
+                if (!blend::object_can_change(dot.valid, dot.key, priority)) return;
+            }
+            if (!layer_enabled(ux, 4)) return;
+            auto cover = [&](bool opaque, uint16_t color) {
+                const ObjectDot dot{color, true, obj_mode == 1, key};
+                if (ui_variants & 1) blend::cover_object(object_dots[ux], priority, opaque, dot);
+                if constexpr (UiDual)
+                    if (ui_variants & 2) blend::cover_object(world_object_dots[ux], priority, opaque, dot);
+            };
             int tile_x_in_sprite = tex_x >> 3;
             int tile_y_in_sprite = tex_y >> 3;
             int px_in_tile = tex_x & 7;
@@ -1402,22 +1421,17 @@ void render_scanline_impl(uint8_t* rgb,
                 uint32_t off = tile_off + py_in_tile * 8 + px_in_tile;
                 if (off + 1 > 96u * 1024u) return;
                 pal_index = vram[off];
-                if (pal_index == 0) return;
+                if (pal_index == 0) { cover(false, 0); return; }
             } else {
                 uint32_t off = tile_off + py_in_tile * 4 + (px_in_tile / 2);
                 if (off + 1 > 96u * 1024u) return;
                 uint8_t b = vram[off];
                 pal_index = (px_in_tile & 1) ? (b >> 4) : (b & 0x0F);
-                if (pal_index == 0) return;
+                if (pal_index == 0) { cover(false, 0); return; }
                 pal_index = static_cast<uint8_t>(pal_index | (palette_bank << 4));
             }
-            const uint16_t color = load_u16_le(&obj_pal[pal_index * 2]);
-            uint32_t ux = static_cast<uint32_t>(screen_x);
-            // OBJ is an ordinary BLDCNT 1st target inside an effect window.
-            // Semi-transparent OBJ also forces alpha independently of the
-            // window color-effect flag. OBJ visibility was checked above.
-            const bool t1 = blend_enabled(ux) && (first_targets & (1u << 4)) != 0;
-            submit(ux, color, key, 4, t1, obj_target2, obj_mode == 1);
+            // An opaque OBJ-window dot only sets the window stencil.
+            if (obj_mode != 2) cover(true, load_u16_le(&obj_pal[pal_index * 2]));
         };
         if (rot_scale) {
             int bw = disable_or_double ? sw * 2 : sw;
@@ -1474,9 +1488,19 @@ void render_scanline_impl(uint8_t* rgb,
             emit_obj(src_tx * 8 + src_px, src_ty * 8 + src_py, sx + dx);
         }
     };
+    // OBJ is an ordinary BLDCNT 1st target inside an effect window. A
+    // semi-transparent OBJ also forces alpha independently of the window
+    // color-effect flag. OBJ visibility was checked while sampling.
+    auto submit_objects = [&](const ObjectDot* dots, int from_key, int below_key) {
+        for (uint32_t x = 0; x < kScreenWidth; ++x)
+            if (dots[x].valid && dots[x].key >= from_key && dots[x].key < below_key)
+                submit(x, dots[x].color, dots[x].key, 4,
+                       blend_enabled(x) && (first_targets & (1u << 4)) != 0,
+                       (second_targets & (1u << 4)) != 0, dots[x].semi);
+    };
     if constexpr (!Ordered) {
-        if (dispcnt & 0x1000u)
-            for (int idx = 127; idx >= 0; --idx) {
+        if (dispcnt & 0x1000u) {
+            for (int idx = 0; idx < 128; ++idx) {
                 if constexpr (UiDual) {
                     const auto attr0 = load_u16_le(oam + idx * 8);
                     const bool changed = ui_job->world_disable[idx] && !(attr0 & 0x200);
@@ -1486,10 +1510,17 @@ void render_scanline_impl(uint8_t* rgb,
                     if (changed && (attr0 & 0x100)) render_obj(idx, 2, true);
                 } else render_obj(idx);
             }
+            if constexpr (UiDual) ui_variants = 1;
+            submit_objects(object_dots, 0, 1024);
+            if constexpr (UiDual) {
+                ui_variants = 2;
+                submit_objects(world_object_dots, 0, 1024);
+            }
+        }
     } else {
         GBA_RENDER_PHASE_MARK(profile, NativeJobs);
-        struct DrawJob { int key; int object; unsigned layer; };
-        DrawJob jobs[132];
+        struct DrawJob { int key; unsigned layer; };
+        DrawJob jobs[4];
         unsigned count = 0;
         for (unsigned layer = 0; layer < 4; ++layer) {
             const bool active = bg_mode == 0 ||
@@ -1498,16 +1529,17 @@ void render_scanline_impl(uint8_t* rgb,
                 (bg_mode >= 3 && bg_mode <= 5 && layer == 2);
             if (active && (dispcnt & (0x100u << layer))) {
                 const auto bgcnt = load_u16_le(io + 8 + layer * 2);
-                jobs[count++] = {int((bgcnt & 3u) * 256u + 128u + layer), -1, layer};
+                jobs[count++] = {int((bgcnt & 3u) * 256u + 128u + layer), layer};
             }
         }
+        bool objects = false;
         if (dispcnt & 0x1000u) for (unsigned index = 0; index < 128; ++index) {
             const uint8_t* entry = oam + index * 8;
             const auto a0 = load_u16_le(entry);
             const auto a1 = load_u16_le(entry + 2);
             const auto a2 = load_u16_le(entry + 4);
             const bool affine = (a0 & 0x100) != 0;
-            if ((!affine && (a0 & 0x200)) || ((a0 >> 10) & 3) >= 2) continue;
+            if ((!affine && (a0 & 0x200)) || ((a0 >> 10) & 3) == 3) continue;
             const unsigned shape = a0 >> 14, size = a1 >> 14;
             if (shape >= 3 || (bg_mode >= 3 && (a2 & 0x3ff) < 512)) continue;
             int sy = a0 & 255;
@@ -1515,20 +1547,24 @@ void render_scanline_impl(uint8_t* rgb,
             const int height = kSpriteWH[shape][size][1] *
                 ((affine && (a0 & 0x200)) ? 2 : 1);
             if (int(y) < sy || int(y) >= sy + height) continue;
-            jobs[count++] = {int(((a2 >> 10) & 3) * 256 + index), int(index), 4};
+            render_obj(int(index));
+            objects = true;
         }
         std::sort(jobs, jobs + count, [](const DrawJob& a, const DrawJob& b) {
             return a.key < b.key;
         });
+        int object_key = 0;
         for (unsigned index = 0; index < count && unresolved; ++index) {
             const auto& job = jobs[index];
-            if (job.object >= 0) render_obj(job.object);
-            else if (bg_mode == 0 || (bg_mode == 1 && job.layer < 2))
+            if (objects) submit_objects(object_dots, object_key, job.key);
+            object_key = job.key;
+            if (bg_mode == 0 || (bg_mode == 1 && job.layer < 2))
                 render_regular_bg(job.layer, 8 + job.layer * 2, 0x10 + job.layer * 4);
             else if (bg_mode <= 2)
                 render_affine_bg(job.layer, 8 + job.layer * 2, 0x20 + (job.layer - 2) * 0x10);
             else render_bitmap_bg();
         }
+        if (objects && unresolved) submit_objects(object_dots, object_key, 1024);
         // The backdrop is the last opaque layer. Only pixels with an alpha
         // top need it as their second candidate; empty pixels already contain
         // the initialized backdrop. No guest memory or callbacks are touched.
@@ -1804,13 +1840,10 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
     // top needs no lower BG, while alpha needs the immediate next candidate
     // even when that candidate is not a blend target. Later OBJ insertion can
     // only promote the already retained BG top/second, never a discarded third.
-    // The same bound rejects hidden OBJ texels before their VRAM/palette reads.
-    // OBJ candidates only: an OBJ behind the frontmost OBJ is hidden.
     auto useful = [&](uint32_t x, int key) {
         if constexpr (!Ordered) return true;
         if (key < top[x].key) return true;
-        return top[x].layer != blend::kObjLayer &&
-               blend::needs_second(effect, top[x].target1, top[x].semi) &&
+        return blend::needs_second(effect, top[x].target1, top[x].semi) &&
                key < second[x].key;
     };
 
@@ -2418,7 +2451,14 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
         constexpr uint32_t obj_tile_base = 0x10000u;
         bool obj_1d_mapping = (dispcnt & 0x0040u) != 0;
         const uint8_t* obj_pal = pal + 0x200;
-        for (int idx = 127; idx >= 0; --idx) {
+        // One OBJ-layer pixel per dot in ascending OAM order (blend::cover_object).
+        struct ObjectDot {
+            uint16_t color = 0;
+            bool valid = false, semi = false;
+            int key = 0;
+        };
+        ObjectDot object_dots[GbaPpu::kMaxRenderWidth];
+        for (int idx = 0; idx < 128; ++idx) {
             const uint8_t* entry = oam + idx * 8;
             uint16_t attr0 = load_u16_le(&entry[0]);
             uint16_t attr1 = load_u16_le(&entry[2]);
@@ -2427,7 +2467,10 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
             bool disable_or_double = (attr0 & 0x0200u) != 0;
             if (!rot_scale && disable_or_double) continue;
             uint32_t obj_mode = (attr0 >> 10) & 0x3u;
-            if (obj_mode == 2 || obj_mode == 3) continue;
+            if (obj_mode == 3) continue;
+            // An OBJ window belongs to the native screen. Presentation hooks
+            // never place it, but its transparent dots still carry priority.
+            const bool obj_window = obj_mode == 2;
             uint32_t shape = (attr0 >> 14) & 0x3u;
             if (shape >= 3) continue;
             uint32_t size  = (attr1 >> 14) & 0x3u;
@@ -2440,13 +2483,17 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
             int sx = raw_sx;
             if (sy >= 160) sy -= 256;
             int authored_sy = sy;
-            const bool authored_y = g_ws_obj_attr_y_provider &&
+            const bool authored_y = !obj_window && g_ws_obj_attr_y_provider &&
                 g_ws_obj_attr_y_provider(idx, attr0, attr1, attr2, &authored_sy);
             if (native_equivalent && authored_y && authored_sy!=sy) *native_equivalent=false;
             if (!native_row && !authored_y) continue;
             if (authored_y) sy = authored_sy;
             auto resolve_sx = [&] {
                 int provided_sx = sx;
+                if (obj_window) {
+                    if (sx & 0x100) sx -= 0x200;
+                    return;
+                }
                 if (g_ws_obj_attr_x_provider &&
                     g_ws_obj_attr_x_provider(idx, attr0, attr1, attr2,
                                              &provided_sx)) {
@@ -2460,7 +2507,7 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
                 if (native_equivalent && sx!=(raw_sx&0x100 ? raw_sx-512 : raw_sx))
                     *native_equivalent=false;
             };
-            const bool obj_focus_active =
+            const bool obj_focus_active = !obj_window &&
                 valid_foreign_obj_focus(foreign_presentation_internal::obj_focus());
             bool color256 = (attr0 & 0x2000u) != 0;
             uint32_t tile_num = attr2 & 0x3FFu;
@@ -2478,24 +2525,29 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
             // tops). The stride MUST exceed 128 so OBJ idx (0..127) can't bleed
             // into the next priority's BG band.
             int key = priority * 256 + idx;
-            bool obj_target2 = (second_targets & (1u << 4)) != 0;
-            const bool repeat_native_x = g_ws_obj_x_period_provider &&
+            const bool repeat_native_x = !obj_window && g_ws_obj_x_period_provider &&
                 g_ws_obj_x_period_provider(idx, attr0, attr1, attr2) ==
                     static_cast<int>(kVanW);
             auto emit_at = [&](int tex_x, int tex_y, int screen_x) {
                 if (screen_x < 0 || screen_x >= static_cast<int>(out_w)) return;
-                if (!useful(static_cast<uint32_t>(screen_x), key)) return;
+                const uint32_t ux = static_cast<uint32_t>(screen_x);
+                ObjectDot& dot = object_dots[ux];
+                if (!blend::object_can_change(dot.valid, dot.key, priority)) return;
                 // Opt-in policy: hardware-faithful OBJ placement only within
                 // the native viewport; margin columns never show sprites the
                 // guest believed were off-screen.
-                if (g_ws_obj_native_clip &&
+                if ((g_ws_obj_native_clip || obj_window) &&
                     (screen_x < static_cast<int>(ox) ||
                      screen_x >= static_cast<int>(ox) + static_cast<int>(kVanW)))
                     return;
                 const bool authored_margin = !authoritative_windows && authored_y && g_ws_authored_margin_layers &&
                     (!native_row || screen_x < static_cast<int>(ox) ||
                      screen_x >= static_cast<int>(ox) + static_cast<int>(kVanW));
-                if (!layer_enabled(static_cast<uint32_t>(screen_x), 4) && !authored_margin) return;
+                if (!layer_enabled(ux, 4) && !authored_margin) return;
+                auto cover = [&](bool opaque, uint16_t color) {
+                    blend::cover_object(dot, priority, opaque,
+                                        ObjectDot{color, true, obj_mode == 1, key});
+                };
                 int tile_x_in_sprite = tex_x >> 3;
                 int tile_y_in_sprite = tex_y >> 3;
                 int px_in_tile = tex_x & 7;
@@ -2514,21 +2566,17 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
                     uint32_t off = tile_off + py_in_tile * 8 + px_in_tile;
                     if (off + 1 > 96u * 1024u) return;
                     pal_index = vram[off];
-                    if (pal_index == 0) return;
+                    if (pal_index == 0) { cover(false, 0); return; }
                 } else {
                     uint32_t off = tile_off + py_in_tile * 4 + (px_in_tile / 2);
                     if (off + 1 > 96u * 1024u) return;
                     uint8_t b = vram[off];
                     pal_index = (px_in_tile & 1) ? (b >> 4) : (b & 0x0F);
-                    if (pal_index == 0) return;
+                    if (pal_index == 0) { cover(false, 0); return; }
                     pal_index = static_cast<uint8_t>(pal_index | (palette_bank << 4));
                 }
-                const uint16_t color = load_u16_le(&obj_pal[pal_index * 2]);
-                uint32_t ux = static_cast<uint32_t>(screen_x);
-                // Ordinary BLDCNT 1st target inside an effect window; mode 1
-                // also forces alpha regardless of the window effect flag.
-                const bool t1 = blend_enabled(ux) && (first_targets & (1u << 4)) != 0;
-                submit(ux, color, key, 4, t1, obj_target2, obj_mode == 1);
+                // An opaque OBJ-window dot only sets the window stencil.
+                if (!obj_window) cover(true, load_u16_le(&obj_pal[pal_index * 2]));
             };
             auto emit_obj = [&](int tex_x, int tex_y, int screen_x) {
                 if (!repeat_native_x) {
@@ -2615,6 +2663,13 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
                          sx + dx + static_cast<int>(ox));
             }
         }
+        // Ordinary BLDCNT 1st target inside an effect window; mode 1 also
+        // forces alpha regardless of the window effect flag.
+        for (uint32_t x = 0; x < out_w; ++x)
+            if (object_dots[x].valid)
+                submit(x, object_dots[x].color, object_dots[x].key, 4,
+                       blend_enabled(x) && (first_targets & (1u << 4)) != 0,
+                       (second_targets & (1u << 4)) != 0, object_dots[x].semi);
     }
 
     uint32_t bldy = static_cast<uint32_t>(io[0x54] | (io[0x55] << 8)) & 0x1Fu;

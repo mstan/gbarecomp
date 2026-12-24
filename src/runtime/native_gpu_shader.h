@@ -45,14 +45,15 @@ void insert_pixel(inout Pixel top,inout Pixel second,Pixel candidate) {
 int displacement(int delta,int subpixel) {
     return floor_div(delta*previous_weight + ((2*subpixel+1)*32768)/scale,65536);
 }
-bool object_pixel(int index,int x,int y,int dispcnt,bool stencil,out uint color,out int mode,out int key) {
+// 0: outside the OBJ, 1: transparent texel inside its area, 2: opaque texel.
+int object_pixel(int index,int x,int y,int dispcnt,bool stencil,out uint color,out int mode,out int key) {
     int base=96+index*8;
     int a0=half_at(base),a1=half_at(base+2),a2=half_at(base+4);
     bool affine=(a0&256)!=0,doubled=(a0&512)!=0;
     mode=(a0>>10)&3;key=((a2>>10)&3)*256+index;
-    if((!affine && doubled) || mode==3)return false;
+    if((!affine && doubled) || mode==3)return 0;
     int shape=(a0>>14)&3,size=(a1>>14)&3;
-    if(shape==3)return false;
+    if(shape==3)return 0;
     const ivec2 shapes[12]=ivec2[12](
         ivec2(8,8),ivec2(16,16),ivec2(32,32),ivec2(64,64),
         ivec2(16,8),ivec2(32,8),ivec2(32,16),ivec2(64,32),
@@ -61,26 +62,26 @@ bool object_pixel(int index,int x,int y,int dispcnt,bool stencil,out uint color,
     int sx=a1&511,sy=a0&255;
     if((sx&256)!=0)sx-=512;if(sy>=160)sy-=256;
     int tile=a2&1023;
-    if((dispcnt&7)>=3 && tile<512)return false;
+    if((dispcnt&7)>=3 && tile<512)return 0;
     int object_scale=256;
     if(!stencil) {
         ivec4 placement=meta(index);int flags=placement.w;
         if((flags&1)!=0) {
-            if((flags&2)==0)return false;
+            if((flags&2)==0)return 0;
             sx=placement.x;sy=placement.y;object_scale=placement.z;
         }
         if((flags&16)!=0) {
             x+=displacement(16-((flags>>5)&31),sub_x);
             y+=displacement(16-((flags>>10)&31),sub_y);
         }
-        if((native_y<0 || native_y>=160) && (flags&4)==0)return false;
-        if((row_flags&8)!=0 && (x<0 || x>=240))return false;
+        if((native_y<0 || native_y>=160) && (flags&4)==0)return 0;
+        if((row_flags&8)!=0 && (x<0 || x>=240))return 0;
         if((flags&8)!=0)x=modulo(x,240);
     }
     ivec2 point=ivec2(x-sx,y-sy);
     if(affine) {
         ivec2 bounds=dimensions*(doubled?2:1);
-        if(any(lessThan(point,ivec2(0))) || any(greaterThanEqual(point,bounds)))return false;
+        if(any(lessThan(point,ivec2(0))) || any(greaterThanEqual(point,bounds)))return 0;
         if((a0&4096)!=0) {
             int mosaic=half_at(76),mx=((mosaic>>8)&15)+1,my=((mosaic>>12)&15)+1;
             point=clamp(ivec2(floor_div(x,mx)*mx-sx,floor_div(y,my)*my-sy),ivec2(0),bounds-ivec2(1));
@@ -91,7 +92,7 @@ bool object_pixel(int index,int x,int y,int dispcnt,bool stencil,out uint color,
                     floor256(signed_half(group+22)*delta.x+signed_half(group+30)*delta.y))+dimensions/2;
     } else {
         ivec2 bounds=max(ivec2(1),(dimensions*object_scale+ivec2(128))/256);
-        if(any(lessThan(point,ivec2(0))) || any(greaterThanEqual(point,bounds)))return false;
+        if(any(lessThan(point,ivec2(0))) || any(greaterThanEqual(point,bounds)))return 0;
         if((a0&4096)!=0) {
             int mosaic=half_at(76),mx=((mosaic>>8)&15)+1,my=((mosaic>>12)&15)+1;
             point=clamp(ivec2(floor_div(x,mx)*mx-sx,floor_div(y,my)*my-sy),ivec2(0),bounds-ivec2(1));
@@ -100,17 +101,18 @@ bool object_pixel(int index,int x,int y,int dispcnt,bool stencil,out uint color,
         if((a1&4096)!=0)point.x=dimensions.x-1-point.x;
         if((a1&8192)!=0)point.y=dimensions.y-1-point.y;
     }
-    if(any(lessThan(point,ivec2(0))) || any(greaterThanEqual(point,dimensions)))return false;
+    if(any(lessThan(point,ivec2(0))) || any(greaterThanEqual(point,dimensions)))return 0;
     bool color256=(a0&8192)!=0;
     ivec2 cell=point/8,within=point&ivec2(7);
     if((dispcnt&64)!=0)tile+=(cell.y*(dimensions.x/8)+cell.x)*(color256?2:1);
     else tile+=cell.y*32+cell.x*(color256?2:1);
     int offset=65536+tile*32+within.y*(color256?8:4)+(color256?within.x:within.x/2);
+    if(offset>=98304)return 0;
     uint index_value=vram(offset);
     if(!color256)index_value=(index_value>>uint((within.x&1)*4))&15u;
-    if(index_value==0u)return false;
+    if(index_value==0u)return 1;
     if(!color256)index_value|=uint((a2>>12)&15)<<4u;
-    color=palette(256+int(index_value));return true;
+    color=palette(256+int(index_value));return 2;
 }
 bool in_window(int coordinate,int value,int limit) {
     int first=(value>>8)&255,last=value&255;
@@ -270,7 +272,7 @@ void main() {
         bool stencil=false;
         if((dispcnt&32768)!=0 && native_y>=0 && native_y<160)for(int index=0;index<128;++index) {
             uint color;int mode,key;
-            if(object_pixel(index,physical_x,native_y,dispcnt,true,color,mode,key) && mode==2){stencil=true;break;}
+            if(object_pixel(index,physical_x,native_y,dispcnt,true,color,mode,key)==2 && mode==2){stencil=true;break;}
         }
         int control=63;
         if((dispcnt&57344)!=0) {
@@ -317,13 +319,20 @@ void main() {
         Pixel old=top;top=Pixel(blend(uint(authored.x),old.color,authored.y,16-authored.y),65536,2,
             (control&32)!=0 && (bldcnt&4)!=0,(bldcnt&1024)!=0,true,false);second=old;
     }
+    // One OBJ-layer pixel in OAM order (blend::cover_object in gba_blend.h).
+    Pixel object=empty_pixel();
     if((dispcnt&4096)!=0)for(int index=0;index<128;++index) {
         ivec4 placement=meta(index);bool bypass=(row_flags&1)==0 && (row_flags&4)!=0 && margin && (placement.w&4)!=0;
         if((control&16)==0 && !bypass)continue;
         uint color;int mode,key;
-        if(object_pixel(index,hx-shift,native_y,dispcnt,false,color,mode,key) && mode!=2)
-            insert_pixel(top,second,Pixel(color,key,4,(control&32)!=0 && (bldcnt&16)!=0,(bldcnt&4096)!=0,true,mode==1));
+        int hit=object_pixel(index,hx-shift,native_y,dispcnt,false,color,mode,key);
+        if(hit==0 || (object.valid && key/256>=object.key/256))continue;
+        // An opaque OBJ-window dot only sets the native stencil.
+        if(mode==2 && (hit==2 || margin))continue;
+        if(hit==2)object=Pixel(color,key,4,(control&32)!=0 && (bldcnt&16)!=0,(bldcnt&4096)!=0,true,mode==1);
+        else if(object.valid)object.key=(key/256)*256+(object.key&255);
     }
+    insert_pixel(top,second,object);
     ivec4 authored_primitive=policy(5,physical_x);
     if((authored_primitive.z&1)!=0 && ((authored_primitive.z&8)!=0 || (control&16)!=0))
         insert_pixel(top,second,Pixel(uint(authored_primitive.x),authored_primitive.y,4,
