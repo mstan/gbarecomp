@@ -124,6 +124,10 @@ void FunctionFinder::add_thumb_relative_table(uint32_t addr, uint32_t stride,
 void FunctionFinder::add_data_range(uint32_t start, uint32_t end,
                                      const std::string& note) {
     data_ranges_.push_back(DataRange{start, end, note});
+    if (rom_data_.empty()) rom_data_.resize(rom_size_);
+    const uint64_t rom_end = uint64_t(rom_base_) + rom_size_;
+    for (uint64_t at = std::max(start, rom_base_); at < end && at < rom_end; ++at)
+        rom_data_[at - rom_base_] = true;
 }
 
 void FunctionFinder::add_code_copy(uint32_t runtime_start,
@@ -171,6 +175,7 @@ bool FunctionFinder::can_read_at(uint32_t addr, uint32_t len) const {
 }
 
 bool FunctionFinder::addr_in_data_range(uint32_t addr) const {
+    if (addr_in_rom(addr)) return !rom_data_.empty() && rom_data_[addr - rom_base_];
     for (const auto& dr : data_ranges_) {
         if (addr >= dr.start && addr < dr.end) return true;
     }
@@ -1572,8 +1577,7 @@ void FunctionFinder::discover_one(uint32_t entry_addr, CpuMode entry_mode,
         }
 
         uint32_t count = layout_count ? layout_count : static_cast<uint32_t>(targets.size());
-        data_ranges_.push_back(
-            DataRange{base, base + count * stride, "auto jump_table"});
+        add_data_range(base, base + count * stride, "auto jump_table");
         for (uint32_t i = 0; i < targets.size(); ++i) {
             char buf[64];
             std::snprintf(buf, sizeof(buf), "autojt_%08X_%02u", base, target_slots[i]);
