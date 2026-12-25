@@ -16,12 +16,18 @@ namespace {
 // SoftReset shares this translation unit with the tested math/copy services,
 // but is not exercised by these fixtures. Resolve its runner-only references
 // here rather than extracting the full runtime and its own CPU globals.
+bool g_stub_in_session = false;
+namespace gbarecomp {
+bool runtime_in_session_execution() { return g_stub_in_session; }
+}
+
 extern "C" {
 uint32_t g_bios_cart_started = 1;
 uint32_t g_runtime_resume_pc = 0;
 void runtime_msr_cpsr(uint32_t, uint32_t) {
     unexpected_runner_callback("runtime_msr_cpsr");
 }
+uint32_t runtime_mem_cycles(uint32_t, uint32_t, uint32_t) { return 1; }
 // No firmware provider is bound: native interrupt waits are not exercised.
 int (*g_bios_hle_dispatch_hook)(uint32_t, int) = nullptr;
 }

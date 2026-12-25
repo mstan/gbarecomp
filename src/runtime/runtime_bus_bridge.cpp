@@ -1496,6 +1496,7 @@ void runtime_restore_timing_context(const RuntimeTimingContext& in) {
     ++g_idle_disturb_epoch;
     ++g_runtime_state_epoch;
 }
+bool runtime_in_session_execution() { return g_session_execution; }
 void runtime_session_execution(bool enabled) {
     g_runtime_native_region_context=enabled?0u:1u;
     g_session_execution = enabled;

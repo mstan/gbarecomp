@@ -1436,6 +1436,11 @@ add_executable(bios_math_tests
 target_include_directories(bios_math_tests PRIVATE src/runtime src/armv4t src/gba)
 target_sources(bios_math_tests PRIVATE tests/runtime/bios_hle_test_stubs.cpp)
 add_test(NAME bios_math_tests COMMAND bios_math_tests)
+add_executable(bios_service_slices_tests
+    tests/runtime/bios_service_slices_test.cpp src/runtime/bios_hle.cpp)
+target_include_directories(bios_service_slices_tests PRIVATE src/runtime src/armv4t src/gba)
+target_sources(bios_service_slices_tests PRIVATE tests/runtime/bios_hle_test_stubs.cpp)
+add_test(NAME bios_service_slices_tests COMMAND bios_service_slices_tests)
 add_executable(bios_native_math_tests
     tests/runtime/bios_native_math_test.cpp src/runtime/bios_hle.cpp)
 target_include_directories(bios_native_math_tests PRIVATE src/runtime src/armv4t src/gba)
