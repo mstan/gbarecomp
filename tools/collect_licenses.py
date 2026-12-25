@@ -53,7 +53,7 @@ def source_url(root):
     raise RuntimeError(f"Source remote is missing: {root}")
 
 
-def dependency_sources(engine, ui, *, netplay=False):
+def dependency_sources(engine, ui, *, netplay=False, pixel_filters=False):
     sources = {"gbarecomp": engine / "LICENSE",
                "arm-recomp-core": engine / "external/arm-recomp-core/LICENSE",
                "recomp-ui": ui / "LICENSE",
@@ -67,6 +67,9 @@ def dependency_sources(engine, ui, *, netplay=False):
     if netplay:
         for name in ("recomp-net", "rbengine"):
             sources[name] = engine / "external" / name / "LICENSE"
+    if pixel_filters:
+        sources["xBR"] = engine / "third_party/xbr/LICENSE"
+        sources["ScaleFX"] = engine / "third_party/scalefx/LICENSE"
     return sources
 
 
@@ -349,7 +352,9 @@ def collect(args):
                 key, value = line.split("=", 1)
                 cache[key.split(":", 1)[0]] = value
     netplay = cache.get("GBARECOMP_NETPLAY", "OFF") in ("ON", "TRUE", "1")
-    sources = dependency_sources(engine, ui, netplay=netplay)
+    pixel_filters = any(cache.get(name, "OFF").upper() in ("ON", "TRUE", "YES", "1")
+                        for name in ("GBARECOMP_ENABLE_PIXEL_FILTERS", "GBARECOMP_ENABLE_HQ2X"))
+    sources = dependency_sources(engine, ui, netplay=netplay, pixel_filters=pixel_filters)
     if args.dependencies is not None:
         unknown = set(args.dependencies) - sources.keys()
         if unknown:

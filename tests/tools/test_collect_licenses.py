@@ -48,6 +48,24 @@ class NoticeCatalog(unittest.TestCase):
         self.assertTrue((self.args.output / "recomp-net.txt").is_file())
         self.assertTrue((self.args.output / "rbengine.txt").is_file())
 
+    def test_pixel_filters_add_their_notices(self):
+        for name in ("xbr", "scalefx"):
+            notice = self.engine / "third_party" / name / "LICENSE"
+            notice.parent.mkdir(parents=True)
+            notice.write_text(f"{name} notice")
+        self.args.build_dir = self.root / "build"
+        self.args.build_dir.mkdir()
+        cache = self.args.build_dir / "CMakeCache.txt"
+        cache.write_text("GBARECOMP_ENABLE_PIXEL_FILTERS:BOOL=OFF\n")
+        self.collect()
+        self.assertFalse((self.args.output / "xBR.txt").exists())
+        for option in ("GBARECOMP_ENABLE_PIXEL_FILTERS", "GBARECOMP_ENABLE_HQ2X"):
+            shutil.rmtree(self.args.output)
+            cache.write_text(f"{option}:BOOL=ON\n")
+            self.collect()
+            self.assertEqual((self.args.output / "xBR.txt").read_text(), "xbr notice")
+            self.assertEqual((self.args.output / "ScaleFX.txt").read_text(), "scalefx notice")
+
     def test_missing_service_notice_fails_before_staging(self):
         self.sources["recomp-persistence-core"].unlink()
         with self.assertRaisesRegex(FileNotFoundError, "recomp-persistence-core"):

@@ -53,3 +53,12 @@ https://github.com/grom358/hqx, licensed LGPL-2.1-or-later. The optional
 Its complete source, license, authors and rebuilding instructions accompany
 packages that include it. See [third_party/hqx/README.md](third_party/hqx/README.md)
 and [COPYING](third_party/hqx/COPYING).
+
+## xBR and ScaleFX (optional)
+
+`third_party/xbr` is a C++ port of Hyllian's xBR-lv2 shader (Copyright (C)
+2011-2016 Hyllian) and `third_party/scalefx` a C++ port of Sp00kyFox's ScaleFX
+shader (Copyright (c) 2016 Sp00kyFox), both from
+https://github.com/libretro/glsl-shaders and both MIT-licensed. The optional
+`GBARECOMP_ENABLE_PIXEL_FILTERS` build compiles them into the runtime. Each
+directory holds its LICENSE, the unchanged upstream files and their hashes.

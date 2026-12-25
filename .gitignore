@@ -86,3 +86,5 @@ recomp_cache/
 signing.local.properties
 *.jks
 *.keystore
+# Pictures made by the pinned upstream filter shaders.
+!/tests/pixel_filter/reference/*.ppm

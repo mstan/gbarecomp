@@ -6,8 +6,8 @@
 #include "gba_native_draw_frame.h"
 #endif
 #include "host_capture.h"
-#if defined(GBARECOMP_ENABLE_HQ2X)
-#include "hq2x_filter.h"
+#if defined(GBARECOMP_ENABLE_PIXEL_FILTERS)
+#include "pixel_filter_adapter.h"
 #endif
 #if defined(GBARECOMP_GBA_PAD_BINDS)
 #include "consoles/gba/gba_pad_binds.h"
@@ -364,8 +364,8 @@ HostWindow* g_haptic_window = nullptr;
 std::atomic<bool> g_settings_menu_requested{false};
 
 struct Backend {
-#if defined(GBARECOMP_ENABLE_HQ2X)
-    Hq2xFilter hq2x;
+#if defined(GBARECOMP_ENABLE_PIXEL_FILTERS)
+    PixelFilter pixel_filter;
 #endif
     SDL_Window*   window   = nullptr;
     SDL_Renderer* renderer = nullptr;
@@ -2734,8 +2734,8 @@ bool HostWindow::drawable_size(int* width, int* height) const {
 }
 
 bool HostWindow::hd_jobs_available() {
-#if defined(GBARECOMP_ENABLE_HQ2X) && !defined(GBARECOMP_NATIVE_DRAW_JOBS)
-    if (hqx_scale()) return false; // The optional filter needs the CPU picture.
+#if defined(GBARECOMP_ENABLE_PIXEL_FILTERS) && !defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    if (pixel_filter() != PixelFilterKind::Off) return false; // The optional filter needs the CPU picture.
 #endif
 #if defined(GBARECOMP_GPU_HD_EXPERIMENT)
     if (!open_ || !impl_) return false;
@@ -2801,11 +2801,11 @@ bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFr
         b->native_frame=previous ? nullptr : frame;
         b->native_scale=scale;
     }
-#if defined(GBARECOMP_ENABLE_HQ2X)
-    if(hqx_scale()) {
+#if defined(GBARECOMP_ENABLE_PIXEL_FILTERS)
+    if(pixel_filter() != PixelFilterKind::Off) {
         std::vector<uint8_t> pixels;
         if(!b->hd_gpu->readback_native(pixels))return false;
-        // HQx is a host post-filter over GPU-rendered hardware primitives.
+        // Pixel smoothing is a host post-filter over GPU-rendered hardware primitives.
         // The normal presentation service retains color grading/filter order.
         present(pixels.data(),frame->width()*scale,frame->height()*scale);
         return true;
@@ -2832,11 +2832,12 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
     if (!rgb888 && !frame_texture) return;
     if (!sampled_w) sampled_w = unsigned(b->base_w);
     if (!sampled_h) sampled_h = unsigned(b->base_h);
-#if defined(GBARECOMP_ENABLE_HQ2X)
-    const unsigned hqx_factor = hqx_scale();
-    if (rgb888 && hqx_factor) {
-        if (const auto* filtered=b->hq2x.apply(rgb888,sampled_w,sampled_h,hqx_factor)) {
-            rgb888=filtered; sampled_w*=hqx_factor; sampled_h*=hqx_factor;
+#if defined(GBARECOMP_ENABLE_PIXEL_FILTERS)
+    const PixelFilterKind filter = pixel_filter();
+    if (rgb888 && filter != PixelFilterKind::Off) {
+        if (const auto* filtered=b->pixel_filter.apply(rgb888,sampled_w,sampled_h,filter)) {
+            rgb888=filtered;
+            sampled_w*=pixel_filter_scale(filter); sampled_h*=pixel_filter_scale(filter);
         }
     }
 #endif
