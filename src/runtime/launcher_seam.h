@@ -762,6 +762,9 @@ inline const char* native_save_path(void* opaque, const char* rom_path) {
 // extended by the launcher-committed settings when the launcher ran.
 inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
                                       const gbarecomp::RunOptions& opts) {
+#if defined(RECOMP_LAUNCHER_HAS_CONTROLLER_DB)
+    recomp_launcher_use_controller_db();   // skipped launches too
+#endif
     using namespace gbarecomp_seam;
     title_requires_bios = gbarecomp::requires_bios_image(&opts);
 
