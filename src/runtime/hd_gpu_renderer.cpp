@@ -12,6 +12,7 @@
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
 #include "gba_native_draw_frame.h"
 #include "native_gpu_shader.h"
+#include <cstddef>
 #endif
 
 #if defined(GBARECOMP_HAVE_SDL2) && !defined(GBARECOMP_WEB_HOST)
@@ -307,8 +308,6 @@ struct HdGpuRenderer::Impl {
     SDL_Texture* last_output{};
     bool native_output=false;
     bool native_planes=false,native_failed=false;
-    bool plain_policy=false;
-    unsigned policy_w{},policy_h{},policy_bg=4,policy_rows{};
     uint64_t native_frames=0,native_uploaded_bytes=0,native_draw_calls=0,native_plane_bytes=0;
     std::vector<uint8_t> native_raster;
     std::vector<GLint> native_policy,native_meta;
@@ -613,7 +612,7 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
                                          unsigned presentation_width, unsigned hud_background, unsigned hud_rows,
                                          unsigned camera_mask, const gba::GbaNativeDrawFrame* previous,
                                          const MarginScene* scene, unsigned previous_weight) {
-    constexpr unsigned stride=0x60+2048, meta_width=137;
+    constexpr unsigned stride=0x60+2048, meta_width=139, policy_slots=7;
     const unsigned scale=scale_override?scale_override:frame.scale();
     // An embedded display can widen an unmodified native raster when it
     // consumes the snapshot. This keeps resize events off the guest thread
@@ -629,13 +628,12 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
     if(!impl_ || impl_->failed || impl_->native_failed || !scale ||
        frame.lines().size()!=view_height || frame.lines().empty() || !frame.lines().front().memory.reset ||
        requested_width>impl_->max_texture || requested_height>impl_->max_texture ||
-       uint64_t(view_width)*7>impl_->max_texture || view_height>impl_->max_texture || stride>impl_->max_texture)return nullptr;
+       uint64_t(view_width)*policy_slots>impl_->max_texture || view_height>impl_->max_texture || stride>impl_->max_texture)return nullptr;
     auto& s=*impl_;
-    const unsigned width=unsigned(requested_width),height=unsigned(requested_height),policy_width=view_width*7;
+    const unsigned width=unsigned(requested_width),height=unsigned(requested_height),policy_width=view_width*policy_slots;
     s.native_raster.assign(size_t(stride)*view_height,0);
-    // With native geometry and no authored overrides, this texture is
-    // just the same coordinate grid every frame. Raster data, register
-    // metadata and memory updates still follow the actual scanlines.
+    // Native geometry without authored overrides: every sample sits on the
+    // plain coordinate grid.
     const bool plain=frame.geometry().top==0 &&
         std::all_of(frame.lines().begin(),frame.lines().end(),[](const auto& line) {
             const auto& p=line.policy;
@@ -647,10 +645,18 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
     if (expand && (!plain || frame.width()!=240 || view_height!=160)) return nullptr;
     if (!expand) { hud_background=4; hud_rows=0; }
     if (hud_background>4 || hud_rows>160) return nullptr;
-    const bool reuse_policy=plain && s.native_planes && s.plain_policy &&
-        s.policy_bg==hud_background && s.policy_rows==hud_rows &&
-        s.policy_w==policy_width && s.policy_h==view_height;
-    if (!reuse_policy) s.native_policy.assign(size_t(policy_width)*view_height*4,0);
+    // Authored values go to the GPU as lines of view_width texels. Rows with
+    // equal values share a line; a slot without values has none. At most
+    // policy_slots lines per row, so the texture never outgrows the view.
+    s.native_policy.clear();
+    unsigned policy_lines=0;
+    const auto add_line=[&] {
+        s.native_policy.resize(size_t(++policy_lines)*view_width*4);
+        return s.native_policy.data()+size_t(policy_lines-1)*view_width*4;
+    };
+    std::array<const gba::GbaNativeDrawFrame::BackgroundSample*,4> last_samples{};
+    std::array<unsigned,4> last_line{};
+    std::array<unsigned,2> strip_line{};
     s.native_meta.assign(size_t(meta_width)*view_height*4,0);
     // One camera for every scanline. A 512-wide text map is two
     // hardware pages, not two rooms. Only empty columns separating
@@ -674,7 +680,6 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
         auto* raster=s.native_raster.data()+size_t(stride)*y;
         std::memcpy(raster,line.io.data(),line.io.size());raster[0]=uint8_t(line.dispcnt);raster[1]=uint8_t(line.dispcnt>>8);
         std::memcpy(raster+0x60,line.oam.data(),1024);std::memcpy(raster+0x60+1024,line.palette.data(),1024);
-        auto policy=[&](unsigned slot,unsigned x){return s.native_policy.data()+(size_t(y)*policy_width+slot*view_width+x)*4;};
         auto meta=[&](unsigned slot){return s.native_meta.data()+(size_t(y)*meta_width+slot)*4;};
         // Only interpolate motion. Tile graphics, palette changes, effects
         // and visibility always come from the current immutable snapshot.
@@ -757,33 +762,61 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
         // Slots 129 through 133 hold the two affine transforms.
         auto* camera=meta(134);
         camera[0]=camera_shift;camera[1]=world_left;camera[2]=world_right;
-        if (!reuse_policy) for(unsigned x=0;x<view_width;++x) {
-            const int hx=int(x)-config[1];
-            for(unsigned bg=0;bg<4;++bg) {
-                const auto b=p.backgrounds[bg].empty()?gba::GbaNativeDrawFrame::BackgroundSample{hx,line.native_y,0,0}:p.backgrounds[bg][x];
-                auto* v=policy(bg,x);v[0]=b.x;v[1]=b.y;v[2]=GLint(b.flags);v[3]=b.tile_entry;
+        const auto name_line=[&](unsigned slot,unsigned line){meta(137+slot/4)[slot%4]=GLint(line);};
+        for(unsigned bg=0;bg<4;++bg) {
+            using Sample=gba::GbaNativeDrawFrame::BackgroundSample;
+            static_assert(sizeof(Sample)==4*sizeof(GLint) && offsetof(Sample,y)==4 &&
+                offsetof(Sample,flags)==8 && offsetof(Sample,tile_entry)==12);
+            if(const auto* samples=p.backgrounds[bg].data()) {
+                if(samples!=last_samples[bg]) {
+                    std::memcpy(add_line(),samples,view_width*sizeof(Sample));
+                    last_samples[bg]=samples;last_line[bg]=policy_lines;
+                }
+                name_line(bg,last_line[bg]);
+            } else if(bg==hud_background) {
                 // A fixed overlay is a single 240-pixel canvas. Pin each
                 // half of its status strip to the matching window edge.
                 // Keep prompts centered and never wrap to another copy.
-                if (bg==hud_background) {
-                    if (y<hud_rows) {
-                        if (x<120) v[0]=int(x);
-                        else if (x>=view_width-120) v[0]=int(x)-(int(view_width)-240);
-                        else v[2]=1;
-                    } else if (hx<0 || hx>=240) v[2]=1;
+                auto& line=strip_line[y<hud_rows];
+                if(!line) {
+                    auto* v=add_line();line=policy_lines;
+                    for(unsigned x=0;x<view_width;++x,v+=4) {
+                        const int hx=int(x)-config[1];
+                        v[0]=hx;v[2]=gba::GbaNativeDrawFrame::BgRowY;
+                        if(y<hud_rows) {
+                            if(x<120)v[0]=int(x);
+                            else if(x>=view_width-120)v[0]=int(x)-(int(view_width)-240);
+                            else v[2]|=gba::GbaNativeDrawFrame::BgSuppress;
+                        } else if(hx<0 || hx>=240)v[2]|=gba::GbaNativeDrawFrame::BgSuppress;
+                    }
                 }
+                name_line(bg,line);
             }
-            auto* w=policy(4,x);w[0]=hx;w[1]=hx;
-            if(!p.windows.empty()){w[0]=p.windows[x].rectangle_x;w[1]=p.windows[x].object_x;}
-            auto* primitive=policy(5,x);
-            if(!p.margin_objects.empty()) {
-                const auto& o=p.margin_objects[x];primitive[0]=o.color;primitive[1]=o.key;
-                primitive[2]=int(o.valid)|(int(o.target1)<<1)|(int(o.target2)<<2)|(int(o.bypass_window)<<3)|(int(o.semi)<<4);
+        }
+        if(!p.windows.empty() || !p.ui.empty()) {
+            auto* w=add_line();name_line(4,policy_lines);
+            for(unsigned x=0;x<view_width;++x,w+=4) {
+                w[0]=w[1]=int(x)-config[1];
+                if(!p.windows.empty()){w[0]=p.windows[x].rectangle_x;w[1]=p.windows[x].object_x;}
+                if(!p.ui.empty())w[3]=p.ui[x].valid;
             }
-            if(!p.ui.empty()){w[3]=p.ui[x].valid;primitive[3]=p.ui[x].color;}
-            auto* authored=policy(6,x);
-            if(!p.overlay.empty()){authored[0]=p.overlay[x].color;authored[1]=p.overlay[x].alpha_q4;if(authored[1]>16)return nullptr;}
-            if(!p.foreign_pixels.empty())authored[2]=p.foreign_pixels[x];
+        }
+        if(!p.margin_objects.empty() || !p.ui.empty()) {
+            auto* primitive=add_line();name_line(5,policy_lines);
+            for(unsigned x=0;x<view_width;++x,primitive+=4) {
+                if(!p.margin_objects.empty()) {
+                    const auto& o=p.margin_objects[x];primitive[0]=o.color;primitive[1]=o.key;
+                    primitive[2]=int(o.valid)|(int(o.target1)<<1)|(int(o.target2)<<2)|(int(o.bypass_window)<<3)|(int(o.semi)<<4);
+                }
+                if(!p.ui.empty())primitive[3]=p.ui[x].color;
+            }
+        }
+        if(!p.overlay.empty() || !p.foreign_pixels.empty()) {
+            auto* authored=add_line();name_line(6,policy_lines);
+            for(unsigned x=0;x<view_width;++x,authored+=4) {
+                if(!p.overlay.empty()){authored[0]=p.overlay[x].color;authored[1]=p.overlay[x].alpha_q4;if(authored[1]>16)return nullptr;}
+                if(!p.foreign_pixels.empty())authored[2]=p.foreign_pixels[x];
+            }
         }
         for(unsigned index=0;index<128;++index) {
             const auto& o=p.objects[index];auto* v=meta(index);v[0]=o.x;v[1]=o.y;v[2]=o.scale_q8;
@@ -866,6 +899,8 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
             meta(133)[i]=int(a.high_resolution)|(int(a.filter)<<1)|(int(a.high_resolution_filter)<<2);
         }
     }
+    const unsigned policy_height=std::max(1u,(policy_lines+policy_slots-1)/policy_slots);
+    s.native_policy.resize(size_t(policy_height)*policy_width*4);
     if(!s.output || s.requested_w!=width || s.requested_h!=height) {
         auto* replacement=SDL_CreateTexture(s.renderer,gpu_target_format,SDL_TEXTUREACCESS_TARGET,width,height);
         if(!replacement)return nullptr;
@@ -904,15 +939,10 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
                 if(pass==0) {
                     s.image(0,GL_R8UI,256,384,GL_RED_INTEGER,GL_UNSIGNED_BYTE,nullptr);
                     s.image(1,GL_R8UI,stride,view_height,GL_RED_INTEGER,GL_UNSIGNED_BYTE,s.native_raster.data());
-                    if (reuse_policy) s.bind(2,s.textures[2]);
-                    else {
-                        s.image(2,GL_RGBA32I,policy_width,view_height,GL_RGBA_INTEGER,GL_INT,s.native_policy.data());
-                        s.policy_w=policy_width;s.policy_h=view_height;s.plain_policy=plain;
-                        s.policy_bg=hud_background;s.policy_rows=hud_rows;
-                    }
+                    s.image(2,GL_RGBA32I,policy_width,policy_height,GL_RGBA_INTEGER,GL_INT,s.native_policy.data());
                     s.image(3,GL_RGBA32I,meta_width,view_height,GL_RGBA_INTEGER,GL_INT,s.native_meta.data());
                     s.native_plane_bytes+=uint64_t(stride)*view_height+
-                        ((reuse_policy ? 0 : uint64_t(s.native_policy.size()))+s.native_meta.size())*sizeof(GLint);
+                        (uint64_t(s.native_policy.size())+s.native_meta.size())*sizeof(GLint);
                     s.native_planes=true;
                     for(auto& entry:s.surfaces)s.gl.DeleteTextures(1,&entry.second.texture);
                     s.surfaces.clear();
@@ -930,8 +960,19 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
                 uniform("previous_weight",previous ? int(previous_weight) : 0);
                 uniform("view_width",view_width);uniform("window_pass",pass==0?1:0);
                 s.gl.Viewport(0,0,pass==0?240:width,pass==0?view_height:height);s.gl.Enable(GL_SCISSOR_TEST);
+                // Neighboring rows drawn from the same graphics memory go in one draw.
+                const unsigned row_scale=pass==0?1:scale;
+                unsigned first=0,end=0;
+                const auto draw_rows=[&] {
+                    if(end==first)return;
+                    s.gl.Scissor(0,first*row_scale,pass==0?240:width,(end-first)*row_scale);
+                    s.gl.DrawArrays(GL_TRIANGLES,0,3);++s.native_draw_calls;first=end;
+                };
+                s.bind(0,s.textures[0]);
                 for(const auto& line:frame.lines()) {
-                    s.bind(0,s.textures[0]);
+                    const unsigned y=unsigned(line.native_y+int(frame.geometry().top));
+                    if(y!=end || !line.memory.ranges.empty()){draw_rows();first=y;}
+                    end=y+1;
                     for(const auto& range:line.memory.ranges) {
                         unsigned offset=range.offset,left=range.size,payload=range.payload_offset;
                         while(left) {
@@ -941,9 +982,8 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
                             offset+=bytes;payload+=bytes;left-=bytes;s.native_uploaded_bytes+=bytes;
                         }
                     }
-                    const unsigned y=unsigned(line.native_y+int(frame.geometry().top)),row_scale=pass==0?1:scale;
-                    s.gl.Scissor(0,y*row_scale,pass==0?240:width,row_scale);s.gl.DrawArrays(GL_TRIANGLES,0,3);++s.native_draw_calls;
                 }
+                draw_rows();
                 if(pass==1){s.gl.ActiveTexture(GL_TEXTURE0+4);SDL_GL_UnbindTexture(s.native_windows);}
                 const auto error=s.gl.GetError();
                 if(error!=GL_NO_ERROR){std::fprintf(stderr,"native_gpu: render GL error=0x%x; required GPU frame failed\n",unsigned(error));good=false;}

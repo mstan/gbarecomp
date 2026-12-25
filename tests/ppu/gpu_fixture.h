@@ -65,6 +65,7 @@ public:
 #endif
     }
     ~Context() { close(); }
+    auto stats() const { return gpu_.native_stats(); }
     bool read(const std::shared_ptr<const gba::GbaNativeDrawFrame>& frame,
               std::vector<uint8_t>& rgb,unsigned scale) {
         return frame && gpu_.render_native(*frame,nullptr,scale) && gpu_.readback_native(rgb);

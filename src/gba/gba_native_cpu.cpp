@@ -13,7 +13,7 @@ using Frame = GbaNativeDrawFrame;
 unsigned half(std::span<const std::uint8_t> data, unsigned offset) {
     return data[offset] | (unsigned(data[offset + 1]) << 8);
 }
-template<class T> void validate_width(const std::vector<T>& values, unsigned width) {
+template<class Row> void validate_width(const Row& values, unsigned width) {
     if (!values.empty() && values.size() != width)
         throw std::invalid_argument("native row policy width mismatch");
 }
@@ -120,7 +120,7 @@ std::vector<std::uint8_t> render_ui_snapshot(const Frame& frame, unsigned scale 
                     const bool text_layer = mode == 0 || (mode == 1 && layer < 2);
                     if (!native_row && !text_layer) continue;
                     const auto sample = policy.backgrounds[layer].empty()
-                        ? Frame::BackgroundSample{hx, line.native_y, 0, 0} : policy.backgrounds[layer][x];
+                        ? Frame::BackgroundSample{hx, line.native_y, 0, 0} : policy.backgrounds[layer].at(x, line.native_y);
                     if (sample.flags & Frame::BgSuppress) continue;
                     if (policy.foreign_background && !(sample.flags & Frame::BgForeignHud)) continue;
                     const bool authored = sample.flags & Frame::BgAuthoredMargin;
@@ -145,7 +145,7 @@ std::vector<std::uint8_t> render_ui_snapshot(const Frame& frame, unsigned scale 
                         }
                     }
                     auto candidate = native_background_pixel(memory, layer, std::int64_t(sample.x) * 256,
-                        std::int64_t(sample.y) * 256, sample.flags & Frame::BgTileOverride ? sample.tile_entry : -1, filter, affine);
+                        std::int64_t(sample.y) * 256, sample.flags & Frame::BgTileOverride ? int(sample.tile_entry) : -1, filter, affine);
                     const unsigned blend_control = !policy.authoritative_windows && (sample.flags & Frame::BgXYRemapped)
                         ? raw_window(sample.x, sample.y, sample.x) : control;
                     candidate.target1 = candidate.target1 && (blend_control & 32);
