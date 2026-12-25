@@ -78,6 +78,34 @@ int main(int argc, char** argv) {
               "integer fit handles nonnative logical geometry");
         window.set_integer_scale(false); window.present(rgb.data());
         check(red(100, 360) == 240, "adaptive fit fills drawable after integer toggle off");
+        {
+            // A zoomed camera view, 240x160 shown 1.5 times as large: a sprite
+            // row that walks over still ground keeps its height at every step.
+            SDL_SetWindowSize(native, 360, 240); window.pump();
+            window.set_camera_view(90, 40, 240, 160);
+            double low = 1e9, high = 0;
+            for (int row = 60; row < 76; ++row) {
+                std::vector<unsigned char> dark(427 * 240 * 3, 0);
+                for (int x = 0; x < 427; ++x) dark[(row * 427 + x) * 3] = 200;
+                window.present(dark.data());
+                double height_seen = 0;
+                for (int y = 0; y < height; ++y) height_seen += red(180, y) / 200.0;
+                if (height_seen < low) low = height_seen;
+                if (height_seen > high) high = height_seen;
+            }
+            check(low > 1.45 && high < 1.55, "zoomed sprite rows keep one height while they move");
+            // A view that fits a whole number of times stays an exact copy.
+            SDL_SetWindowSize(native, 480, 320); window.pump();
+            for (int y = 0; y < 240; ++y) for (int x = 0; x < 427; ++x)
+                rgb[(y * 427 + x) * 3] = (unsigned char)(x * 7 + y * 13);
+            window.present(rgb.data());
+            bool exact = true;
+            for (int y = 0; y < 320; ++y) for (int x = 0; x < 480; ++x)
+                exact = exact && red(x, y) == rgb[((40 + y / 2) * 427 + 90 + x / 2) * 3];
+            check(exact, "whole-number zoom copies pixels exactly");
+            window.set_camera_view(0, 0, 0, 0);
+            SDL_SetWindowSize(native, 1280, 720); window.pump();
+        }
         window.set_linear_filter(true);
         window.set_integer_scale(true);
         for (int y = 0; y < 240; ++y) for (int x = 0; x < 427; ++x)
