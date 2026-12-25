@@ -1250,6 +1250,9 @@ add_test(NAME recompile_config_tests COMMAND recompile_config_tests)
 add_executable(audio_drc_tests tests/runtime/audio_drc_test.cpp)
 target_include_directories(audio_drc_tests PRIVATE src/runtime)
 add_test(NAME audio_drc_tests COMMAND audio_drc_tests)
+add_executable(audio_dc_blocker_tests tests/runtime/audio_dc_blocker_test.cpp)
+target_include_directories(audio_dc_blocker_tests PRIVATE src/runtime)
+add_test(NAME audio_dc_blocker_tests COMMAND audio_dc_blocker_tests)
 
 # Independent whole-bridge oracle producer. Build explicitly and use --emit
 # against a separately built reference to compare PCM and pointer-free state.
@@ -1399,6 +1402,7 @@ target_link_libraries(thumb_tests PRIVATE gbarecomp_armv4t)
 add_test(NAME thumb_tests COMMAND thumb_tests)
 
 add_gbarecomp_runtime_stack_test(bus_tests tests/bus/test_main.cpp)
+add_gbarecomp_runtime_stack_test(tcp_step_inst_tests tests/debug/tcp_step_inst_test.cpp)
 
 add_executable(draw_memory_tests tests/ppu/draw_memory_test.cpp)
 target_include_directories(draw_memory_tests PRIVATE src/gba)
@@ -1470,6 +1474,7 @@ target_link_libraries(native_region_tests PRIVATE gbarecomp_armv4t)
 add_test(NAME native_region_contract COMMAND native_region_tests)
 
 add_gbarecomp_runtime_stack_test(bridge_iret_tests tests/runtime/bridge_iret_test.cpp)
+add_gbarecomp_runtime_stack_test(irq_return_pending_tests tests/runtime/irq_return_pending_test.cpp)
 if(GBARECOMP_NATIVE_REGIONS)
     add_gbarecomp_runtime_stack_test(native_region_admission_tests tests/runtime/native_region_admission_test.cpp)
     set_tests_properties(native_region_admission_tests PROPERTIES SKIP_RETURN_CODE 77)

@@ -883,6 +883,24 @@ void test_waitstates() {
              0x08000104u);
 }
 
+// SOUNDCNT_X bits 0-3 are read-only "sound N ON" status (GBATEK). A CPU
+// write to them has no effect; reads report which channels are playing.
+void test_soundcnt_x_read_status() {
+    constexpr const char* t = "soundcnt_x";
+    gba::GbaBus bus;
+    bus.write16(0x04000084u, 0x0080u);                  // master enable
+    check_eq(t, "master_only", bus.read16(0x04000084u), 0x0080u);
+    bus.write16(0x04000084u, 0x008Fu);                  // try to set status bits
+    check_eq(t, "status_bits_not_writable", bus.read16(0x04000084u), 0x0080u);
+    bus.write16(0x04000062u, 0xF000u);                  // ch1 envelope initial volume 15
+    bus.write16(0x04000064u, 0x8000u);                  // ch1 trigger
+    check_eq(t, "ch1_on_read8", bus.read8(0x04000084u), 0x81u);
+    check_eq(t, "ch1_on_read16", bus.read16(0x04000084u), 0x0081u);
+    check_eq(t, "ch1_on_read32", bus.read32(0x04000084u) & 0xFFFFu, 0x0081u);
+    bus.write16(0x04000084u, 0x0000u);                  // master off stops all channels
+    check_eq(t, "master_off", bus.read16(0x04000084u), 0x0000u);
+}
+
 int main() {
     test_native_ram_contract();
     test_minishcap_like();
@@ -905,6 +923,7 @@ int main() {
     test_eeprom_part_from_request_lengths();
     test_eeprom_persistence_bytes_and_dirty();
     test_waitstates();
+    test_soundcnt_x_read_status();
     if (failures) {
         std::printf("\n%d failure(s)\n", failures);
         return 1;

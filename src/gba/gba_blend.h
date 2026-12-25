@@ -18,6 +18,11 @@
 //  - The OBJ layer offers one pixel per dot: the frontmost OBJ. An OBJ behind
 //    it is hidden, so it can never be the 2nd target; the BG or backdrop
 //    beneath the OBJ layer is.
+//  - That one OBJ pixel is built in OAM order (cover_object below). An OBJ
+//    whose priority is numerically lower than the stored one lowers the stored
+//    priority for every dot of its area, including transparent texels, while
+//    the color stays with the last opaque OBJ. Games put a fully transparent
+//    OBJ over a character to lift it in front of a BG.
 namespace gba::blend {
 
 enum class Op : uint8_t { None, Alpha, Brighten, Darken };
@@ -54,6 +59,20 @@ constexpr void insert(P& top, P& second, const P& candidate) {
     } else if (candidate.key < second.key) {
         second = candidate;
     }
+}
+
+// Add one OBJ dot to the OBJ-layer pixel. Call in ascending OAM order for every
+// dot inside an OBJ's sampled area. candidate.key is priority * 256 + OAM index
+// and object.valid is false until the first opaque texel.
+constexpr bool object_can_change(bool valid, int stored_key, unsigned priority) {
+    return !valid || priority < static_cast<unsigned>(stored_key) / 256u;
+}
+
+template <class P>
+constexpr void cover_object(P& object, unsigned priority, bool opaque, const P& candidate) {
+    if (!object_can_change(object.valid, object.key, priority)) return;
+    if (opaque) object = candidate;
+    else if (object.valid) object.key = static_cast<int>(priority) * 256 + (object.key & 255);
 }
 
 }  // namespace gba::blend

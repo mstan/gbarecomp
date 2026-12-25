@@ -28,9 +28,11 @@ NativeRasterPixel native_background_pixel(const NativeRasterMemory&, unsigned la
 
 // Placement is supplied by the captured presentation policy. Hardware-only
 // jobs pass the signed OAM position and scale256. Mode2 is an OBJ stencil.
+// *covered reports a dot inside the OBJ area even when its texel is transparent
+// (gba_blend.h, cover_object); the result is valid only for an opaque texel.
 NativeRasterPixel native_object_pixel(const NativeRasterMemory&, unsigned object,
     int x, int y, int origin_x, int origin_y, unsigned scale256 = 256,
-    unsigned* object_mode = nullptr);
+    unsigned* object_mode = nullptr, bool* covered = nullptr);
 
 void native_insert_pixel(NativeRasterPixel& top, NativeRasterPixel& second,
                          NativeRasterPixel candidate);

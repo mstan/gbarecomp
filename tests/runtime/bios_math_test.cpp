@@ -16,6 +16,7 @@ bool boot_check = false;
 uint16_t boot_rcnt = 0;
 uint8_t boot_postflg = 0;
 unsigned boot_irq_clear = 0;
+uint16_t boot_affine[4] = {};  // BG2PA, BG2PD, BG3PA, BG3PD
 }
 extern "C" {
 ArmCpuState g_cpu{};
@@ -29,6 +30,10 @@ void bus_write_u8(uint32_t a,uint8_t v) {
 }
 void bus_write_u16(uint32_t a,uint16_t v) {
     if (boot_check && a == 0x04000134u) { boot_rcnt = v; return; }
+    if (boot_check && a == 0x04000020u) { boot_affine[0] = v; return; }
+    if (boot_check && a == 0x04000026u) { boot_affine[1] = v; return; }
+    if (boot_check && a == 0x04000030u) { boot_affine[2] = v; return; }
+    if (boot_check && a == 0x04000036u) { boot_affine[3] = v; return; }
     std::abort();
 }
 void bus_write_u32(uint32_t a,uint32_t v) {
@@ -47,6 +52,12 @@ int main() {
         g_cpu.R[13] != 0x03007f00u) {
         std::fprintf(stderr, "BIOS native cartridge handoff differs\n");
         return 4;
+    }
+    for (const uint16_t scale : boot_affine) {
+        if (scale != 0x0100u) {
+            std::fprintf(stderr, "BIOS native handoff leaves an affine scale at 0x%04x\n", scale);
+            return 5;
+        }
     }
     struct Case { int32_t numerator,denominator;uint32_t quotient,remainder,magnitude; };
     constexpr auto minimum = std::numeric_limits<int32_t>::min();

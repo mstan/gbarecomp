@@ -66,7 +66,11 @@ link the counted interpreter fallback; a dispatch miss continues through it.
 Startup and exit logs name the selected profiles; the exit path audit reports
 the paths and fallback work that actually ran.
 
-Desktop HLE builds require the native GPU consumer. Android defaults to its
+Desktop HLE builds use the native GPU consumer by default. Development builds
+can select the software scanline renderer with
+`-DGBARECOMP_PICTURE_BACKEND=software`, for example on macOS, where SDL's OpenGL
+renderer gets a 2.1 context and the GPU consumer needs 3.0. Desktop release
+packaging still requires the GPU consumer. Android defaults to its
 preserved software scanline/tile-span renderer; this is a graphics selection,
 while compiled CPU execution and the other HLE services remain selected.
 Its SDL presentation uses the existing GLES 2 path. The legacy renderer is
