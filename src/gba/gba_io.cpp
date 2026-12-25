@@ -829,6 +829,7 @@ void GbaIo::write8(uint32_t off, uint8_t v) {
     // see triggers / envelope reloads / length resets.
     if (audio_ && off >= 0x060 && off <= 0x0AF) {
         audio_->write_io8(off, v);
+        if (off == IoReg::SOUNDCNT_X && !(v & 0x80u)) clear_psg_registers();
     }
     switch (off) {
         case IoReg::HALTCNT:
@@ -868,6 +869,13 @@ void GbaIo::write8(uint32_t off, uint8_t v) {
     }
 }
 
+void GbaIo::clear_psg_registers() {
+    for (uint32_t off = 0x060; off <= 0x081; ++off) {
+        audio_->write_io8(off, 0);
+        io_[off] = 0;
+    }
+}
+
 void GbaIo::write16(uint32_t off, uint16_t v) { write16_commit(off, v, /*record=*/true); }
 
 void GbaIo::write16_commit(uint32_t off, uint16_t v, bool record) {
@@ -877,6 +885,7 @@ void GbaIo::write16_commit(uint32_t off, uint16_t v, bool record) {
     if (joybus_write(off, static_cast<uint8_t>(v))) return;
     if (audio_ && off >= 0x060 && off <= 0x0AF) {
         audio_->write_io16(off, v);
+        if (off == IoReg::SOUNDCNT_X && !(v & 0x80u)) clear_psg_registers();
     }
     switch (off) {
         case IoReg::VCOUNT:
@@ -993,6 +1002,7 @@ void GbaIo::write32(uint32_t off, uint32_t v) {
     mmio_cap_record(0x04000000u + off, v, 4);
     if (audio_ && off >= 0x060 && off <= 0x0AF) {
         audio_->write_io32(off, v);
+        if (off == IoReg::SOUNDCNT_X && !(v & 0x80u)) clear_psg_registers();
         if (off == 0x080) {
             store_u16(&io_[0x080], static_cast<uint16_t>(v & 0xFFFFu));
             store_u16(&io_[0x082], static_cast<uint16_t>((v >> 16) & ~0x8800u));

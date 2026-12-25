@@ -290,6 +290,9 @@ private:
     // the composed register value in io_ is what savestates capture).
     uint16_t host_keyinput_ = 0x03FFu;
     uint16_t synth_keyinput_ = 0x03FFu;
+    // Turning the sound off resets SOUND1CNT_L to SOUNDCNT_L (GBATEK). A driver
+    // may read them back to know if a channel is free.
+    void clear_psg_registers();
     std::size_t unmapped_count_ = 0;
     std::size_t dma_runs_[4]  = {0, 0, 0, 0};
     std::size_t dma_words_[4] = {0, 0, 0, 0};
