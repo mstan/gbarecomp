@@ -757,6 +757,26 @@ inline const char* native_save_path(void* opaque, const char* rom_path) {
 
 }  // namespace gbarecomp_seam
 
+// A start without the launcher window still gets the camera zoom controls the
+// window sets up: saved bindings, the remembered zoom.
+inline void gbarecomp_launcher_skipped(const gbarecomp::RunOptions& opts,
+                                       const std::string& config_path,
+                                       const gbarecomp_seam::SeamConfig& cfg) {
+#if defined(RECOMP_LAUNCHER_HAS_SKIP_WINDOW)
+    if (!opts.camera_zoom_feature) return;
+    RecompLauncherCSettings ls;
+    std::memset(&ls, 0, sizeof(ls));
+    gbarecomp_seam::seam_assist_to_launcher(cfg, ls);
+    RecompLauncherCGameInfo gi;
+    std::memset(&gi, 0, sizeof(gi));
+    gi.config_path = config_path.c_str();
+    gi.camera_zoom_feature = opts.camera_zoom_feature;
+    recomp_launcher_skip_window(&ls, &gi);
+#else
+    (void)opts; (void)config_path; (void)cfg;
+#endif
+}
+
 // Run the pre-boot launcher. Returns 1 if the user quit (caller returns 0
 // from main without booting), 0 to continue into run_game() — with `args`
 // extended by the launcher-committed settings when the launcher ran.
@@ -814,8 +834,6 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
     // An explicit --launcher forces the UI even for scripted-looking runs
     // (wrappers that always pass --rom read as headless below); without
     // it, any headless flag skips the launcher silently.
-    if ((headless && !force_launcher) || (opts.netplay && opts.netplay->enabled)) return 0;
-
     const std::string dir = exe_dir(args);
     const auto player_dir = gbarecomp::player_config_directory(
         opts, args.empty() ? nullptr : args[0].c_str());
@@ -827,6 +845,12 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
         state_path(opts.launcher_config_filename, "config.ini");
     const std::string keybinds_path =
         state_path(opts.launcher_keybinds_filename, "keybinds.ini");
+    if ((headless && !force_launcher) || (opts.netplay && opts.netplay->enabled)) {
+        SeamConfig cfg;
+        seam_config_load(config_path, &cfg);
+        gbarecomp_launcher_skipped(opts, config_path, cfg);
+        return 0;
+    }
 
 #if defined(GBARECOMP_ENABLE_MODS)
     const RecompLauncherCModProvider* mod_provider = nullptr;
@@ -889,6 +913,7 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
         !(opts.launcher_enable_rom_patches && cfg.rom_patch_enabled)) {
         // Boot straight in, but still honor the persisted settings.
         seam_append_setting_args(args, cfg, opts);
+        gbarecomp_launcher_skipped(opts, config_path, cfg);
         return 0;
     }
 
