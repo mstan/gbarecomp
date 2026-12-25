@@ -314,6 +314,14 @@ extern "C" unsigned g_ws_bg_x_provider_layers;
 extern "C" int (*g_ws_bg_xy_provider)(int bg, int x, int y, int* source_x, int* source_y);
 extern "C" unsigned g_ws_bg_xy_provider_layers;
 
+// Optional promise that lets the expanded renderer ask the BG hooks above once
+// per area instead of once per sample. Input is native-relative. Return 1 with
+// the size of the area right of and below (x,y), that sample included, in which
+// the installed X or XY hook keeps answering 0 or keeps answering -1 and the
+// tilemap hook keeps its action and entry. Return 0 to ask for each sample.
+// The promise covers one moment; rows drawn later are asked again.
+extern "C" int (*g_ws_bg_span_provider)(int bg, int x, int y, int* columns, int* rows);
+
 // Optional authoritative WIN0/WIN1 mapping for expanded horizontal output.
 // Input X is physical output X minus the native viewport's left offset; Y
 // retains its native-relative scanline. Return 0 to keep X, or 1 to use

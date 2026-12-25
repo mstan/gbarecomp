@@ -2975,7 +2975,13 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
                 SDL_QueryTexture(frame_texture,nullptr,nullptr,&tw,&th);
                 SDL_Rect src{crop.x*tw/b->base_w,crop.y*th/b->base_h,
                              crop.w*tw/b->base_w,crop.h*th/b->base_h};
-                rp_sdl2_copy(b->presentation,frame_texture,&src,&destination,crop.w,crop.h,0);
+                // A camera view rarely fits the window a whole number of times.
+                // Nearest copying then doubles some rows only, and a sprite
+                // moving over still ground changes shape at every step.
+                if (b->linear_filter && !b->integer_scale)
+                    rp_sdl2_copy(b->presentation,frame_texture,&src,&destination,crop.w,crop.h,0);
+                else
+                    rp_sdl2_copy_even(b->presentation,frame_texture,&src,&destination);
             } else rp_sdl2_copy(b->presentation, frame_texture, nullptr, &destination,
                                 b->base_w, b->base_h, sharp_factor);
         }

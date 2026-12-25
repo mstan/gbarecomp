@@ -22,13 +22,31 @@ public:
         BgTileOverride = 1u << 3,
         BgAuthoredMargin = 1u << 4,
         BgForeignHud = 1u << 5,
+        BgRowY = 1u << 6, // y is the line's own native_y, whatever is stored.
     };
     struct BackgroundSample {
         // Native-relative source coordinates, BEFORE BG scroll/mosaic.
         // Empty background policy means identity (x-native_left, native_y).
         std::int32_t x = 0, y = 0;
         std::uint32_t flags = 0;
-        std::uint16_t tile_entry = 0;
+        std::uint32_t tile_entry = 0;
+    };
+    // One background's samples for a line. Lines with equal samples share them.
+    class BackgroundRow {
+    public:
+        BackgroundRow() = default;
+        explicit BackgroundRow(const std::vector<BackgroundSample>& samples)
+            : samples_(std::make_shared<const std::vector<BackgroundSample>>(samples)) {}
+        bool empty() const { return !samples_; }
+        std::size_t size() const { return samples_ ? samples_->size() : 0; }
+        const BackgroundSample* data() const { return samples_ ? samples_->data() : nullptr; }
+        BackgroundSample at(unsigned x, std::int32_t native_y) const {
+            auto sample = (*samples_)[x];
+            if (sample.flags & BgRowY) sample.y = native_y;
+            return sample;
+        }
+    private:
+        std::shared_ptr<const std::vector<BackgroundSample>> samples_;
     };
     struct WindowSample {
         // Rectangular and native OBJ-stencil coordinates are independent.
@@ -73,9 +91,9 @@ public:
         std::int32_t world_left = 0, world_right = 0;
         bool black_row = false;
         bool pillarbox = false, pillarbox_left = false, pillarbox_right = false;
-        // Each vector is either empty (identity/no primitive), or exactly
+        // Each row is either empty (identity/no primitive), or exactly
         // geometry.width elements. The row remains independent of callbacks.
-        std::array<std::vector<BackgroundSample>, 4> backgrounds;
+        std::array<BackgroundRow, 4> backgrounds;
         std::vector<WindowSample> windows;
         std::array<ObjectPlacement, 128> objects{};
         std::array<AffineSampling, 2> affine{};

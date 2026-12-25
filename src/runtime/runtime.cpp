@@ -1498,6 +1498,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     gba::g_ws_bg_x_provider_layers = 0xFu;
     gba::g_ws_bg_xy_provider = nullptr;
     gba::g_ws_bg_xy_provider_layers = 0xFu;
+    gba::g_ws_bg_span_provider = nullptr;
     gba::g_ws_affine_filter_enabled = 0;
     gba::g_ws_affine_filter_provider = nullptr;
     gba::g_ws_authored_margin_layers = 0;

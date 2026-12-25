@@ -12,6 +12,7 @@
 #endif
 
 #include <algorithm>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -74,6 +75,7 @@ extern "C" int (*g_ws_obj_world_bounds_provider)(int, int*, int*) = nullptr;
 extern "C" int (*g_ws_obj_x_period_provider)(int, std::uint16_t,
     std::uint16_t, std::uint16_t) = nullptr;
 extern "C" int (*g_ws_obj_window_x_provider)(int, int, int*) = nullptr;
+extern "C" int (*g_ws_bg_span_provider)(int, int, int, int*, int*) = nullptr;
 extern "C" unsigned (*g_ws_obj_scale_provider)(int) = nullptr;
 extern "C" int (*g_ws_obj_attr_y_provider)(int, std::uint16_t,
                                             std::uint16_t, std::uint16_t,
@@ -2836,11 +2838,15 @@ bool render_ui_layers(const GbaUiLayerJob& job, const GbaUiLayerOutput& output) 
 
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
 namespace {
+// Rows captured together, at one moment. For each background: how many of the
+// next rows keep the samples of the last one.
+struct NativeCaptureBatch { std::array<int,4> rows{}; };
+
 // Capture presentation policy, never decoded guest texels or composition.
 GbaNativeDrawFrame::RowPolicy capture_native_policy(
     const GbaNativeDrawFrame::Geometry& geometry, int y, uint16_t dispcnt,
     const uint8_t* io, const uint8_t* oam, HighResolutionAffineProvider hd_provider,
-    const GbaNativeDrawFrame::Line* previous = nullptr) {
+    const GbaNativeDrawFrame::Line* previous = nullptr, NativeCaptureBatch* batch = nullptr) {
     using Frame=GbaNativeDrawFrame;
     Frame::RowPolicy row;
     const bool wide=geometry.expanded(),native_row=y>=0 && y<160;
@@ -2878,33 +2884,69 @@ GbaNativeDrawFrame::RowPolicy capture_native_policy(
             if(g_ws_obj_window_x_provider && g_ws_obj_window_x_provider(hx,y,&mapped)==1)w.object_x=mapped;
         }
     }
+    // The line above, when it was drawn from the same settings.
+    const bool follows=previous && previous->native_y+1==y && previous->dispcnt==dispcnt &&
+        (previous->native_y>=0 && previous->native_y<160)==native_row;
     for(unsigned bg=0;bg<4;++bg) {
         const bool text=mode==0 || (mode==1 && bg<2);
         if(!text || !(dispcnt&(0x100u<<bg)) || (!wide && !foreign))continue;
-        auto& samples=row.backgrounds[bg];samples.resize(geometry.width);
+        constexpr int unlimited=INT_MAX/2;
+        const bool below=follows && previous->policy.backgrounds[bg].size()==geometry.width;
+        if(batch && batch->rows[bg]>0 && below) {
+            --batch->rows[bg];row.backgrounds[bg]=previous->policy.backgrounds[bg];continue;
+        }
+        static thread_local std::vector<Frame::BackgroundSample> samples;
+        samples.resize(geometry.width);
         const unsigned cnt=load_u16_le(io+8+bg*2),map_w=(cnt&0x4000)?512:256,map_h=(cnt&0x8000)?512:256;
         const unsigned hofs=load_u16_le(io+0x10+bg*4)&511,vofs=load_u16_le(io+0x12+bg*4)&511;
-        for(unsigned x=0;x<geometry.width;++x) {
-            auto& b=samples[x];const int hx=int(x)-int(row.native_left);b.x=hx;b.y=y;
+        const bool xy=wide && g_ws_bg_xy_provider && (g_ws_bg_xy_provider_layers&(1u<<bg));
+        const bool remap_x=wide && g_ws_bg_x_provider && (g_ws_bg_x_provider_layers&(1u<<bg));
+        int held=unlimited;
+        for(unsigned x=0;x<geometry.width;) {
+            const int hx=int(x)-int(row.native_left);
+            // One hook answer covers columns x rows; never across a native edge.
+            int columns=1,rows=1;
+            const bool plain=native_row && hx>=0 && hx<240 && !xy && !remap_x;
+            if(!foreign) {
+                if(plain)columns=rows=unlimited;
+                else if(!g_ws_bg_span_provider || g_ws_bg_span_provider(int(bg),hx,y,&columns,&rows)!=1 ||
+                    columns<1 || rows<1)columns=rows=1;
+                columns=std::min(columns,int(geometry.width-x));
+                if(hx<0)columns=std::min(columns,-hx);
+                else if(hx<240)columns=std::min(columns,240-hx);
+            }
+            Frame::BackgroundSample b;b.x=hx;b.y=y;
             if(row.authored_margin_layers && !row.authoritative_windows && (!native_row || hx<0 || hx>=240))b.flags|=Frame::BgAuthoredMargin;
-            if(wide && g_ws_bg_xy_provider && (g_ws_bg_xy_provider_layers&(1u<<bg))) {
+            bool suppressed=false;
+            if(xy) {
                 int sx=hx,sy=y;const int action=g_ws_bg_xy_provider(bg,hx,y,&sx,&sy);
-                if(action<0){b.flags|=Frame::BgSuppress;continue;}
+                if(action<0){b.flags|=Frame::BgSuppress;suppressed=true;}
                 if(action>0){b.x=sx;b.y=sy;b.flags|=Frame::BgRemapped|Frame::BgXYRemapped;}
             }
-            if(wide && !(b.flags&Frame::BgRemapped) && g_ws_bg_x_provider && (g_ws_bg_x_provider_layers&(1u<<bg))) {
+            if(!suppressed && !(b.flags&Frame::BgRemapped) && remap_x) {
                 int sx=hx;const int action=g_ws_bg_x_provider(bg,int(x),y,&sx);
-                if(action<0){b.flags|=Frame::BgSuppress;continue;}
+                if(action<0){b.flags|=Frame::BgSuppress;suppressed=true;}
                 if(action>0){b.x=sx;b.flags|=Frame::BgRemapped;}
             }
-            if(row.has_tilemap_provider && (b.x<0 || b.x>=240 || b.y<0 || b.y>=160)) {
+            if(!suppressed && row.has_tilemap_provider && (b.x<0 || b.x>=240 || b.y<0 || b.y>=160)) {
                 uint16_t entry=0;const int action=g_ws_tilemap_provider(bg,b.x,b.y,&entry);
                 if(action==kWsTilemapReplace){b.tile_entry=entry;b.flags|=Frame::BgTileOverride;}
                 else if(action!=kWsTilemapKeepWrapped)b.flags|=Frame::BgSuppress;
             }
-            if(foreign && hx>=0 && hx<240 && native_row && foreign_hud_bg_map_contains(focus,bg,
+            if(!suppressed && foreign && hx>=0 && hx<240 && native_row && foreign_hud_bg_map_contains(focus,bg,
                 ((unsigned(b.x)+hofs)&(map_w-1))/8,((unsigned(b.y)+vofs)&(map_h-1))/8,unsigned(hx),unsigned(y)))b.flags|=Frame::BgForeignHud;
+            // A moved sample never repeats, whatever the promise said.
+            if(b.flags&Frame::BgRemapped)columns=rows=1;
+            if(!(b.flags&Frame::BgXYRemapped)){b.y=0;b.flags|=Frame::BgRowY;}
+            held=std::min(held,rows);
+            for(int i=0;i<columns;++i,++b.x)samples[x+unsigned(i)]=b;
+            x+=unsigned(columns);
         }
+        if(batch)batch->rows[bg]=held-1;
+        static_assert(sizeof(Frame::BackgroundSample)==16);
+        if(below && !std::memcmp(previous->policy.backgrounds[bg].data(),samples.data(),samples.size()*sizeof(samples[0])))
+            row.backgrounds[bg]=previous->policy.backgrounds[bg];
+        else row.backgrounds[bg]=Frame::BackgroundRow(samples);
     }
     if(wide && g_ws_obj_world_bounds_provider) {
         int left=0,right=0;
@@ -2992,9 +3034,10 @@ std::shared_ptr<const GbaNativeDrawFrame> GbaPpu::native_snapshot(uint16_t dispc
     const GbaNativeDrawFrame::Geometry geometry{render_width(),render_height(),extra_left_,extra_top_,internal_resolution()};
     builder.configure(geometry);
     GbaDrawMemory memory;
+    NativeCaptureBatch batch;
     for(int y=-int(extra_top_);y<int(kScreenHeight+extra_bottom_);++y) {
         const auto* previous=builder.lines().empty()?nullptr:&builder.lines().back();
-        auto policy=capture_native_policy(geometry,y,dispcnt,io,oam,high_resolution_provider_,previous);
+        auto policy=capture_native_policy(geometry,y,dispcnt,io,oam,high_resolution_provider_,previous,&batch);
         if(!builder.capture_row(y,dispcnt,{io,0x60},{oam,1024},{pal,1024},
             {vram,GbaDrawMemory::kVramBytes},memory,std::move(policy)))
             throw std::logic_error("native snapshot capture failed");
@@ -3345,15 +3388,16 @@ void GbaPpu::render_scanline(uint32_t y,
     // owned local journal instead; this is still capture, never LLE rendering.
     auto& memory=draw_memory?*draw_memory:native_local_memory_;
     if(!draw_memory)memory.mark(0,GbaDrawMemory::kVramBytes);
-    auto capture=[&](int sy,const uint8_t* registers) {
+    auto capture=[&](int sy,const uint8_t* registers,NativeCaptureBatch* batch=nullptr) {
         const auto* previous=native_builder_.lines().empty()?nullptr:&native_builder_.lines().back();
-        auto policy=capture_native_policy(geometry,sy,dispcnt,registers,oam,high_resolution_provider_,previous);
+        auto policy=capture_native_policy(geometry,sy,dispcnt,registers,oam,high_resolution_provider_,previous,batch);
         if(!native_builder_.capture_row(sy,dispcnt,{registers,0x60},{oam,1024},{pal,1024},
             {vram,GbaDrawMemory::kVramBytes},memory,std::move(policy)))
             throw std::logic_error("native raster publication failed");
     };
+    NativeCaptureBatch margins;
     if(y==0)for(int sy=-int(extra_top_);sy<int(kScreenHeight+extra_bottom_);++sy)
-        if(sy<0 || sy>=int(kScreenHeight))capture(sy,io);
+        if(sy<0 || sy>=int(kScreenHeight))capture(sy,io,&margins);
     capture(int(y),affine_io.data());
     ++native_draw_rows_;
     return;

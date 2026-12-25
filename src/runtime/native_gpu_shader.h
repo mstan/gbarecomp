@@ -27,7 +27,18 @@ int floor_div(int v,int d) { return v>=0?v/d:-((-v+d-1)/d); }
 int floor256(int v) { return floor_div(v,256); }
 // GLSL leaves integer remainder with a negative operand undefined.
 int modulo(int v,int d) { return v-floor_div(v,d)*d; }
-ivec4 policy(int slot,int x) { return texelFetch(policy_plane,ivec2(slot*view_width+x,row_id),0); }
+// Authored values live in lines of view_width texels, seven to a texture row.
+// Metadata names each slot's line. Line 0 means none: the plain screen grid.
+ivec4 policy_at(int slot,int x,int row) {
+    int line=texelFetch(metadata,ivec2(137+slot/4,row),0)[slot%4];
+    int hx=x-native_left;
+    if(line==0)return slot<4?ivec4(hx,native_y,0,0):(slot==4?ivec4(hx,hx,0,0):ivec4(0));
+    --line;
+    ivec4 value=texelFetch(policy_plane,ivec2((line%7)*view_width+x,line/7),0);
+    if(slot<4 && (value.z&64)!=0)value.y=native_y;
+    return value;
+}
+ivec4 policy(int slot,int x) { return policy_at(slot,x,row_id); }
 ivec4 meta(int slot) { return texelFetch(metadata,ivec2(slot,row_id),0); }
 // Color-effect selection and OBJ-layer merging mirror src/gba/gba_blend.h:
 // t1 = BLDCNT 1st target inside an effect window; semi = semi-transparent OBJ.
@@ -160,8 +171,8 @@ bool background(int layer,int x,int y,int dispcnt,out uint color,out int key) {
         // Otherwise the first column of a tile can come from its neighbor.
         if((row_flags&4)!=0 && (dx!=0 || dy!=0) && (background_sample.z&2)==0) {
             int px=clamp(physical_x+dx,0,view_width-1);
-            int py=clamp(row_id+dy,0,textureSize(policy_plane,0).y-1);
-            ivec4 shifted=texelFetch(policy_plane,ivec2(layer*view_width+px,py),0);
+            int py=clamp(row_id+dy,0,textureSize(metadata,0).y-1);
+            ivec4 shifted=policy_at(layer,px,py);
             if(((background_sample.z|shifted.z)&8)!=0) {
                 if((shifted.z&1)!=0)return false;
                 background_sample=shifted;

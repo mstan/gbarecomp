@@ -2393,8 +2393,111 @@ void test_authored_ui_pixels_are_expanded_only() {
     gba::g_ws_tilemap_provider = nullptr;
 }
 
+// A zoomed-out room: two map layers larger than the screen and a HUD layer
+// whose top left part moves to the corner of the picture.
+struct RoomView {
+    static constexpr int kPhaseX = 3, kPhaseY = 5, kWidth = 640, kHeight = 400;
+    unsigned calls = 0;
+    int edited_from = 1000;  // the room changes when this row is drawn
+};
+RoomView g_room;
+
+int room_tiles(int bg, int x, int y, uint16_t* entry) {
+    ++g_room.calls;
+    if (bg == 0) return gba::kWsTilemapUnavailable;
+    x += 200 + g_room.kPhaseX; y += 120 + g_room.kPhaseY;
+    if (x < 0 || y < 0 || x >= g_room.kWidth || y >= g_room.kHeight) return gba::kWsTilemapUnavailable;
+    const unsigned cell = unsigned(y >> 3) * 80u + unsigned(x >> 3) + unsigned(bg) * 977u +
+        (y - 120 - g_room.kPhaseY >= g_room.edited_from ? 5u : 0u);
+    *entry = uint16_t((cell * 40503u) & 0xffffu);
+    return gba::kWsTilemapReplace;
+}
+int room_hud(int bg, int x, int y, int* sx, int* sy) {
+    ++g_room.calls;
+    if (bg != 0) return 0;
+    if (x >= -240 && x < -112 && y >= -160 && y < -128) { *sx = (x + 240) / 2; *sy = (y + 160) / 2; return 1; }
+    return x >= 0 && x < 64 && y >= 0 && y < 16 ? -1 : 0;
+}
+int room_span(int bg, int x, int y, int* columns, int* rows) {
+    ++g_room.calls;
+    *columns = *rows = 4096;
+    if (bg == 0) {
+        if (y < -128) return 0;
+        if (y >= 0 && y < 16) { *rows = 16 - y; if (x < 0) *columns = -x; else if (x < 64) *columns = 64 - x; }
+        else if (y < 0) *rows = -y;
+        return 1;
+    }
+    x += 200 + g_room.kPhaseX; y += 120 + g_room.kPhaseY;
+    if (x < 0) *columns = -x; else if (x < g_room.kWidth) *columns = 8 - (x & 7);
+    if (y < 0) *rows = -y; else if (y < g_room.kHeight) *rows = 8 - (y & 7);
+    return 1;
+}
+
+void test_large_views_ask_hooks_per_area() {
+    Fixture f;
+    unsigned seed = 1;
+    for (auto& byte : f.vram) byte = uint8_t((seed = seed * 1103515245u + 12345u) >> 16);
+    for (auto& byte : f.pal) byte = uint8_t((seed = seed * 1103515245u + 12345u) >> 16);
+    disable_all_objects(f);
+    for (int bg = 0; bg < 3; ++bg) {
+        store16(&f.io[8 + bg * 2], uint16_t(bg | ((24 + bg * 2) << 8)));
+        store16(&f.io[0x10 + bg * 4], uint16_t(g_room.kPhaseX + bg * 8));
+        store16(&f.io[0x12 + bg * 4], g_room.kPhaseY);
+    }
+    store16(&f.io[0x50], 0x0442); store16(&f.io[0x52], 0x0808); // BG1 over BG2, half and half.
+    constexpr uint16_t dispcnt = 0x0700;
+    gba::g_ws_tilemap_provider = room_tiles;
+    gba::g_ws_bg_xy_provider = room_hud; gba::g_ws_bg_xy_provider_layers = 1;
+    gba::g_ws_authored_margin_layers = 1;
+    f.ppu.set_view_margins(240, 240, 160, 160);
+    const auto draw = [&](bool live, bool spans, int edited_from) {
+        gba::g_ws_bg_span_provider = spans ? room_span : nullptr;
+        g_room = {}; g_room.edited_from = edited_from;
+        std::vector<uint8_t> image(f.ppu.render_bytes());
+        if (!live) f.ppu.render(image.data(), dispcnt, f.io.data(), f.vram.data(), f.oam.data(), f.pal.data());
+        else {
+            for (unsigned y = 0; y < 160; ++y)
+                f.ppu.render_scanline(y, dispcnt, f.io.data(), f.vram.data(), f.oam.data(), f.pal.data());
+            f.ppu.mark_framebuffer_latched();
+            std::memcpy(image.data(), f.ppu.latched_framebuffer(), image.size());
+        }
+        return image;
+    };
+    const auto require = [](bool ok, const char* what) {
+        if (!ok) { std::fprintf(stderr, "%s\n", what); std::exit(1); }
+    };
+    for (bool live : {false, true}) {
+        const auto single = draw(live, false, 1000);
+        const unsigned single_calls = g_room.calls;
+        require(draw(live, true, 1000) == single, "asking per area changed the picture");
+        require(g_room.calls * 10 < single_calls, "a large view still asks for every sample");
+    }
+    // Rows drawn later see a room that changed in between, tile or no tile.
+    // 3 is no multiple of 8: the change falls inside a row of map tiles.
+    // Only the native rows are drawn later, so only they may be asked again.
+    for (int row : {3, 60}) {
+        const auto single = draw(true, false, row);
+        require(draw(true, true, row) == single, "a promise outlived the moment it was made");
+    }
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    // 720x480 with three layers was 38 MB per picture before rows shared lines.
+    const auto before = test_gpu::context().stats();
+    draw(true, true, 1000);
+    const auto after = test_gpu::context().stats();
+    require(after.frames > before.frames, "large view was not drawn");
+    require((after.plane_bytes - before.plane_bytes) / (after.frames - before.frames) < 6000000,
+        "a large view uploads equal rows more than once");
+    require((after.draw_calls - before.draw_calls) / (after.frames - before.frames) < 12,
+        "equal rows are drawn one at a time");
+#endif
+    gba::g_ws_bg_span_provider = nullptr;
+    gba::g_ws_bg_xy_provider = nullptr; gba::g_ws_bg_xy_provider_layers = 0xf;
+    gba::g_ws_tilemap_provider = nullptr; gba::g_ws_authored_margin_layers = 0;
+}
+
 int main() {
     test_authored_ui_pixels_are_expanded_only();
+    test_large_views_ask_hooks_per_area();
     test_alpha_native_domain_and_green_precision();
     test_brightness_native_domain_and_green_precision();
     test_semitransparent_obj_ignores_window_effect_mask();
