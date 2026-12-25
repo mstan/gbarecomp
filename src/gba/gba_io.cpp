@@ -764,6 +764,9 @@ uint8_t GbaIo::read8(uint32_t off) {
 }
 
 uint16_t GbaIo::read16(uint32_t off) {
+    // Widescreen providers read display registers for every pixel. Apart from
+    // DISPSTAT and VCOUNT they are plain storage, so skip the special cases.
+    if (off < 0x60u && (off & ~3u) != 4u) return load_u16(&io_[off]);
     if (off - kJoyReceive < 4u) io_[kJoyStatus] &= ~kReceivePending;
     if (serial_device_ && GbaSerialDevice::handles(off)) return serial_device_->read16(off);
     if (off + 1 >= kIoSize) { warn_unhandled(off, 0, false, 2); return 0; }

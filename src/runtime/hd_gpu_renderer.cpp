@@ -697,7 +697,7 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
         auto* config=meta(128);config[0]=line.native_y;config[1]=p.native_left+offset;
         config[2]=int(p.authoritative_windows)|(int(p.has_tilemap_provider)<<1)|(int(p.authored_margin_layers)<<2)|
             (int(p.native_obj_clip)<<3)|(int(p.black_row)<<4)|(int(p.pillarbox)<<5)|(int(p.pillarbox_left)<<6)|
-            (int(p.pillarbox_right)<<7)|(int(p.foreign_background)<<8);
+            (int(p.pillarbox_right)<<7)|(int(p.foreign_background)<<8)|(int(p.world_bounds)<<9);
         if (expand && camera_mask && &line==&frame.lines().front()) {
             const auto& mid=frame.lines()[view_height/2];
             auto reg=[&](int idx) { return int(mid.io[idx]) | (int(mid.io[idx+1])<<8); };
@@ -787,7 +787,7 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
         }
         for(unsigned index=0;index<128;++index) {
             const auto& o=p.objects[index];auto* v=meta(index);v[0]=o.x;v[1]=o.y;v[2]=o.scale_q8;
-            v[3]=int(o.captured)|(int(o.enabled)<<1)|(int(o.authored_y)<<2)|(int(o.repeat_native_x)<<3);
+            v[3]=int(o.captured)|(int(o.enabled)<<1)|(int(o.authored_y)<<2)|(int(o.repeat_native_x)<<3)|(int(o.screen_space)<<15);
             if (prior) {
                 const auto* old=prior->oam.data()+index*8;
                 const auto* now=line.oam.data()+index*8;
@@ -850,6 +850,7 @@ SDL_Texture* HdGpuRenderer::render_native(const gba::GbaNativeDrawFrame& frame,
                 }
             }
         }
+        meta(133)[2]=p.world_left;meta(133)[3]=p.world_right;
         for(unsigned i=0;i<2;++i) {
             const auto& a=p.affine[i];
             const int64_t values[]={a.x,a.v,a.pa,a.pc,a.dx,a.dv,a.dpa,a.dpc};

@@ -41,6 +41,7 @@ public:
         std::uint16_t scale_q8 = 256;
         bool captured = false, enabled = true, authored_y = false;
         bool repeat_native_x = false;
+        bool screen_space = false; // Exempt from the row's world bounds.
     };
     struct PixelPrimitive {
         std::uint16_t color = 0;
@@ -67,6 +68,9 @@ public:
         bool authoritative_windows = false;
         bool has_tilemap_provider = false, authored_margin_layers = false;
         bool native_obj_clip = false;
+        // Margin dots of world objects outside [left, right) are not drawn.
+        bool world_bounds = false;
+        std::int32_t world_left = 0, world_right = 0;
         bool black_row = false;
         bool pillarbox = false, pillarbox_left = false, pillarbox_right = false;
         // Each vector is either empty (identity/no primitive), or exactly

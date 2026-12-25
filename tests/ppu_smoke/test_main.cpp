@@ -261,6 +261,66 @@ void test_obj_color_effects_follow_bldcnt() {
     f.ppu.set_view_margins(0, 0, 0, 0);
 }
 
+// The OBJ layer is one pixel per dot, built in OAM order. A later OBJ with a
+// better priority lowers the stored priority across its whole area, transparent
+// texels included, while the color stays with the last opaque OBJ. Minish Cap
+// lifts Link over the stairs' BG with fully transparent OBJs this way.
+void test_transparent_obj_lowers_stored_priority() {
+    Fixture f;
+    std::fill_n(f.vram.begin(), 64, 1);               // Opaque blue BG0.
+    std::fill_n(f.vram.begin() + 0x10000, 32, 0x11);  // OBJ tile 0: red.
+    std::fill_n(f.vram.begin() + 0x10020, 32, 0x22);  // OBJ tile 1: yellow.
+    std::fill_n(f.vram.begin() + 0x10040, 32, 0x00);  // OBJ tile 2: transparent.
+    store16(&f.pal[2], 0x7c00);
+    store16(&f.pal[0x202], 0x001f);
+    store16(&f.pal[0x204], 0x03ff);
+    store16(&f.io[0x08], 0x0182);  // BG0 priority 2.
+    std::vector<uint8_t> image(gba::GbaPpu::kMaxFramebufferBytes);
+    const auto obj = [&](int index, int x, int tile, int priority, uint16_t attr0 = 0) {
+        store16(&f.oam[index * 8], attr0);
+        store16(&f.oam[index * 8 + 2], static_cast<uint16_t>(x));
+        store16(&f.oam[index * 8 + 4], static_cast<uint16_t>(tile | (priority << 10)));
+    };
+    for (unsigned width : {240u, 288u}) {
+        const unsigned margin = (width - 240) / 2;
+        f.ppu.set_view_margins(margin, margin, 0, 0);
+        const auto expect = [&](int x, uint8_t r, uint8_t g, uint8_t b, const char* label) {
+            f.ppu.render(image.data(), 0x1140, f.io.data(), f.vram.data(), f.oam.data(), f.pal.data());
+            expect_pixel(image.data() + (4 * width + margin + x) * 3, r, g, b, label);
+        };
+        disable_all_objects(f);
+        obj(0, 0, 0, 3);
+        obj(1, 4, 2, 2);
+        expect(2, 0, 0, 255, "OBJ outside the transparent OBJ must stay behind the BG");
+        expect(6, 255, 0, 0, "transparent OBJ must lift the earlier OBJ in front of the BG");
+        expect(10, 0, 0, 255, "transparent OBJ alone must not draw");
+        obj(1, 4, 2, 3);
+        expect(6, 0, 0, 255, "equal priority must not change the stored OBJ");
+        obj(0, 4, 2, 2);
+        obj(1, 0, 0, 3);
+        expect(6, 0, 0, 255, "a transparent OBJ before the first opaque one must not lift it");
+        obj(0, 0, 0, 3);
+        obj(1, 4, 2, 1);
+        obj(2, 0, 1, 2);
+        expect(2, 255, 255, 0, "a better-priority opaque OBJ must replace the earlier color");
+        expect(6, 255, 0, 0, "the lowered priority must reject a later, worse-priority OBJ");
+        disable_all_objects(f);
+        obj(0, 0, 0, 3);
+        obj(1, 4, 2, 2, 0x0800);
+        expect(6, 255, 0, 0, "a transparent OBJ-window dot must lift like any OBJ");
+        obj(1, 4, 1, 2, 0x0800);
+        expect(6, 0, 0, 255, "an opaque OBJ-window dot must leave the OBJ pixel alone");
+        disable_all_objects(f);
+        store16(&f.io[0x50], 0x0100);  // BG0 is a 2nd target.
+        store16(&f.io[0x52], 0x0808);
+        obj(0, 0, 0, 3, 0x0400);
+        obj(1, 4, 2, 2);
+        expect(6, 132, 0, 132, "a lifted semi-transparent OBJ must blend with the BG it now covers");
+        store16(&f.io[0x50], 0);
+    }
+    f.ppu.set_view_margins(0, 0, 0, 0);
+}
+
 int portrait_tiles(int bg, int, int y, uint16_t* tile) {
     if (bg != 1) return 0;
     *tile = y < 0 ? 1 : 2;
@@ -946,6 +1006,54 @@ void test_extended_view_obj_native_clip_is_opt_in() {
     expect_pixel(f.rgb.data() + 8u * 3u, 255, 0, 0,
                  "native render changed by OBJ clip flag");
     gba::g_ws_obj_native_clip = 0;
+}
+
+int world_bounds_row(int y, int* left, int* right) {
+    *left = y < 8 ? -2 : 0;
+    *right = y < 8 ? 244 : 0;
+    return 1;
+}
+int screen_space_object_one(int index, uint16_t, uint16_t, uint16_t, int* x) {
+    if (index != 1) return 0;
+    *x = -20;
+    return gba::kWsObjScreenSpace;
+}
+
+// A world OBJ parked past the room edge must not show in the margin, dot by
+// dot; the native screen and screen-space OBJs are untouched.
+void test_world_bounds_clip_only_margin_world_objects() {
+    Fixture f;
+    disable_all_objects(f);
+    std::fill_n(f.vram.begin() + 0x10000, 32, 0x11);
+    store16(&f.pal[0x202], 0x001f);
+    const auto obj = [&](int index, int x, int y) {
+        store16(&f.oam[index * 8], static_cast<uint16_t>(y));
+        store16(&f.oam[index * 8 + 2], static_cast<uint16_t>(x & 511));
+        store16(&f.oam[index * 8 + 4], 0);
+    };
+    obj(0, -4, 0);     // Left edge: two margin dots inside the world.
+    obj(1, 100, 0);    // Placed at -20 as a screen-space OBJ.
+    obj(2, 238, 0);    // Right edge: native dots plus margin dots to 243.
+    obj(3, -4, 16);    // A row outside the world.
+    gba::g_ws_obj_attr_x_provider = &screen_space_object_one;
+    gba::g_ws_obj_world_bounds_provider = &world_bounds_row;
+    f.ppu.set_view_margins(24, 24, 0, 0);
+    std::vector<uint8_t> wide(gba::GbaPpu::kMaxFramebufferBytes, 0);
+    f.ppu.render(wide.data(), 0x1040, f.io.data(), f.vram.data(), f.oam.data(), f.pal.data());
+    const auto expect = [&](int x, int y, bool drawn, const char* label) {
+        expect_pixel(wide.data() + (y * 288 + 24 + x) * 3, drawn ? 255 : 0, 0, 0, label);
+    };
+    expect(-3, 0, false, "world OBJ leaked past the left world edge");
+    expect(-2, 0, true, "world bounds removed an OBJ dot inside the world");
+    expect(0, 0, true, "world bounds changed the native screen");
+    expect(-20, 0, true, "world bounds clipped a screen-space OBJ");
+    expect(243, 0, true, "world bounds removed a right-margin dot inside the world");
+    expect(244, 0, false, "world OBJ leaked past the right world edge");
+    expect(-2, 16, false, "world OBJ leaked on a row outside the world");
+    expect(0, 16, true, "an empty world row must not clip the native screen");
+    gba::g_ws_obj_world_bounds_provider = nullptr;
+    gba::g_ws_obj_attr_x_provider = nullptr;
+    f.ppu.set_view_margins(0, 0, 0, 0);
 }
 
 bool margin_object_semitransparent = false;
@@ -2291,6 +2399,7 @@ int main() {
     test_brightness_native_domain_and_green_precision();
     test_semitransparent_obj_ignores_window_effect_mask();
     test_obj_color_effects_follow_bldcnt();
+    test_transparent_obj_lowers_stored_priority();
     test_extended_view_geometry_and_clamp();
     test_authored_portrait_geometry_and_composition();
     test_authored_ui_xy_uses_source_window_and_effects();
@@ -2303,6 +2412,7 @@ int main() {
     test_extended_view_obj_x_is_explicitly_opt_in();
     test_extended_view_obj_attr_x_is_explicitly_opt_in();
     test_extended_view_obj_native_clip_is_opt_in();
+    test_world_bounds_clip_only_margin_world_objects();
     test_authored_margin_objects_preserve_center_and_depth();
     test_extended_view_extends_nearest_window_edge();
     test_wide_window_mapping_circle_and_native_isolation();
