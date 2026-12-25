@@ -41,6 +41,9 @@
 #include "host_capture.h"
 #include "color_lut.h"
 #include "touch_input.h"
+#if defined(GBARECOMP_ENABLE_PIXEL_FILTERS)
+#include "pixel_filter.h"
+#endif
 #include "runtime_arm.h"
 #include "mp2k_runtime.h"
 #include "execution_coverage.h"
@@ -4276,6 +4279,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     // modifier state. Format:
     //   GBARECOMP_ASSIST_SCRIPT="1:fast_on;600:fast_off;620:save1;"
     //                           "700:load1;800:rewind"
+    // "filter=<saved option value>" and "filter=off" change the Pixel
+    // Smoothing choice between two presented frames.
     // Pump indices never move backward when a state is loaded, so a script
     // cannot accidentally replay earlier actions after a restore.
     enum class AssistScriptAction {
@@ -4284,6 +4289,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         Save,
         Load,
         Rewind,
+        Filter,
     };
     struct AssistScriptEvent {
         uint64_t pump = 0;
@@ -4335,6 +4341,14 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 event.action = save ? AssistScriptAction::Save
                                     : AssistScriptAction::Load;
                 event.slot = static_cast<int>(slot);
+#if defined(GBARECOMP_ENABLE_PIXEL_FILTERS)
+            } else if (action.rfind("filter=", 0) == 0) {
+                const char* id = action.c_str() + 7;
+                const PixelFilterKind kind = pixel_filter_from_option(id, PixelFilterKind::Off);
+                action_valid = kind != PixelFilterKind::Off || std::strcmp(id, "off") == 0;
+                event.action = AssistScriptAction::Filter;
+                event.slot = static_cast<int>(kind);
+#endif
             } else {
                 action_valid = false;
             }
@@ -4419,9 +4433,16 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 case AssistScriptAction::Rewind:
                     ev.rewind = true;
                     break;
+                case AssistScriptAction::Filter:
+#if defined(GBARECOMP_ENABLE_PIXEL_FILTERS)
+                    set_pixel_filter(static_cast<PixelFilterKind>(event.slot));
+#endif
+                    break;
             }
-            std::printf("assist_script_event pump=%llu action=%s\n",
+            std::printf("assist_script_event pump=%llu host_ms=%.1f action=%s\n",
                         static_cast<unsigned long long>(event.pump),
+                        std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count(),
                         event.label.c_str());
             std::fflush(stdout);
         }
