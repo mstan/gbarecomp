@@ -1,6 +1,6 @@
 [submodule "external/arm-recomp-core"]
 	path = external/arm-recomp-core
-	url = https://github.com/mstan/arm-recomp-core.git
+	url = https://github.com/RetroPortingToolKit/arm-recomp-core.git
 [submodule "platform/android/third_party/SDL"]
 	path = platform/android/third_party/SDL
 	url = https://github.com/mstan/SDL.git
@@ -13,24 +13,24 @@
 
 [submodule "external/shared-cores/recomp-mod-core"]
 	path = external/shared-cores/recomp-mod-core
-	url = https://github.com/mstan/recomp-mod-core.git
+	url = https://github.com/RetroPortingToolKit/recomp-mod-core.git
 
 [submodule "external/shared-cores/recomp-audio-core"]
 	path = external/shared-cores/recomp-audio-core
-	url = https://github.com/mstan/recomp-audio-core.git
+	url = https://github.com/RetroPortingToolKit/recomp-audio-core.git
 
 [submodule "external/shared-cores/recomp-presentation-core"]
 	path = external/shared-cores/recomp-presentation-core
-	url = https://github.com/mstan/recomp-presentation-core.git
+	url = https://github.com/RetroPortingToolKit/recomp-presentation-core.git
 
 [submodule "external/shared-cores/recomp-persistence-core"]
 	path = external/shared-cores/recomp-persistence-core
-	url = https://github.com/mstan/recomp-persistence-core.git
+	url = https://github.com/RetroPortingToolKit/recomp-persistence-core.git
 
 [submodule "external/shared-cores/recomp-input-core"]
 	path = external/shared-cores/recomp-input-core
-	url = https://github.com/mstan/recomp-input-core.git
+	url = https://github.com/RetroPortingToolKit/recomp-input-core.git
 
 [submodule "external/shared-cores/recomp-diagnostics-core"]
 	path = external/shared-cores/recomp-diagnostics-core
-	url = https://github.com/mstan/recomp-diagnostics-core.git
+	url = https://github.com/RetroPortingToolKit/recomp-diagnostics-core.git

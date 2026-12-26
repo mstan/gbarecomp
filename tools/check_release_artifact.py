@@ -7,9 +7,9 @@ prove how a matching physical occurrence in the final binary is used.
 """
 from __future__ import annotations
 
-# Generic content/PE/path classification adapted from mstan/nesrecomp:
+# Generic content/PE/path classification adapted from RetroPortingToolKit/nesrecomp:
 # tools/check_embedded_data.py, Git blob 264be190e9063d155ea942e821f8551ec9ec4cfd.
-# https://github.com/mstan/nesrecomp/blob/master/tools/check_embedded_data.py
+# https://github.com/RetroPortingToolKit/nesrecomp/blob/master/tools/check_embedded_data.py
 # Keep the compiled-code/data distinction; no whole-image/function exemption.
 import argparse
 import ast

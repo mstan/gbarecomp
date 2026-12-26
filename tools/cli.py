@@ -175,7 +175,7 @@ generated source compiles; it is not a complete playable port by itself.
 If you expected a `.exe`, this step is still successful. To make a playable
 port, add game-specific configuration and integrate this library with the
 GBARecomp runtime. Existing target repositories are useful starting points:
-https://github.com/mstan/gbarecomp
+https://github.com/RetroPortingToolKit/gbarecomp
 '''
     metadata = {
         "format": 1,

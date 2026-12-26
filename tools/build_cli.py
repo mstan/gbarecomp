@@ -127,7 +127,7 @@ def main() -> int:
         "A complete playable port still needs per-game configuration and "
         "runtime integration.\n"
         "\n"
-        "Documentation: https://github.com/mstan/gbarecomp\n",
+        "Documentation: https://github.com/RetroPortingToolKit/gbarecomp\n",
         encoding="utf-8",
         newline="\n",
     )

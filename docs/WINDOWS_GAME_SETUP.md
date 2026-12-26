@@ -182,7 +182,7 @@ the recompiler tool, not a game.
 
 ```powershell
 cd "C:\Projects"
-git clone --recurse-submodules https://github.com/mstan/gbarecomp.git
+git clone --recurse-submodules https://github.com/RetroPortingToolKit/gbarecomp.git
 cd "C:\Projects\gbarecomp"
 ```
 

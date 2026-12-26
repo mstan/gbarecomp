@@ -23,7 +23,7 @@ New-Item -ItemType Directory -Force D:\GBADev\Temp | Out-Null
 $env:TEMP = 'D:\GBADev\Temp'
 $env:TMP = $env:TEMP
 Set-Location D:\GBADev
-git clone --recurse-submodules https://github.com/mstan/gbarecomp.git
+git clone --recurse-submodules https://github.com/RetroPortingToolKit/gbarecomp.git
 Set-Location gbarecomp
 cmake -S . -B build -G 'Visual Studio 17 2022' -A x64
 cmake --build build --config Release --target gba_recompile --parallel

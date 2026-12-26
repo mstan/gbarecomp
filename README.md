@@ -8,6 +8,8 @@
 
 # GBARecomp
 
+> ℹ️ **Note from mstan:** This repo and I are now part of [RetroPortingToolkit](https://retroportingtoolkit.com/). I remain a primary maintainer of gbarecomp alongside the team. [More info](https://1379.tech/forming-a-collective-retro-porting-toolkit/).
+
 **A beta static-recompilation framework for the Game Boy Advance.** GBARecomp
 translates ARM7TDMI ARM and Thumb machine code into C++, compiles it into a
 native application, and links it against a shared GBA hardware runtime.
@@ -274,7 +276,7 @@ If you are on Windows and want step-by-step help, read
 `gbarecomp_game.lib` means, why it is not a playable `.exe`, and what to do
 next.
 
-1. Open the [GBARecomp Releases](https://github.com/mstan/gbarecomp/releases)
+1. Open the [GBARecomp Releases](https://github.com/RetroPortingToolKit/gbarecomp/releases)
    page.
 2. Download `gbarecomp-cli-windows-x86_64.zip` and extract the entire archive.
 3. Open PowerShell in that folder and run:
@@ -306,7 +308,7 @@ not be redistributed without permission.
 ## Build the framework
 
 ```sh
-git clone --recurse-submodules https://github.com/mstan/gbarecomp.git
+git clone --recurse-submodules https://github.com/RetroPortingToolKit/gbarecomp.git
 cd gbarecomp
 cmake -S . -B build
 cmake --build build
