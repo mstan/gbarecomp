@@ -1,6 +1,7 @@
 """Recorded output paths must not become playback session controls."""
 import importlib.util
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
@@ -26,6 +27,17 @@ class RecordedArgumentsTest(unittest.TestCase):
         args = self.filtered(["--dump-state=original output.state", "--view-width", "320",
                               "--gyro-sensitivity", "2", "--fullscreen"])
         self.assertEqual(args, ["--view-width", "320", "--gyro-sensitivity", "2"])
+
+    def test_every_runtime_value_option_is_known(self):
+        source = (ROOT / "src/runtime/runtime.cpp").read_text(encoding="utf-8")
+        flags = re.search(r"kCliValueFlags\[\] = \{(.*?)\};", source, re.S)[1]
+        self.assertEqual(set(re.findall(r'"(--[a-z0-9-]+)"', flags)), TOOL.VALUE_FLAGS)
+
+    def test_launcher_options_keep_their_values(self):
+        args = self.filtered(["--bios", "", "--audio-rate", "48000", "--integer-scale", "0",
+                              "--scanline-strength", "35", "--screen", "raw"])
+        self.assertEqual(args, ["--audio-rate", "48000", "--integer-scale", "0",
+                                "--scanline-strength", "35", "--screen", "raw"])
 
 
 if __name__ == "__main__":

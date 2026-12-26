@@ -30,13 +30,16 @@ SIDECARS = (".state", ".config.ini", ".game.toml", ".mods.toml", ".sav", ".args.
 DROP_VALUE_FLAGS = {"--rom", "--bios", "--save", "--save-path", "--state-dir", "--tcp",
                     "--tcp-observe", "--load-state", "--frames", "--steps", "--config",
                     "--replay-diagnostic", "--dump-bmp", "--dump-png", "--dump-state", "--scale",
-                    "--rom-sha1", "--rom-crc32", "--bios-sha1"}
+                    "--rom-sha1", "--rom-crc32", "--bios-sha1", "--capture-out",
+                    "--capture-size", "--capture-from", "--capture-to", "--capture-every",
+                    "--capture-format", "--capture-wav", "--input-script", "--exit-at-frame"}
 DROP_FLAGS = {"--launcher", "--no-launcher", "--window", "--no-window", "--fullscreen",
               "--uncapped"}
 # Every runtime flag that consumes the next argument (runtime.cpp kCliValueFlags).
 VALUE_FLAGS = DROP_VALUE_FLAGS | {"--view-width", "--widescreen", "--gyro-sensitivity",
                                   "--sharp-filter", "--linear-filter", "--affine-filter",
-                                  "--screen", "--volume"}
+                                  "--screen", "--volume", "--audio-rate", "--integer-scale",
+                                  "--scanlines", "--scanline-strength", "--internal-resolution"}
 
 
 def chain(first: Path):
