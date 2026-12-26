@@ -8,8 +8,9 @@ rather than copying scripts around.
 |---|---|---|
 | macOS | `package_macos.sh` | verified booting a real ROM |
 | Steam Deck / Flatpak | `flatpak/build_flatpak.sh` | **verified on a real Deck**: builds, installs, launches |
-| Linux (ordinary distros) | `package_linux.sh` | **untested** — the counterpart to the macOS script |
-| Windows | see a game's `tools/package_release.ps1` | pre-existing, unchanged |
+| Linux release (AppImage) | `../tools/linux_container.py` | the shared release packager; see [docs/LINUX_RELEASE.md](../docs/LINUX_RELEASE.md) |
+| Linux (local folder) | `package_linux.sh` | **untested** — the counterpart to the macOS script; no release checks or notices, not for publishing |
+| Windows release | `../tools/consumer_build.py --package` | the shared release packager; see [docs/SHARED_BUILD.md](../docs/SHARED_BUILD.md) |
 
 ## macOS
 
@@ -43,6 +44,10 @@ Two things this handles that a naive script does not:
 MSYS2-only, and macOS has no static libSystem either.
 
 ## Linux
+
+Published packages are AppImages from the shared release packager
+([docs/LINUX_RELEASE.md](../docs/LINUX_RELEASE.md)). The script below makes an
+unchecked folder for local use.
 
 ```bash
 gbarecomp/packaging/package_linux.sh --target BoktaiRecomp --name Boktai \

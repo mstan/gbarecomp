@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Package a built title with UI, own artwork and catalog; never publishes."""
 from pathlib import Path
-import argparse, hashlib, json, os, shlex, shutil, subprocess, sys, tarfile, urllib.request, zipfile
+import argparse, hashlib, json, os, shutil, subprocess, sys, tarfile, zipfile
 import re
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import linux_package
 from consumer_build import pinned_source, resolve_release_version, stage_relative_files, stage_runtime_files
 from require_release import require_release
 
 ROOT = None
 META = None
+PACKAGER = Path(__file__).resolve().parents[1]
 
 def run(*args,**kwargs): subprocess.run(list(map(str,args)),check=True,**kwargs)
 def sha(path): return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -49,7 +51,7 @@ def release_sources(root, engine, ui, expected=None):
 
     for module, source in (('gbarecomp', engine), ('recomp-ui', ui)):
         pinned_source(root, module, source)
-    for label, source in (('title', root), ('engine', engine), ('ui', ui)):
+    for label, source in (('title', root), ('engine', engine), ('ui', ui), ('packager', PACKAGER)):
         inspect(source, label)
     if expected is not None and identities != expected:
         raise ValueError('Refusing packaging: source commits changed during packaging')
@@ -280,6 +282,8 @@ def main():
     p.add_argument('--version',help='Release version override; otherwise use release.json')
     p.add_argument('--out-dir',type=Path,help='Fresh packaging destination (default: release-stage)')
     a=p.parse_args(); ROOT=a.project_root.resolve()
+    windows=os.name=='nt'
+    if not windows and not sys.platform.startswith('linux'): p.error('Packages are made for Windows and Linux only')
     engine=(a.engine or ROOT/'gbarecomp').resolve()
     ui=(a.ui or ROOT/'recomp-ui').resolve()
     try:
@@ -315,7 +319,7 @@ def main():
         tracked_title_inputs(ROOT,title_inputs,mods)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         p.error(str(error))
-    target=META['target']; windows=os.name=='nt'
+    target=META['target']
     name=f'{target}-{a.variant}-{"windows" if windows else "linux"}-x64-v{META["version"]}'
     out=(a.out_dir or ROOT/'release-stage').resolve(); out.mkdir(parents=True,exist_ok=True)
     # Fail on existing staging instead of deleting a user's directory.
@@ -350,6 +354,11 @@ def main():
     if artwork and (stage/'assets/img/boxart.tga').read_bytes()!=artwork.read_bytes():
         raise SystemExit('Wrong title boxart staged')
     archive_root = None
+    if not windows:
+        try:
+            linux_package.stage_libraries(build, stage, target)
+        except (OSError, ValueError) as error:
+            p.error(str(error))
     if windows:
         try:
             archive_root = stage_windows_rom_archive(stage, cache, a.mingw_root)
@@ -372,6 +381,8 @@ def main():
         source=sources['title'],source_dirty=False,
         pins={mod:subprocess.check_output(['git','ls-tree','HEAD',mod],cwd=ROOT,text=True).split()[2] for mod in ('gbarecomp','recomp-ui')},
         executable_sha256=sha(stage/exe))
+    # A pinned title can be packaged by a newer checkout of these tools.
+    if sources.get('packager',provenance['pins']['gbarecomp'])!=provenance['pins']['gbarecomp']: provenance['packager']=sources['packager']
     (stage/'build-info.json').write_text(json.dumps(provenance,indent=2)+'\n')
     inspection=[sys.executable,Path(__file__).with_name('check_release_artifact.py'),
         '--build-dir',build,'--paths-only',
@@ -402,83 +413,18 @@ def main():
         # A title without a committed supported icon still
         # receives the portable directory archive, without inventing artwork.
         if icon:
-            appimage(stage,out/name,icon,config)
+            image=out/(name+'.AppImage')
+            runtime=json.loads((PACKAGER/'tools/notices/catalog.json').read_text(encoding='utf-8'))['appimage_runtime']
+            try:
+                digest=linux_package.appimage(stage,image,build/'appimage',target,META['name'],config,icon,
+                                              rasterize_android_icon,runtime)
+            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                p.error(str(error))
+            Path(str(image)+'.sha256').write_text(digest+'  '+image.name+'\n')
+            print('PACKAGED',image,digest,flush=True)
         elif META.get('appimage'):
             raise SystemExit('AppImage packaging requires release.json icon (PNG, SVG or Android vector XML)')
     (out/(name+'.sha256')).write_text(sha(archive)+'  '+archive.name+'\n')
     print('PACKAGED',archive,sha(archive),flush=True)
-
-def tool(name,expected):
-    cache=Path(os.environ.get('XDG_CACHE_HOME',Path.home()/'.cache'))/'recomp-appimage-tools'
-    cache=cache/expected[:12]
-    cache.mkdir(parents=True,exist_ok=True)
-    dest=cache/name
-    if not dest.exists():
-        project='linuxdeploy/linuxdeploy' if name.startswith('linuxdeploy') else 'AppImage/appimagetool'
-        urllib.request.urlretrieve(f'https://github.com/{project}/releases/download/continuous/{name}',dest)
-    if sha(dest)!=expected: raise SystemExit(f'Packaging tool hash mismatch: {dest}')
-    dest.chmod(0o755); return dest
-
-def appimage(stage,prefix,icon_source,config):
-    target=META['target']; app=Path(str(prefix)+'.AppDir'); app.mkdir()
-    usr=app/'usr/bin'; usr.mkdir(parents=True)
-    for path in stage.iterdir():
-        if path.is_dir(): shutil.copytree(path,usr/path.name)
-        else: shutil.copy2(path,usr/path.name)
-    if icon_source.suffix.lower() == '.xml':
-        icon=app/(target+'.png'); rasterize_android_icon(icon_source,icon)
-    else:
-        icon=app/(target+icon_source.suffix.lower()); shutil.copy2(icon_source,icon)
-    desktop=app/(target+'.desktop')
-    desktop.write_text(f'[Desktop Entry]\nType=Application\nName={META["name"]} Recompiled\nExec={target}\nIcon={target}\nCategories=Game;\nTerminal=false\n')
-    env=dict(os.environ,APPIMAGE_EXTRACT_AND_RUN='1',ARCH='x86_64',NO_STRIP='1')
-    deploy=tool('linuxdeploy-x86_64.AppImage','8aea8da0f7f7039d2a2cecb14657d752a222a5e1d3825caeef186c82f751cdd1')
-    run(deploy,'--appdir',app,'--executable',usr/target,'--desktop-file',desktop,'--icon-file',icon,env=env)
-    # Same writable per-title home policy as the existing Mega Man Zero releases.
-    # Symlink invocation keeps argv[0] at the writable home; settings never land
-    # in the read-only AppImage mount. User mods/settings are not overwritten.
-    apprun=app/'AppRun'
-    if apprun.is_symlink(): apprun.unlink()
-    runtime_links = []
-    for item in stage.iterdir():
-        if item.name not in (target, 'mods', Path(config).parts[0]):
-            name = shlex.quote(item.name)
-            runtime_links.append(f'if [ ! -e "$DATA"/{name} ] || [ -L "$DATA"/{name} ]; then\n'
-                                 f'  ln -sfn "$HERE/usr/bin"/{name} "$DATA"/{name}\nfi')
-    config_parent = shlex.quote(str(Path(config).parent))
-    config_name = shlex.quote(config)
-    if len(Path(config).parts) > 1:
-        config_root = shlex.quote(Path(config).parts[0])
-        config_stage = f'cp -Rn "$HERE/usr/bin"/{config_root}/. "$DATA"/{config_root}/'
-    else:
-        config_stage = f'cp -n "$HERE/usr/bin"/{config_name} "$DATA"/{config_name} 2>/dev/null || true'
-    apprun.write_text('''#!/bin/sh
-set -eu
-HERE="$(dirname "$(readlink -f "$0")")"
-DATA="${'''+target.upper()+'''_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/'''+target+'''}"
-mkdir -p "$DATA/mods/packages"
-ln -sfn "$HERE/usr/bin/'''+target+'''" "$DATA/'''+target+'''"
-'''+"\n".join(runtime_links)+'''
-if [ -d "$HERE/usr/bin/mods/packages" ]; then
-  cp -R "$HERE/usr/bin/mods/packages/." "$DATA/mods/packages/"
-fi
-mkdir -p "$DATA"/'''+config_parent+'''
-'''+config_stage+'''
-export RECOMP_HOST_LD_LIBRARY_PATH="${LD_LIBRARY_PATH-}"
-export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-cd "$DATA"
-exec "$DATA/'''+target+'''" "$@"
-''')
-    apprun.chmod(0o755)
-    pack=tool('appimagetool-x86_64.AppImage','95cbe7cce9717fce90c484e34052ee7c7f1d7635b33c12525b4776826a7d29b6')
-    try:
-        release_sources(ROOT,engine,ui,expected=sources)
-        tracked_title_inputs(ROOT,title_inputs,mods)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        p.error(str(error))
-    run(pack,'--no-appstream','--mksquashfs-opt','-processors','--mksquashfs-opt','4',app,str(prefix)+'.AppImage',env=env)
-    result=Path(str(prefix)+'.AppImage')
-    result.chmod(0o755)
-    Path(str(result)+'.sha256').write_text(sha(result)+'  '+result.name+'\n')
 
 if __name__=='__main__': main()

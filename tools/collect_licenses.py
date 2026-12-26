@@ -8,8 +8,12 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import linux_package
 
 CORE_NAMES = ("audio", "diagnostics", "input", "mod", "persistence", "presentation")
 TCC_URL = "https://download.savannah.gnu.org/releases/tinycc/tcc-0.9.27.tar.bz2"
@@ -205,7 +209,7 @@ def notice_plan(args, shipped, output, catalog, tcc):
     """Map every shipped binary, statically linked runtime, font and catalogued image
     to its notice before anything is staged. Anything without one stops packaging."""
     problems, packages, binaries, runtime_users = [], set(), {}, []
-    angle, fonts, images, texts = {}, {}, {}, set()
+    angle, fonts, images, texts, libraries = {}, {}, {}, set(), []
     mingw = getattr(args, "mingw", None)
     archive_root = getattr(args, "archive_root", None)
     programs = {Path(path).as_posix() for path in (getattr(args, "program", None) or ())}
@@ -240,6 +244,23 @@ def notice_plan(args, shipped, output, catalog, tcc):
             else:
                 require_texts(entry["texts"], rel)
                 images[rel] = entry
+            continue
+        if linux_package.is_elf(path):
+            if args.skip_system:
+                continue
+            if rel in programs:
+                binaries[rel] = "project notices"
+            elif rel == linux_package.HQX_MODULE:
+                if (shipped / "third-party/hqx/COPYING").is_file():
+                    binaries[rel] = "third-party/hqx/COPYING"
+                else:
+                    problems.append(f"{rel}: HQx module without third-party/hqx/COPYING")
+            elif rel.startswith("overlay_toolchain/") and tcc:
+                binaries[rel] = "TinyCC"
+            elif rel.startswith("lib/"):
+                libraries.append(rel)  # attributed from its component record
+            else:
+                problems.append(f"{rel}: no notice mapping for this binary")
             continue
         linker = pe_linker_major(path)
         if linker is None:
@@ -292,6 +313,9 @@ def notice_plan(args, shipped, output, catalog, tcc):
         if not (mingw / "share/licenses" / package).is_dir():
             problems.append(f"MinGW toolchain notice folder is missing: share/licenses/{package}")
 
+    elf_programs = [rel for rel in binaries if rel in programs and linux_package.is_elf(shipped / rel)]
+    if (elf_programs or libraries) and (len(elf_programs) != 1 or not args.build_dir):
+        problems.append("Linux packages need one --program and its --build-dir to attribute linked libraries")
     components = {}
     for rel, path in sorted(angle.items()):
         sha = digest(path)
@@ -313,6 +337,7 @@ def notice_plan(args, shipped, output, catalog, tcc):
     if problems:
         raise RuntimeError("Refusing packaging, notices are incomplete:\n  - " + "\n  - ".join(problems))
     return {"packages": packages, "binaries": binaries, "runtime_users": runtime_users,
+            "elf_program": elf_programs[0] if elf_programs else None,
             "angle": components, "fonts": fonts, "images": images, "texts": texts}
 
 
@@ -369,6 +394,14 @@ def collect(args):
               for path in ("tcc.exe", "tcc", "tcc/tcc.exe", "tcc/tcc", "bin/tcc.exe", "bin/tcc"))
     catalog = load_catalog()
     plan = notice_plan(args, shipped, output, catalog, tcc)
+    linux_components = []
+    if plan["elf_program"]:
+        try:
+            owners, linux_components = linux_package.notices(
+                args.build_dir, plan["elf_program"], shipped, output / "linux", catalog_text, catalog)
+        except ValueError as error:
+            raise RuntimeError(f"Refusing packaging, notices are incomplete: {error}") from error
+        plan["binaries"].update(owners)
     output.mkdir(parents=True, exist_ok=True)
     for name, source in sources.items():
         shutil.copyfile(source, output / f"{name}.txt")
@@ -390,10 +423,6 @@ def collect(args):
             shutil.copytree(args.mingw / "share/licenses/crt", output / "crt", dirs_exist_ok=True)
             runtime = {"notice": "crt", "binaries": plan["runtime_users"],
                        "toolchain_package": toolchain_package(args.mingw, "share/licenses/crt/" + MINGW_RUNTIME_NOTICE)}
-    elif not args.skip_system:
-        shutil.copyfile(engine / "platform/android/third_party/SDL/LICENSE.txt", output / "SDL2.txt")
-        for package in ("libfreetype6", "libharfbuzz0b", "libpng16-16", "libbrotli1", "libgraphite2-3"):
-            shutil.copyfile(args.system_doc / package / "copyright", output / f"{package}.txt")
     if plan["angle"]:
         stage_angle_notices(catalog, plan, output)
     for entry in [*plan["fonts"].values(), *plan["images"].values()]:
@@ -443,6 +472,10 @@ def collect(args):
     if tcc:
         lines.extend(("", f"TinyCC 0.9.27 source: TinyCC/tcc-0.9.27.tar.bz2; upstream: {TCC_URL}",
                       f"TinyCC source SHA256: {TCC_SHA256}"))
+    if linux_components:
+        lines.extend(("", "Libraries and toolchain code in the Linux package; licence texts are in linux/:"))
+        lines.extend(f'- {entry["name"]} {entry["version"]} ({entry["license"]}): {entry["source"]}'
+                     for entry in linux_components)
     (output / "SOURCES.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     staged_texts = sorted(plan["texts"])
     notices = [{"path": (f"angleproject/third_party/{name.removeprefix('angleproject/')}"
@@ -450,6 +483,8 @@ def collect(args):
                 **catalog["texts"][name]} for name in staged_texts]
     receipt = {"dependencies": sorted(sources), "sources": identities, "tinycc_source_included": tcc,
                "binary_notices": plan["binaries"], "third_party_notices": notices}
+    if linux_components:
+        receipt["linux_components"] = linux_components
     if runtime:
         receipt["static_runtimes"] = {"MinGW-w64-runtime": runtime}
     (output / "dependencies.json").write_text(json.dumps(receipt, indent=2) + "\n")
@@ -474,8 +509,7 @@ def main(argv=None):
         parser.add_argument(f"--{label}-source")
     parser.add_argument("--cache-dir", type=Path,
                         default=Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "gbarecomp-sources")
-    parser.add_argument("--system-doc", type=Path, default=Path("/usr/share/doc"))
-    parser.add_argument("--skip-system", action="store_true", help="For packages without system libraries")
+    parser.add_argument("--skip-system", action="store_true", help="For a notice set without desktop binaries")
     collect(parser.parse_args(argv))
 
 
