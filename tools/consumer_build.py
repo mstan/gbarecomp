@@ -10,6 +10,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from linux_package import RUNPATH
+
 HLE_FLAGS = [f"-DGBARECOMP_{name}_IMPLEMENTATION=HLE" for name in
              ("BIOS", "DMA_RAM", "SCANLINE", "HD_SAMPLER", "MEMORY", "PRESENTATION")]
 
@@ -135,6 +138,9 @@ def commands(root, meta, args):
     common = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DGBARECOMP_BUILD_ORACLE=OFF",
               f"-DGBARECOMP_BUILD_PROFILE={args.profile}",
               "-DGBARECOMP_EXECUTION_PROFILE=hle", *HLE_FLAGS]
+    if sys.platform.startswith("linux") and args.profile == "release":
+        # Linux packages carry their libraries in lib/ beside the program.
+        common += ["-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON", f"-DCMAKE_INSTALL_RPATH={RUNPATH}"]
     if args.mingw_root:
         prefix = args.mingw_root.resolve()
         common += [f"-DCMAKE_C_COMPILER={(prefix/'bin/cc.exe').as_posix()}",
@@ -200,10 +206,11 @@ def main(argv=None):
     parser.add_argument("--staged-pins", action="store_true",
                         help="Quick preview only: validate clean engine/UI sources against index gitlinks")
     parser.add_argument("--package", action="store_true")
+    parser.add_argument("--out-dir", type=Path, help="Package destination (default: release-stage in the title)")
     parser.add_argument("--profile", choices=("quick", "review", "release"),
                         help="Default: release when packaging, otherwise quick")
     parser.add_argument("--version", help="Release version override; otherwise use release.json")
-    parser.add_argument("--jobs", type=int, choices=range(1, 5), default=2)
+    parser.add_argument("--jobs", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--cmake", default="cmake")
     parser.add_argument("--mingw-root", type=Path,
                         default=Path(os.environ.get("MINGW_PREFIX", "C:/msys64/mingw64")) if os.name == "nt" else None)
@@ -272,6 +279,8 @@ def main(argv=None):
                         "--variant", args.variant, "--engine", str(args.engine), "--ui", str(args.ui)]
         if args.version:
             package_command += ["--version", args.version]
+        if args.out_dir:
+            package_command += ["--out-dir", str(args.out_dir.resolve())]
         subprocess.run(package_command, cwd=root, check=True)
 
 

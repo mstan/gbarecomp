@@ -185,6 +185,7 @@ overlay compiler and headers, even when reusing a local build tree. Packaging
 caches remain in the build tree. Linux AppImages accept committed PNG or SVG
 icons, or the supported filled-path Android vector XML used by an existing
 title; the shared packager performs that existing XML-to-PNG conversion.
+[LINUX_RELEASE.md](LINUX_RELEASE.md) has the Linux release steps.
 
 Notices are fail-closed. `tools/collect_licenses.py` maps every shipped
 binary, statically linked runtime and font to its notice before staging, and
@@ -196,6 +197,10 @@ stops packaging when one has no mapping or a mapped text is missing:
 - a binary that carries the MinGW-w64 startup code (detected in the binary)
   adds the toolchain's `share/licenses/crt` notices; a GNU-linked binary without
   that runtime is refused;
+- in a Linux package, every linked library from outside the build tree needs a
+  component record, and packaged libraries must be the recorded files; toolchain
+  code takes its Ubuntu package's notices, and the AppImage runtime's texts are
+  in the catalog. All of them ship under `licenses/linux`;
 - the bundled ANGLE libraries must be a reviewed build: their compiled-in
   third-party code is listed, with binary evidence per component, in
   `tools/notices/catalog.json`, and its upstream texts ship under

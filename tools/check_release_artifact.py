@@ -729,6 +729,8 @@ IMMUTABLE_GUARD = re.compile(r'^/\* Immutable source guard (\d+): offset=0x([0-9
 UNBOUND_GUARD = re.compile(r'^/\* Unbound source guard (\d+): size=(\d+) \*/$')
 TEMPLATE = re.compile(r'^(.*?)ram_aot_(\d+)(?:_cart)?$')
 OTHER_PATH = re.compile(rb'(?i)(?:[FG]:[\\/](?:Temp|Projects)[\\/]|C:[\\/]Users[\\/])[\x20-\x7e]{3,160}')
+# A home folder in a Linux program is a build machine's.
+ELF_PATH = re.compile(rb'/(?:home|Users)/[\w.-]{1,64}/[\x20-\x7e]{1,160}|/root/[\x20-\x7e]{3,160}|/mnt/[a-z]/[\x20-\x7e]{3,160}')
 OTHER_PATH16 = re.compile(rb'(?i)(?:[FG]\x00:\x00[\\/]\x00|C\x00:\x00[\\/]\x00U\x00s\x00e\x00r\x00s\x00[\\/]\x00)(?:[\x20-\x7e]\x00){3,160}')
 
 
@@ -1057,6 +1059,8 @@ def main():
                 hits = path_hits(blob, paths)
                 other = sorted({match.group().decode('ascii', 'replace') for match in OTHER_PATH.finditer(blob)})
                 other += sorted({match.group().decode('utf-16-le', 'replace') for match in OTHER_PATH16.finditer(blob)})
+                if blob[:4] == b'\x7fELF':
+                    other += sorted({match.group().decode('ascii', 'replace') for match in ELF_PATH.finditer(blob)})
                 name = binary.relative_to(stage).as_posix() if stage and binary.is_relative_to(stage) else binary.name
                 result = dict(binary=name, sha256=hashlib.sha256(blob).hexdigest(),
                               build_paths=hits, other_machine_paths=other, engine_built=binary in owned)

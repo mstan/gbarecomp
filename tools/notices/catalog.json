@@ -1,6 +1,41 @@
 {
   "format_version": 1,
   "texts": {
+    "appimage-runtime/type2-runtime-LICENSE.txt": {
+      "url": "https://raw.githubusercontent.com/AppImage/type2-runtime/20251108/LICENSE",
+      "upstream_blob": "a9fd00b042f392357a84fd81b7789976a53f5b4e",
+      "sha256": "aa154fc9070614bbe7921f89db11efd1dba7a1f3a41685958110e2230f9c0ca1"
+    },
+    "appimage-runtime/libfuse-LGPL2.txt": {
+      "url": "https://raw.githubusercontent.com/libfuse/libfuse/fuse-3.15.0/LGPL2.txt",
+      "upstream_blob": "4362b49151d7b34ef83b3067a8f9c9f877d72a0e",
+      "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+    },
+    "appimage-runtime/squashfuse-LICENSE.txt": {
+      "url": "https://raw.githubusercontent.com/vasi/squashfuse/0.5.2/LICENSE",
+      "upstream_blob": "2c821bbaa662c7e863424b0523f032b77ab75d87",
+      "sha256": "9e909cc8a8ba27b1a649c964cf9eda37de911f3138c2b64e6d2f01703904ac13"
+    },
+    "appimage-runtime/zstd-LICENSE.txt": {
+      "url": "https://raw.githubusercontent.com/facebook/zstd/v1.5.6/LICENSE",
+      "upstream_blob": "75800288cc243f164b9d130f125e2ffae28f8e39",
+      "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
+    },
+    "appimage-runtime/zlib-LICENSE.txt": {
+      "url": "https://raw.githubusercontent.com/madler/zlib/v1.3.1/LICENSE",
+      "upstream_blob": "ab8ee6f71428c3e4646b12b64ad387cde33462e5",
+      "sha256": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243"
+    },
+    "appimage-runtime/musl-COPYRIGHT.txt": {
+      "url": "https://raw.githubusercontent.com/kraj/musl/v1.2.5/COPYRIGHT",
+      "upstream_blob": "c1628e9ac84f927fe791124ec172fb61c760bb9b",
+      "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
+    },
+    "appimage-runtime/mimalloc-LICENSE.txt": {
+      "url": "https://raw.githubusercontent.com/microsoft/mimalloc/v2.1.7/LICENSE",
+      "upstream_blob": "670b668a0c928e5c29439d6dbf43091ed8932f56",
+      "sha256": "19c99805e7a44a34b297a75d1edea9985e300066dfc024d5c99d4236d4573b5d"
+    },
     "angleproject/Vulkan-Loader/LICENSE.txt": {
       "url": "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Loader/235d1d2cf617af03a2ecbf6e951287595138feda/LICENSE.txt",
       "upstream_blob": "6599e310a4c90160e93b1f260fa33df4d1424a86",
@@ -87,6 +122,70 @@
       "url": "https://raw.githubusercontent.com/googlefonts/noto-emoji/99701e07d3d1fe1bdbcdb14964547f0fd592966f/LICENSE",
       "upstream_blob": "d09d3d0e09169f6747754e6b25faf5ba5ef6402d",
       "sha256": "500bb1ccf43df7bbb522112f9133a52b16e1c35e809632f5d8609b179152de5b"
+    }
+  },
+  "appimage_runtime": {
+    "file": "runtime-x86_64",
+    "url": "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64",
+    "sha256": "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
+    "build": "https://github.com/AppImage/type2-runtime/blob/20251108/scripts/docker/Dockerfile",
+    "components": {
+      "type2-runtime": {
+        "version": "20251108",
+        "license": "MIT",
+        "source": "https://github.com/AppImage/type2-runtime/tree/20251108",
+        "texts": [
+          "appimage-runtime/type2-runtime-LICENSE.txt"
+        ]
+      },
+      "libfuse": {
+        "version": "3.15.0",
+        "license": "LGPL-2.1",
+        "source": "https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz",
+        "texts": [
+          "appimage-runtime/libfuse-LGPL2.txt"
+        ]
+      },
+      "squashfuse": {
+        "version": "0.5.2",
+        "license": "BSD-2-Clause",
+        "source": "https://github.com/vasi/squashfuse/tree/0.5.2",
+        "texts": [
+          "appimage-runtime/squashfuse-LICENSE.txt"
+        ]
+      },
+      "zstd": {
+        "version": "Alpine 3.21 package",
+        "license": "BSD-3-Clause",
+        "source": "https://github.com/facebook/zstd",
+        "texts": [
+          "appimage-runtime/zstd-LICENSE.txt"
+        ]
+      },
+      "zlib": {
+        "version": "Alpine 3.21 package",
+        "license": "Zlib",
+        "source": "https://github.com/madler/zlib",
+        "texts": [
+          "appimage-runtime/zlib-LICENSE.txt"
+        ]
+      },
+      "musl": {
+        "version": "Alpine 3.21 package",
+        "license": "MIT",
+        "source": "https://git.musl-libc.org/cgit/musl",
+        "texts": [
+          "appimage-runtime/musl-COPYRIGHT.txt"
+        ]
+      },
+      "mimalloc": {
+        "version": "Alpine 3.21 package",
+        "license": "MIT",
+        "source": "https://github.com/microsoft/mimalloc",
+        "texts": [
+          "appimage-runtime/mimalloc-LICENSE.txt"
+        ]
+      }
     }
   },
   "angleproject": {
