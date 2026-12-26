@@ -226,19 +226,40 @@ label = "Enhanced"
 
 Supported types are `boolean`, `choice`, and bounded `integer`.
 
-### HQx pixel smoothing
+### Pixel smoothing
 
-Titles can offer the replaceable HQx library as one default-off feature with a
-`choice` option for HQ2x, HQ3x or HQ4x. A trusted title plugin reads its committed
-option with `gba_mod_option_value`, then calls `gbarecomp::set_hqx_scale` from
-`hq2x_filter.h` with 2, 3 or 4. A reset callback selects 0 for normal pixels.
-Only one factor can be selected. The original `set_hq2x_enabled` entry point
-continues to select 2 or 0 for existing plugins.
+Titles can offer one default-off "Pixel Smoothing" feature with a single
+`choice` option named `filter`. Its values are `hq2x`, `hq3x`, `hq4x`, `xbr`
+(xBR level 2, 4x) and `scalefx` (ScaleFX, 3x). Only one filter can be selected,
+and nothing is selected unless the player turns the feature on.
 
-Filtering changes only the host presentation picture, including an adaptive
-view's full logical width. It does not change the guest raster or snapshot.
-The library remains dynamically replaceable, and `gbarecomp_stage_hq2x` stages
+The title ships the package manifest and adds to its CMake file:
+
+```cmake
+set(GBARECOMP_ENABLE_PIXEL_FILTERS ON CACHE BOOL "Pixel Smoothing display mod")
+set(GBARECOMP_ENABLE_HQ2X ON CACHE BOOL "HQ2x, HQ3x and HQ4x choices")
+gbarecomp_add_game(...)
+gbarecomp_target_pixel_smoothing(MyGame
+    PACKAGE my-game.enhancement.pixel-smoothing
+    FEATURE pixel-smoothing
+    PLUGIN my-game.pixel-smoothing)
+```
+
+The function compiles the shared plugin (`pixel_filter_plugin.cpp`), which reads
+the committed option and selects the filter in `pixel_filter.h`. A feature saved
+without a choice keeps HQ2x. The older `set_hqx_scale` and `set_hq2x_enabled`
+entry points in `hq2x_filter.h` still work and share the same selection.
+
+Filters change host presentation only. They run on the CPU after the picture is
+drawn and before color grading and fitting, on every renderer that can hand over
+a finished picture. A filter that is not in the build leaves normal pixels.
+
+xBR and ScaleFX are MIT-licensed ports compiled into the runtime
+(`third_party/xbr`, `third_party/scalefx`); the packager adds both notices. The
+HQx library remains dynamically replaceable, and `gbarecomp_stage_hq2x` stages
 its complete corresponding HQx sources, build file and LGPL notices.
+`tests/pixel_filter` holds pictures made by the unchanged upstream shaders; the
+`pixel_filter_reference` target remakes them.
 
 ### Cheat codes
 

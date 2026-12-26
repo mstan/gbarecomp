@@ -1,6 +1,6 @@
 #include "hq2x_filter.h"
+#include "pixel_filter.h"
 #include <SDL.h>
-#include <atomic>
 #include <cstdio>
 #include <limits>
 #include <mutex>
@@ -15,7 +15,6 @@
 
 namespace gbarecomp {
 namespace {
-std::atomic<unsigned> selected_scale{0};
 struct Library {
     using Init = void (GBA_HQX_CALL*)();
     using Scale = void (GBA_HQX_CALL*)(const std::uint32_t*, std::uint32_t*, int, int);
@@ -42,11 +41,22 @@ struct Library {
     ~Library() { if (handle) SDL_UnloadObject(handle); }
 };
 }
-unsigned hqx_scale() noexcept { return selected_scale.load(std::memory_order_relaxed); }
+unsigned hqx_scale() noexcept {
+    switch (pixel_filter()) {
+        case PixelFilterKind::Hq2x: return 2;
+        case PixelFilterKind::Hq3x: return 3;
+        case PixelFilterKind::Hq4x: return 4;
+        default: return 0;
+    }
+}
 bool set_hqx_scale(unsigned scale) noexcept {
-    if (scale != 0 && scale != 2 && scale != 3 && scale != 4) return false;
-    selected_scale.store(scale, std::memory_order_relaxed);
-    return true;
+    switch (scale) {
+        case 0: set_pixel_filter(PixelFilterKind::Off); return true;
+        case 2: set_pixel_filter(PixelFilterKind::Hq2x); return true;
+        case 3: set_pixel_filter(PixelFilterKind::Hq3x); return true;
+        case 4: set_pixel_filter(PixelFilterKind::Hq4x); return true;
+        default: return false;
+    }
 }
 bool hq2x_enabled() noexcept { return hqx_scale() == 2; }
 void set_hq2x_enabled(bool value) noexcept { (void)set_hqx_scale(value ? 2 : 0); }

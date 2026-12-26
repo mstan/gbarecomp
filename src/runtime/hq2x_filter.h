@@ -4,6 +4,8 @@
 
 namespace gbarecomp {
 // 0 keeps normal pixels; 2, 3 and 4 select the genuine upstream HQx scaler.
+// These share the single selection in pixel_filter.h: hqx_scale() is 0 while
+// another filter is selected, and set_hqx_scale() replaces that filter.
 unsigned hqx_scale() noexcept;
 bool set_hqx_scale(unsigned scale) noexcept;
 

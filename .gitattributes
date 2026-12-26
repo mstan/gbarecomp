@@ -13,3 +13,7 @@
 tests/symbol_import/golden/* -text
 # Upstream notice texts ship byte-exact; catalog.json records their SHA-256.
 tools/notices/** -text
+# Pinned upstream shaders, kept byte-exact; hashes are in each README.
+third_party/xbr/upstream/* -text
+third_party/scalefx/upstream/* -text
+tests/pixel_filter/reference/* -text

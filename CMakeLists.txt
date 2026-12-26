@@ -1811,7 +1811,7 @@ if(GBARECOMP_SDL2_OK AND EXISTS "${GBARECOMP_RUNTIME_UI_ROOT}/src/consoles/gba/g
     endif()
 endif()
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/hq2x.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/pixel_filters.cmake")
 
 target_link_libraries(diagnostic_replay_tests PRIVATE recomp_diagnostics_core)
 foreach(mod_test IN ITEMS codebreaker_memory_tests cartridge_mod_state_tests mod_rom_data_tests mod_runtime_tests mod_resource_ui_tests mod_diagnostics_ui_tests)
