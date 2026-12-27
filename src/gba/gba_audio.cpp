@@ -217,6 +217,8 @@ void GbaAudio::write_io8(uint32_t off, uint8_t v) {
             ch1_.envelope_step     = static_cast<uint8_t>(v & 0x7);
             ch1_.envelope_increase = (v & 0x08) != 0;
             ch1_.envelope_initial  = static_cast<uint8_t>((v >> 4) & 0xF);
+            // Volume 0 going down turns the channel off at once.
+            if ((v & 0xF8) == 0) ch1_.active = false;
             break;
         }
         // SOUND1CNT_X (0x064..0x065): frequency + length-enable + initial
@@ -246,8 +248,7 @@ void GbaAudio::write_io8(uint32_t off, uint8_t v) {
             ch2_.envelope_step    = static_cast<uint8_t>(v & 0x7);
             ch2_.envelope_increase = (v & 0x08) != 0;
             ch2_.envelope_initial = static_cast<uint8_t>((v >> 4) & 0xF);
-            // Envelope of 0 with direction "decrease" silences the
-            // DAC at next trigger; spec quirk we model on trigger.
+            if ((v & 0xF8) == 0) ch2_.active = false;
             break;
         }
         // SOUND2CNT_H (0x06C..0x06D): frequency + length-enable + initial
@@ -317,6 +318,7 @@ void GbaAudio::write_io8(uint32_t off, uint8_t v) {
             ch4_.envelope_step     = static_cast<uint8_t>(v & 0x7);
             ch4_.envelope_increase = (v & 0x08) != 0;
             ch4_.envelope_initial  = static_cast<uint8_t>((v >> 4) & 0xF);
+            if ((v & 0xF8) == 0) ch4_.active = false;
             break;
         }
         // SOUND4CNT_H (0x07C): divisor (bits0-2), width (bit3), shift
