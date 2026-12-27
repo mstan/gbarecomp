@@ -954,6 +954,12 @@ GbaAudio::StereoFrame GbaAudio::mix_one_sample(uint32_t direct_slot, bool includ
                    direct_b_full_volume_);
         out_left += direct_left*kDacStep;
         out_right += direct_right*kDacStep;
+        // The DAC only has 10 bits around SOUNDBIAS: a loud mix clips there.
+        const int32_t bias = soundbias_ & 0x03FE;
+        const int32_t low = -bias * kDacStep;
+        const int32_t high = (0x03FF - bias) * kDacStep;
+        out_left = std::clamp(out_left, low, high);
+        out_right = std::clamp(out_right, low, high);
     }
 
 

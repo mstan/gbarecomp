@@ -907,6 +907,14 @@ void test_psg_level() {
     check_eq("psg_level", "high", high, 15 * 8 * 48);
 }
 
+// The DAC has 10 bits around SOUNDBIAS. A bias one step under the top leaves no
+// room above zero, and plenty below.
+void test_mix_clips_at_dac_range() {
+    const auto [low, high] = square_wave_range(0x03FEu);
+    check_eq("dac_range", "low", low, -15 * 8 * 48);
+    check_eq("dac_range", "high", high, 48);
+}
+
 // SOUNDCNT_X bits 0-3 are read-only "sound N ON" status (GBATEK). A CPU
 // write to them has no effect; reads report which channels are playing.
 void test_soundcnt_x_read_status() {
@@ -927,6 +935,7 @@ void test_soundcnt_x_read_status() {
 
 int main() {
     test_psg_level();
+    test_mix_clips_at_dac_range();
     test_native_ram_contract();
     test_minishcap_like();
     test_corrupt_header();
