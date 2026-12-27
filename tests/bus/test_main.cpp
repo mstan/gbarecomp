@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gba_rom_header.h"
@@ -883,6 +884,29 @@ void test_waitstates() {
              0x08000104u);
 }
 
+// Loudest and quietest output of channel 1 playing a square wave at full volume.
+std::pair<int, int> square_wave_range(uint16_t soundbias) {
+    gba::GbaBus bus;
+    bus.write16(0x04000084u, 0x0080u);   // sound on
+    bus.write16(0x04000080u, 0xFF77u);   // PSG volume 7, every channel on both sides
+    bus.write16(0x04000082u, 0x0002u);   // PSG at 100%
+    bus.write16(0x04000088u, soundbias);
+    bus.write16(0x04000062u, 0xF080u);   // volume 15, 50% duty
+    bus.write16(0x04000064u, 0x86D6u);   // trigger
+    bus.audio().tick(1u << 20);
+    std::array<int16_t, 512> frames{};
+    const std::size_t count = bus.audio().drain_stereo_samples(frames.data(), 256);
+    const auto [low, high] = std::minmax_element(frames.begin(), frames.begin() + 2 * count);
+    return {*low, *high};
+}
+
+// A PSG volume step is 8 steps of the DAC, and a DAC step is 48 in our samples.
+void test_psg_level() {
+    const auto [low, high] = square_wave_range(0x0200u);
+    check_eq("psg_level", "low", low, -15 * 8 * 48);
+    check_eq("psg_level", "high", high, 15 * 8 * 48);
+}
+
 // SOUNDCNT_X bits 0-3 are read-only "sound N ON" status (GBATEK). A CPU
 // write to them has no effect; reads report which channels are playing.
 void test_soundcnt_x_read_status() {
@@ -902,6 +926,7 @@ void test_soundcnt_x_read_status() {
 }
 
 int main() {
+    test_psg_level();
     test_native_ram_contract();
     test_minishcap_like();
     test_corrupt_header();
