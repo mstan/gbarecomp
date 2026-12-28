@@ -39,6 +39,7 @@
 #include "review_session.h"
 #endif
 #include "host_capture.h"
+#include "gba_remix.h"
 #include "color_lut.h"
 #include "touch_input.h"
 #if defined(GBARECOMP_ENABLE_PIXEL_FILTERS)
@@ -3437,6 +3438,33 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 #endif
     auto present_live_frame = [&]() {
         ppu.set_internal_resolution(args.internal_resolution, opts.high_resolution_affine_provider);
+        if (gba_remix_is_active()) {
+            gba_remix_prepare_frame(&ppu);
+            const uint8_t* base_rgb = nullptr;
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+            if (ppu.has_remix_latched_rgb()) {
+                base_rgb = ppu.remix_latched_rgb();
+            } else {
+                if (live_fb.size() != ppu.render_bytes()) live_fb.assign(ppu.render_bytes(), 0);
+                if (ppu.has_latched_framebuffer()) {
+                    std::memcpy(live_fb.data(), ppu.latched_framebuffer(), ppu.render_bytes());
+                }
+                base_rgb = live_fb.data();
+            }
+#else
+            base_rgb = live_fb.data();
+#endif
+            if (base_rgb) {
+                gba_remix_on_frame(ppu, base_rgb, static_cast<int>(ppu.render_width()),
+                                   static_cast<int>(ppu.render_height()));
+                const uint8_t* hd_rgb = nullptr;
+                int hd_w = 0, hd_h = 0;
+                if (gba_remix_get_hd_frame_rgb888(&hd_rgb, &hd_w, &hd_h)) {
+                    win.present(hd_rgb, static_cast<unsigned>(hd_w), static_cast<unsigned>(hd_h));
+                    return;
+                }
+            }
+        }
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
         sync_native_draw();
         auto frame=ppu.native_draw_frame();
@@ -3561,6 +3589,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         // rendered below uses the new game's policy rather than the prior size.
         publish_extended_view_frame();
         live_fb.assign(ppu.render_bytes(), 0);
+        if (gba_remix_is_active()) gba_remix_prepare_frame(&ppu);
         return true;
     };
     auto sync_resize_driven_view = [&]() -> bool {
@@ -3700,6 +3729,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         }
         win.set_integer_scale(args.integer_scale);
         win.set_scanlines(args.scanlines, args.scanline_strength);
+        gba_remix_init(opts.mod_game_id, runtime_title, false);
+        gba_remix_prepare_frame(&ppu);
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
         if (!win.hd_jobs_available()) {
             HostWindow::report_graphics_error("Native GPU graphics could not start. A compatible GPU renderer is required.");
@@ -4583,6 +4614,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             // accumulated wall-clock lag catching up.
             if (!host_paused && pacer) pacer->reset();
         }
+        gba_remix_poll(&host_paused);
 #if defined(GBARECOMP_RUNTIME_UI)
         // Fold a menu request into the hotkey path so save/load has exactly
         // one implementation regardless of how the player asked for it.
@@ -5916,6 +5948,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     // Flush diagnostics BEFORE the worker join: the join can block behind
     // in-flight heals, and an unclean kill during it must not lose the frag.
     emit_exit_diagnostics();
+    gba_remix_shutdown(&ppu);
     gbarecomp::overlay_loader_shutdown();
     runtime_shutdown();
     if (diag_exit) return diag_exit;

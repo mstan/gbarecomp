@@ -746,6 +746,16 @@ void mark_obj_window_scanline(bool* mask,
     }
 }
 
+inline uint32_t tap_gba555_to_argb(uint16_t c) {
+    uint32_t r = static_cast<uint32_t>(c & 0x1Fu);
+    uint32_t g = static_cast<uint32_t>((c >> 5) & 0x1Fu);
+    uint32_t b = static_cast<uint32_t>((c >> 10) & 0x1Fu);
+    r = (r << 3) | (r >> 2);
+    g = (g << 3) | (g >> 2);
+    b = (b << 3) | (b >> 2);
+    return 0xFF000000u | (r << 16) | (g << 8) | b;
+}
+
 template<bool Ordered, bool HardwareOnly = false, bool UiDual = false>
 void render_scanline_impl(uint8_t* rgb,
                               uint32_t y,
@@ -758,7 +768,8 @@ void render_scanline_impl(uint8_t* rgb,
                               uint32_t kScreenHeight,
                               const GbaUiLayerJob* ui_job = nullptr,
                               const GbaUiLayerOutput* ui_output = nullptr,
-                              const std::array<bool, 240>* ui_needed = nullptr) {
+                              const std::array<bool, 240>* ui_needed = nullptr,
+                              GbaPpu::LayerTapTarget* taps = nullptr) {
     GBA_RENDER_PHASE_BEGIN(profile, NativePrepare);
     if (y >= kScreenHeight) return;
 
@@ -941,6 +952,10 @@ void render_scanline_impl(uint8_t* rgb,
         cand.target2 = target2;
         cand.valid = true;
         cand.semi = semi;
+        if (taps && layer < 5 && y < taps->height && x < taps->width && taps->work_layers[layer]) {
+            taps->work_layers[layer][static_cast<size_t>(y) * taps->width + x] =
+                tap_gba555_to_argb(color);
+        }
         if constexpr (UiDual) {
             if ((ui_variants & 1) && (ui_control[x] & (1u << layer)) &&
                 (layer >= 4 || (dispcnt & (0x100u << layer))))
@@ -1629,9 +1644,11 @@ void render_scanline_impl(uint8_t* rgb,
 void render_scanline_internal(uint8_t* rgb, uint32_t y, uint16_t dispcnt,
                               const uint8_t* io, const uint8_t* vram,
                               const uint8_t* oam, const uint8_t* pal,
-                              uint32_t width, uint32_t height) {
+                              uint32_t width, uint32_t height,
+                              GbaPpu::LayerTapTarget* taps = nullptr) {
 #if !defined(GBARECOMP_SCANLINE_UNORDERED_REFERENCE)  // the ordered-corpus oracle's reference build only
-    if (!foreign_presentation_internal::background() &&
+    if (!taps &&
+        !foreign_presentation_internal::background() &&
         !foreign_presentation_internal::obj_focus() &&
         !foreign_presentation_internal::screen_overlay()) {
 #if defined(GBARECOMP_ORDERED_DRAW_TEST_COVERAGE)
@@ -1641,7 +1658,7 @@ void render_scanline_internal(uint8_t* rgb, uint32_t y, uint16_t dispcnt,
         return;
     }
 #endif
-    render_scanline_impl<false>(rgb,y,dispcnt,io,vram,oam,pal,width,height);
+    render_scanline_impl<false>(rgb,y,dispcnt,io,vram,oam,pal,width,height,nullptr,nullptr,nullptr,taps);
 }
 
 // â”€â”€ Wide (view-expanded) scanline compositor â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -1664,7 +1681,8 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
                           const uint8_t* oam, const uint8_t* pal,
                           uint32_t out_w, uint32_t ox, uint32_t oy = 0,
                           GbaHighResolutionFrame* hd = nullptr,
-                          bool* native_equivalent = nullptr) {
+                          bool* native_equivalent = nullptr,
+                          GbaPpu::LayerTapTarget* taps = nullptr) {
     GBA_RENDER_PHASE_BEGIN(profile, WidePrepare);
     constexpr uint32_t kVanW = GbaPpu::kScreenWidth;   // 240
     constexpr uint32_t kVanH = GbaPpu::kScreenHeight;  // 160
@@ -1835,6 +1853,13 @@ void render_scanline_wide_impl(uint8_t* rgb, int y, uint16_t dispcnt,
         cand.target2 = target2;
         cand.valid = true;
         cand.semi = semi;
+        if (taps && layer < 5 && taps->work_layers[layer]) {
+            const int tap_y = y + static_cast<int>(oy);
+            if (tap_y >= 0 && static_cast<uint32_t>(tap_y) < taps->height && x < taps->width) {
+                taps->work_layers[layer][static_cast<size_t>(tap_y) * taps->width + x] =
+                    tap_gba555_to_argb(color);
+            }
+        }
         blend::insert(top[x], second[x], cand);
     };
 
@@ -2771,10 +2796,11 @@ void render_scanline_wide(uint8_t* rgb, int y, uint16_t dispcnt,
                           const uint8_t* oam, const uint8_t* pal,
                           uint32_t out_w, uint32_t ox, uint32_t oy = 0,
                           GbaHighResolutionFrame* hd = nullptr,
-                          bool* native_equivalent = nullptr) {
+                          bool* native_equivalent = nullptr,
+                          GbaPpu::LayerTapTarget* taps = nullptr) {
 #if !defined(GBARECOMP_SCANLINE_UNORDERED_REFERENCE)  // the ordered-corpus oracle's reference build only
     const bool no_bg_callbacks = !g_ws_tilemap_provider && !g_ws_bg_x_provider && !g_ws_bg_xy_provider;
-    if (!hd && (no_bg_callbacks || read_only_wide_bg.matches()) &&
+    if (!taps && !hd && (no_bg_callbacks || read_only_wide_bg.matches()) &&
         !foreign_presentation_internal::background() &&
         !foreign_presentation_internal::obj_focus() &&
         !foreign_presentation_internal::screen_overlay()) {
@@ -2785,7 +2811,7 @@ void render_scanline_wide(uint8_t* rgb, int y, uint16_t dispcnt,
         return;
     }
 #endif
-    render_scanline_wide_impl<false>(rgb,y,dispcnt,io,vram,oam,pal,out_w,ox,oy,hd,native_equivalent);
+    render_scanline_wide_impl<false>(rgb,y,dispcnt,io,vram,oam,pal,out_w,ox,oy,hd,native_equivalent,taps);
 }
 
 
@@ -3378,6 +3404,35 @@ void GbaPpu::render_scanline(uint32_t y,
     }
 
     if (!rasterization_enabled_) return;
+    LayerTapTarget* active_taps = nullptr;
+    if (layer_tap_ && layer_tap_->width == render_width() && layer_tap_->height == render_height() &&
+        layer_tap_->work_layers[0]) {
+        active_taps = layer_tap_;
+        if (y == 0) {
+            const size_t n = static_cast<size_t>(active_taps->width) * active_taps->height;
+            for (int i = 0; i < 5; ++i) {
+                if (active_taps->work_layers[i]) {
+                    std::memset(active_taps->work_layers[i], 0, n * sizeof(uint32_t));
+                }
+            }
+        }
+        if (y == 0 || y == 80) {
+            active_taps->work_dispcnt = dispcnt;
+            for (int bg = 0; bg < 4; ++bg) {
+                active_taps->work_bgcnt[bg] = load_u16_le(io + 0x08u + static_cast<size_t>(bg) * 2u);
+                active_taps->work_hofs[bg] =
+                    static_cast<int16_t>(load_u16_le(io + 0x10u + static_cast<size_t>(bg) * 4u) & 0x01FFu);
+                active_taps->work_vofs[bg] =
+                    static_cast<int16_t>(load_u16_le(io + 0x12u + static_cast<size_t>(bg) * 4u) & 0x01FFu);
+            }
+        }
+        if (y == kLinesVisible - 1u) {
+            std::memcpy(active_taps->work_io, io, 0x60u);
+            std::memcpy(active_taps->work_oam, oam, 1024u);
+            std::memcpy(active_taps->work_pal, pal, 1024u);
+            std::memcpy(active_taps->work_obj_vram, vram + 0x10000u, 32768u);
+        }
+    }
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
     if (!native_draw_enabled_) throw std::logic_error("native renderer disabled in native build");
     const GbaNativeDrawFrame::Geometry geometry{render_width(),render_height(),extra_left_,extra_top_,internal_resolution()};
@@ -3400,6 +3455,22 @@ void GbaPpu::render_scanline(uint32_t y,
         if(sy<0 || sy>=int(kScreenHeight))capture(sy,io,&margins);
     capture(int(y),affine_io.data());
     ++native_draw_rows_;
+    if (active_taps) {
+        if (!view_expanded()) {
+            render_scanline_internal(work_fb_.data(), y, dispcnt, affine_io.data(), vram, oam, pal,
+                                     kScreenWidth, kScreenHeight, active_taps);
+        } else {
+            if (y == 0 && (extra_top_ || extra_bottom_)) {
+                for (int sy = -static_cast<int>(extra_top_); sy < static_cast<int>(kScreenHeight + extra_bottom_); ++sy) {
+                    if (sy >= 0 && sy < static_cast<int>(kScreenHeight)) continue;
+                    render_scanline_wide(work_fb_.data(), sy, dispcnt, io, vram, oam, pal,
+                                         render_width(), extra_left_, extra_top_, nullptr, nullptr, active_taps);
+                }
+            }
+            render_scanline_wide(work_fb_.data(), y, dispcnt, affine_io.data(), vram, oam, pal,
+                                 render_width(), extra_left_, extra_top_, nullptr, nullptr, active_taps);
+        }
+    }
     return;
 #else
 
@@ -3416,7 +3487,7 @@ void GbaPpu::render_scanline(uint32_t y,
         // has no presentation-only coordinate/content policy. Their outputs
         // remain different: native samples are unfiltered and never use HD
         // interpolation. Materialize them immediately for snapshots/readers.
-        const bool shared=hd_line && hd->deferred_rendering() &&
+        const bool shared=!active_taps && hd_line && hd->deferred_rendering() &&
             !foreign_presentation_internal::background() &&
             !foreign_presentation_internal::obj_focus() &&
             !foreign_presentation_internal::screen_overlay();
@@ -3428,7 +3499,7 @@ void GbaPpu::render_scanline(uint32_t y,
         }
         render_scanline_internal(work_fb_.data(), y, dispcnt,
                                  affine_io.data(), vram, oam, pal,
-                                 kScreenWidth, kScreenHeight);
+                                 kScreenWidth, kScreenHeight, active_taps);
         if (hd_line && !shared) {
             // The expanded compositor may apply optional presentation filters.
             // Keep its native scratch entirely separate from canonical pixels.
@@ -3443,13 +3514,13 @@ void GbaPpu::render_scanline(uint32_t y,
         for (int sy = -static_cast<int>(extra_top_); sy < static_cast<int>(kScreenHeight + extra_bottom_); ++sy) {
             if (sy >= 0 && sy < static_cast<int>(kScreenHeight)) continue;
             render_scanline_wide(work_fb_.data(), sy, dispcnt, io, vram, oam, pal,
-                                 render_width(), extra_left_, extra_top_);
+                                 render_width(), extra_left_, extra_top_, nullptr, nullptr, active_taps);
             if (hd) hd->upscale_line(unsigned(sy + int(extra_top_)),
                 work_fb_.data() + size_t(sy + int(extra_top_)) * render_width() * 3);
         }
     }
     render_scanline_wide(work_fb_.data(), y, dispcnt, affine_io.data(),
-                         vram, oam, pal, render_width(), extra_left_, extra_top_, hd_line ? hd : nullptr);
+                         vram, oam, pal, render_width(), extra_left_, extra_top_, hd_line ? hd : nullptr, nullptr, active_taps);
     if (hd && !hd_line) hd->upscale_line(y + extra_top_,
         work_fb_.data() + size_t(y + extra_top_) * render_width() * 3);
 #endif
@@ -3512,6 +3583,33 @@ void GbaPpu::mark_framebuffer_latched() {
         std::memcpy(latched_fb_.data(), work_fb_.data(), render_bytes());
     has_latched_fb_ = true;
 #endif
+    if (rasterization_enabled_ && layer_tap_ &&
+        layer_tap_->width == render_width() && layer_tap_->height == render_height() &&
+        layer_tap_->work_layers[0] && layer_tap_->latched_layers[0]) {
+        const size_t n = static_cast<size_t>(layer_tap_->width) * layer_tap_->height;
+        for (int i = 0; i < 5; ++i) {
+            if (layer_tap_->work_layers[i] && layer_tap_->latched_layers[i]) {
+                std::memcpy(layer_tap_->latched_layers[i], layer_tap_->work_layers[i], n * sizeof(uint32_t));
+            }
+        }
+        layer_tap_->latched_dispcnt = layer_tap_->work_dispcnt;
+        std::memcpy(layer_tap_->latched_bgcnt, layer_tap_->work_bgcnt, sizeof(layer_tap_->latched_bgcnt));
+        std::memcpy(layer_tap_->latched_hofs, layer_tap_->work_hofs, sizeof(layer_tap_->latched_hofs));
+        std::memcpy(layer_tap_->latched_vofs, layer_tap_->work_vofs, sizeof(layer_tap_->latched_vofs));
+        std::memcpy(layer_tap_->latched_io, layer_tap_->work_io, sizeof(layer_tap_->latched_io));
+        std::memcpy(layer_tap_->latched_oam, layer_tap_->work_oam, sizeof(layer_tap_->latched_oam));
+        std::memcpy(layer_tap_->latched_pal, layer_tap_->work_pal, sizeof(layer_tap_->latched_pal));
+        std::memcpy(layer_tap_->latched_obj_vram, layer_tap_->work_obj_vram, sizeof(layer_tap_->latched_obj_vram));
+        layer_tap_->latched_width = render_width();
+        layer_tap_->latched_height = render_height();
+        layer_tap_->latched_extra_left = extra_left_;
+        layer_tap_->latched_extra_top = extra_top_;
+        layer_tap_->has_latched = true;
+#if defined(GBARECOMP_NATIVE_DRAW_JOBS)
+        std::memcpy(latched_fb_.data(), work_fb_.data(), render_bytes());
+        has_remix_latched_rgb_ = true;
+#endif
+    }
     if (high_resolution_) high_resolution_->latch();
     if (presentation_) presentation_->frame_ready();
 }

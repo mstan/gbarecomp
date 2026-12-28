@@ -502,6 +502,7 @@ add_library(gbarecomp_runtime STATIC
     src/runtime/execution_coverage.cpp
     src/runtime/mp2k_runtime.cpp
     src/runtime/host_capture.cpp
+    src/runtime/gba_remix.cpp
     src/runtime/mod_rom_data.cpp
     src/runtime/cartridge_mod_state.cpp
     src/runtime/codebreaker_memory.cpp
@@ -535,6 +536,9 @@ add_library(gbarecomp_runtime STATIC
     # tracked empty stub; locally generated BIOS output is selected as a unit.
 )
 gbarecomp_target_link_host_stack(gbarecomp_runtime INTERFACE)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(gbarecomp_runtime PRIVATE ${CMAKE_DL_LIBS})
+endif()
 # Optional bounded cartridge import. Other platforms keep their raw-ROM path.
 option(GBARECOMP_ROM_ARCHIVES "Read ZIP/RAR/7z ROM containers with libarchive" OFF)
 add_library(gbarecomp_rom_input STATIC src/runtime/rom_input.cpp)

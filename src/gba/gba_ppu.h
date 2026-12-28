@@ -228,6 +228,40 @@ public:
     uint64_t native_draw_frames() const { return native_draw_frames_; }
     uint64_t native_pixel_reads() const { return native_pixel_reads_; }
 #endif
+    // Optional host-only layer tap target for 2D runtime visual remix plugins.
+    // Zero cost when nullptr (default); never serialized into snapshots.
+    struct LayerTapTarget {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint32_t* work_layers[5] = {};
+        uint32_t* latched_layers[5] = {};
+        uint16_t work_dispcnt = 0;
+        uint16_t work_bgcnt[4] = {};
+        int16_t work_hofs[4] = {};
+        int16_t work_vofs[4] = {};
+        uint8_t work_io[0x60] = {};
+        uint8_t work_oam[1024] = {};
+        uint8_t work_pal[1024] = {};
+        uint8_t work_obj_vram[32768] = {};
+        uint16_t latched_dispcnt = 0;
+        uint16_t latched_bgcnt[4] = {};
+        int16_t latched_hofs[4] = {};
+        int16_t latched_vofs[4] = {};
+        uint8_t latched_io[0x60] = {};
+        uint8_t latched_oam[1024] = {};
+        uint8_t latched_pal[1024] = {};
+        uint8_t latched_obj_vram[32768] = {};
+        uint32_t latched_width = 0;
+        uint32_t latched_height = 0;
+        uint32_t latched_extra_left = 0;
+        uint32_t latched_extra_top = 0;
+        bool has_latched = false;
+    };
+    void set_layer_tap_target(LayerTapTarget* target) { layer_tap_ = target; }
+    LayerTapTarget* layer_tap_target() const { return layer_tap_; }
+    bool has_remix_latched_rgb() const { return layer_tap_ && has_remix_latched_rgb_; }
+    const uint8_t* remix_latched_rgb() const { return latched_fb_.data(); }
+
     const uint8_t* latched_framebuffer() const;
     bool has_latched_framebuffer() const { return has_latched_fb_; }
 
@@ -237,6 +271,8 @@ private:
     bool deferred_hd_ = false;
     HighResolutionAffineProvider high_resolution_provider_ = nullptr;
     PresentationObserver* presentation_ = nullptr; // borrowed; not serialized
+    LayerTapTarget* layer_tap_ = nullptr; // borrowed; not serialized
+    bool has_remix_latched_rgb_ = false;
     bool rasterization_enabled_ = true; // host configuration, not serialized
     uint32_t scanline_        = 0;   // 0..227
     uint32_t dot_in_scanline_ = 0;   // 0..307 (in dots, not cycles)
