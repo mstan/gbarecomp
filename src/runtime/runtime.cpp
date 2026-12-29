@@ -4917,19 +4917,20 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         RuntimeTimingContext t;
         runtime_capture_timing_context(t);
         char text[160];
-        std::snprintf(text, sizeof(text), "%llu %llu %llu %llu %lld",
+        std::snprintf(text, sizeof(text), "%llu %llu %llu %llu %lld %u",
                       static_cast<unsigned long long>(t.cycles),
                       static_cast<unsigned long long>(t.vblank_starts),
                       static_cast<unsigned long long>(t.yielded_vblank),
                       static_cast<unsigned long long>(t.pending_cycles),
-                      static_cast<long long>(t.event_budget));
+                      static_cast<long long>(t.event_budget), t.cpu_cycle_rest);
         return std::string(text);
     };
     diag_host.timing_restore = [](const std::string& text) {
         unsigned long long c = 0, v = 0, y = 0, pc = 0;
         long long budget = 0;
-        if (std::sscanf(text.c_str(), "%llu %llu %llu %llu %lld", &c, &v, &y, &pc,
-                        &budget) != 5)
+        unsigned rest = 0;  // absent from older recordings
+        if (std::sscanf(text.c_str(), "%llu %llu %llu %llu %lld %u", &c, &v, &y, &pc,
+                        &budget, &rest) < 5 || rest > 1)
             return false;
         RuntimeTimingContext t;
         t.cycles = c;
@@ -4937,6 +4938,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         t.yielded_vblank = y;
         t.pending_cycles = pc;
         t.event_budget = budget;
+        t.cpu_cycle_rest = rest;
         runtime_restore_timing_values(t);
         return true;
     };
@@ -4960,6 +4962,19 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         else out.clear();
     };
     diag_host.save_write_seq = [&]() -> uint64_t { return bus.save().write_seq(); };
+    // Recording takes the CPU speed with the input. Frames it leaves out, while its storage is
+    // behind, take it here: a new checkpoint follows them.
+    bool cpu_speed_taken = false;
+    const auto take_cpu_speed = [&]() {
+        cpu_speed_taken = true;
+        if (opts.cpu_speed) runtime_set_cpu_speed(static_cast<uint32_t>(*opts.cpu_speed));
+    };
+    take_cpu_speed();
+    const auto begin_diagnostic_frame = [&](char site, bool repeated) {
+        cpu_speed_taken = false;
+        diag.frame_begin(site);
+        if (!cpu_speed_taken && !repeated && !diag.playing()) take_cpu_speed();
+    };
     diag_host.capture_input = [&](DiagnosticFrameInput& in) {
         // The register the guest reads, not the host latch behind it.
         in.keyinput = static_cast<uint16_t>(
@@ -4967,6 +4982,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         in.gyro = bus.gyro().active() ? bus.gyro().sample_offset() : 0;
         in.solar = bus.solar().active() ? bus.solar().diagnostic_brightness() : -1;
         if (bus.rtc().active()) in.rtc = bus.rtc().diagnostic_host_seconds();
+        take_cpu_speed();
+        in.cpu_speed = static_cast<uint8_t>(runtime_cpu_speed());
         in.width = static_cast<uint16_t>(ppu.render_width());
         in.height = static_cast<uint16_t>(ppu.render_height());
         in.extra_left = static_cast<uint16_t>(ppu.view_extra_left());
@@ -4981,6 +4998,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         if (bus.solar().active()) bus.solar().set_diagnostic_brightness(in.solar);
         if (bus.rtc().active() && in.rtc != std::numeric_limits<int64_t>::min())
             bus.rtc().set_diagnostic_host_seconds(in.rtc);
+        if (opts.cpu_speed) *opts.cpu_speed = in.cpu_speed;
+        runtime_set_cpu_speed(in.cpu_speed);
         ViewGeometry geometry;
         geometry.width = in.width;
         geometry.height = in.height;
@@ -5133,7 +5152,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 // Every host input for the next frame is final here.
                 {
                     const uint64_t fp_db = FramePhaseRing::now_ns();
-                    diag.frame_begin('h');
+                    begin_diagnostic_frame('h', repeated_boundary);
                     frame_phase.diag_begin_ns += FramePhaseRing::now_ns() - fp_db;
                 }
                 if (diag.playing() && (diag.finished() || diag.failed()))
@@ -5585,7 +5604,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                     apply_input_replay();
                 {
                     const uint64_t fp_db = FramePhaseRing::now_ns();
-                    diag.frame_begin('l');
+                    begin_diagnostic_frame('l', repeated_boundary);
                     frame_phase.diag_begin_ns += FramePhaseRing::now_ns() - fp_db;
                 }
                 if (diag.playing() && (diag.finished() || diag.failed()))

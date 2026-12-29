@@ -47,6 +47,7 @@ struct RuntimeTimingContext {
     std::uint64_t yielded_vblank = 0;
     std::uint64_t pending_cycles = 0;
     std::int64_t event_budget = 0;
+    std::uint32_t cpu_cycle_rest = 0;
 };
 void runtime_capture_timing_context(RuntimeTimingContext&);
 void runtime_restore_timing_context(const RuntimeTimingContext&);
@@ -54,6 +55,10 @@ void runtime_restore_timing_context(const RuntimeTimingContext&);
 // runtime_restore_timing_context (machine rebinding) this keeps the idle-loop
 // proofs, which a replay that is in step shares with the recording.
 void runtime_restore_timing_values(const RuntimeTimingContext&);
+// 1 or 2 guest CPU cycles per device cycle, see RunOptions::cpu_speed. Sessions
+// of several machines ignore it.
+void runtime_set_cpu_speed(std::uint32_t speed);
+std::uint32_t runtime_cpu_speed();
 // Conservative native execution backend for the local-link qualification
 // harness. CPU instructions accrue cycle debt; the session advances devices
 // for every machine on one timeline. No machine's hardware runs ahead.

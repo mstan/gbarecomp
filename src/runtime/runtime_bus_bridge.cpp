@@ -836,6 +836,12 @@ extern "C" void runtime_resync_horizon(void) {
     recompute_event_budget(bus, ppu);
 }
 
+// RunOptions::cpu_speed. The rest is in CPU cycles, too few for a device cycle.
+static uint32_t g_cpu_speed = 1;
+static uint32_t g_cpu_cycle_rest = 0;
+void gbarecomp::runtime_set_cpu_speed(uint32_t speed) { g_cpu_speed = std::clamp(speed, 1u, 2u); }
+uint32_t gbarecomp::runtime_cpu_speed() { return g_cpu_speed; }
+
 static uint32_t g_service_tick_divider = 0;
 static void account_host_service_instructions(uint32_t count) {
     const uint32_t previous = g_service_tick_divider;
@@ -866,6 +872,13 @@ extern "C" void runtime_tick(uint32_t cycles) {
     // window messages keep flowing without putting a clock read on every guest
     // instruction.
     if (g_host_service_hook) account_host_service_instructions(1);
+
+    // From here on, time is the devices'. A halted CPU waits for them at their speed.
+    if (g_cpu_speed > 1u && !bus->io().halted()) {
+        cycles += g_cpu_cycle_rest;
+        g_cpu_cycle_rest = cycles % g_cpu_speed;
+        cycles /= g_cpu_speed;
+    }
 
     cyc_probe("tick", cycles);
     g_runtime_cycles += cycles;
@@ -1469,6 +1482,7 @@ void runtime_capture_timing_context(RuntimeTimingContext& out) {
     out.yielded_vblank = g_runtime_yielded_vblank_start;
     out.pending_cycles = g_pending_cycles;
     out.event_budget = g_event_budget;
+    out.cpu_cycle_rest = g_cpu_cycle_rest;
 }
 bool native_service_window_allowed() {
     // Session machines run whole native BIOS services inside one guest
@@ -1481,6 +1495,7 @@ void runtime_restore_timing_values(const RuntimeTimingContext& in) {
     g_runtime_yielded_vblank_start = in.yielded_vblank;
     g_pending_cycles = in.pending_cycles;
     g_event_budget = in.event_budget;
+    g_cpu_cycle_rest = in.cpu_cycle_rest;
 }
 void runtime_restore_timing_context(const RuntimeTimingContext& in) {
     g_runtime_cycles = in.cycles;
@@ -1488,6 +1503,7 @@ void runtime_restore_timing_context(const RuntimeTimingContext& in) {
     g_runtime_yielded_vblank_start = in.yielded_vblank;
     g_pending_cycles = in.pending_cycles;
     g_event_budget = in.event_budget;
+    g_cpu_cycle_rest = in.cpu_cycle_rest;
     // These are speculative idle proofs, not guest state. Invalidating them
     // on rebinding prevents one machine's proof being applied to another.
     g_idle_sites.clear();

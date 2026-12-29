@@ -249,6 +249,13 @@ struct RunOptions {
     // present after the game image, before the settings menu; guest thread.
     void (*host_overlay)(HostOverlay* overlay) = nullptr;
 
+    // Optional speed of the guest CPU: 1, or 2 for twice the hardware's, so that
+    // busy scenes slow down less. The screen, sound, timers and DMA keep their
+    // speed. The title may change it at any time, and the next guest frame takes
+    // it. Diagnostic recordings store it with each frame and playback writes it
+    // back here. Link sessions ignore it.
+    int* cpu_speed = nullptr;
+
     // Optional game-owned debug TCP commands (JSON line in, JSON line out).
     // Return non-zero when the request was handled and `reply` was written
     // through `write` (may be called repeatedly to stream a large reply).

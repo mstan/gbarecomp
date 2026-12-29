@@ -76,22 +76,24 @@ std::string format_input(std::uint64_t frame, const DiagnosticFrameInput& in,
                          char site) {
     char line[192];
     std::snprintf(line, sizeof(line),
-                  "I %llu %04x %d %d %lld %u %u %u %u %u %u %c\n",
+                  "I %llu %04x %d %d %lld %u %u %u %u %u %u %c",
                   static_cast<unsigned long long>(frame), in.keyinput, in.gyro,
                   in.solar, static_cast<long long>(in.rtc), in.width, in.height,
                   in.extra_left, in.extra_right, in.extra_top, in.extra_bottom, site);
-    return line;
+    return line + (in.cpu_speed == 1 ? std::string() : " " + std::to_string(in.cpu_speed)) + "\n";
 }
 
 bool parse_input(const std::string& line, std::uint64_t& frame,
                  DiagnosticFrameInput& in, char& site) {
     unsigned long long f = 0;
     unsigned keys = 0, w = 0, h = 0, l = 0, r = 0, t = 0, b = 0;
+    unsigned speed = 1;
     int gyro = 0, solar = 0;
     long long rtc = 0;
     site = 0;
-    if (std::sscanf(line.c_str(), "I %llu %x %d %d %lld %u %u %u %u %u %u %c", &f,
-                    &keys, &gyro, &solar, &rtc, &w, &h, &l, &r, &t, &b, &site) != 12 ||
+    if (std::sscanf(line.c_str(), "I %llu %x %d %d %lld %u %u %u %u %u %u %c %u", &f,
+                    &keys, &gyro, &solar, &rtc, &w, &h, &l, &r, &t, &b, &site, &speed) < 12 ||
+        speed < 1 || speed > 2 ||
         (site != 'h' && site != 'l') ||
         keys > 0x03FFu || solar < -1 || solar > 255 || w < 240 || h < 160 ||
         w > 0xFFFFu || h > 0xFFFFu || l + r + 240 != w || t + b + 160 != h)
@@ -107,6 +109,7 @@ bool parse_input(const std::string& line, std::uint64_t& frame,
     in.extra_right = static_cast<std::uint16_t>(r);
     in.extra_top = static_cast<std::uint16_t>(t);
     in.extra_bottom = static_cast<std::uint16_t>(b);
+    in.cpu_speed = static_cast<std::uint8_t>(speed);
     return true;
 }
 

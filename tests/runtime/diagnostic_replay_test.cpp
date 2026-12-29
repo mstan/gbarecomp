@@ -50,12 +50,13 @@ struct Machine {
     std::uint64_t frame = 0;
     std::uint64_t epoch = 0;
     std::uint16_t keys = 0x03FF;
+    std::uint8_t speed = 1;
     std::uint64_t unwinds = 0;
 
     void run_frame() {
         for (std::size_t i = 0; i < ram.size(); ++i)
             ram[i] = static_cast<std::uint8_t>(ram[i] * 31u + (keys >> (i % 10)) + cpu + i);
-        cpu = cpu * 1103515245u + 12345u + keys;
+        cpu = cpu * 1103515245u + 12345u + keys + speed;
         if ((frame % 97) == 0) {
             save[frame % save.size()] ^= static_cast<std::uint8_t>(cpu);
             ++save_seq;
@@ -104,8 +105,8 @@ struct Machine {
         };
         h.save_memory = [this](std::vector<std::uint8_t>& out) { out = save; };
         h.save_write_seq = [this] { return save_seq; };
-        h.capture_input = [this](DiagnosticFrameInput& in) { in.keyinput = keys; };
-        h.apply_input = [this](const DiagnosticFrameInput& in) { keys = in.keyinput; };
+        h.capture_input = [this](DiagnosticFrameInput& in) { in.keyinput = keys; in.cpu_speed = speed; };
+        h.apply_input = [this](const DiagnosticFrameInput& in) { keys = in.keyinput; speed = in.cpu_speed; };
         h.request_unwind = [this] { ++unwinds; };
         return h;
     }
@@ -138,6 +139,7 @@ std::string record(const fs::path& dir, unsigned steps, unsigned save_at,
     for (unsigned step = 0; step < steps; ++step) {
         rec.frame_end();
         m.keys = script_keys(step);                       // host input
+        m.speed = step % 200 < 100 ? 1 : 2;               // changed while playing
         if (step == save_at) slot = m.serialize();        // savestate save
         if (step == restore_at) CHECK(m.restore(slot));   // savestate load
         rec.frame_begin('h');
