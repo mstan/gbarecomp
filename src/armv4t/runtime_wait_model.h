@@ -1,3 +1,10 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+// SPDX-License-Identifier: MPL-2.0
+// rwt_prefetch_stall is adapted from GBAMemoryStall in mGBA's src/gba/memory.c,
+// Copyright Jeffrey Pfau. See THIRD_PARTY_ATTRIBUTION.md.
+//
 // runtime_wait_model.h — pure opcode-fetch / GamePak-prefetch timing over a
 // RuntimeWaitTable (runtime_arm_types.h). No globals: shared verbatim by the
 // bus model (src/gba/gba_waitstates.cpp, i.e. the interpreter's

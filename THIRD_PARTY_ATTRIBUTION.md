@@ -35,11 +35,21 @@ and those headers satisfy the attribution requirement.
 |---|---|---|
 | `src/runtime/bios_hle.{h,cpp}` | `src/gba/bios.c` | GBA BIOS SWI High-Level Emulation: the Div/Sqrt/ArcTan/ArcTan2 fixed-point routines and stall formulas, the LZ77 / Huffman / run-length / diff-unfilter decompressors, BitUnPack, the (float) affine-matrix builders, and MidiKey2Freq. Re-implemented in C++ against this project's `g_cpu` + bus bridge. |
 | `src/gba/gba_ereader.cpp` | `src/gba/cart/ereader.c` and `include/mgba/internal/gba/cart/ereader.h` in [mGBA 0.10.5](https://github.com/mgba-emu/mgba/tree/0.10.5) | Scanner registers, calibration and raw strip conversion. Copyright 2013-2020 Jeffrey Pfau. |
+| `src/armv4t/runtime_wait_model.h` | `src/gba/memory.c` | `rwt_prefetch_stall`, the GamePak prefetch buffer model, follows `GBAMemoryStall`. Copyright Jeffrey Pfau. |
 
-The three files listed above retain the Mozilla Public License 2.0 and
+The four files listed above retain the Mozilla Public License 2.0 and
 carry the Exhibit A notice. Their source is available at the paths in
 the table. The license text is in
 [`third_party/MPL-2.0.txt`](third_party/MPL-2.0.txt).
+
+Correction, 2026-12-30: `rwt_prefetch_stall` has been in this repository since
+commit `ac747080` (2026-09-30) without a notice. It was under the MPL-2.0 all
+along, also in the earlier revisions that do not say so.
+
+The pinned `external/arm-recomp-core` submodule has a second such passage:
+`mul_wait_cycles` in its `arm_ir.cpp` follows the multiply wait macros of
+mGBA's `isa-inlines.h` and is under the MPL-2.0. The `PROVENANCE.md` of that
+repository covers it.
 
 libmgba itself is linked only into the opt-in oracle binary
 (`-DGBARECOMP_BUILD_ORACLE=ON`), never into a shipping native build.
