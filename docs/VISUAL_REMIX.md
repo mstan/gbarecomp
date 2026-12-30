@@ -78,7 +78,8 @@ unsupported version or a path that leaves the package.
   - with the CPU picture backend (`GBARECOMP_PICTURE_BACKEND=software`), five
     planes: BG0 to BG3 and OBJ, each drawn alone by a private `GbaPpu` from the
     same line state. Depth comes from the hardware priority only; no layer is
-    guessed to be a HUD.
+    guessed to be a HUD. The planes are listed before color effects, so a
+    picture that blends or fades its layers is not a plain stack of them.
 
   The default GPU picture backend has no CPU planes, so there the core gets the
   frame and the sprite list. Widescreen, internal-resolution and other
