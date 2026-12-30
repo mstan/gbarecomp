@@ -2,6 +2,9 @@
 // host_window.cpp — SDL2-backed window. Stubs out when SDL2 isn't found.
 
 #include "host_window.h"
+#if defined(GBARECOMP_ENABLE_VISUAL_REMIX)
+#include "gba_remix.h"
+#endif
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
 #include "gba_native_draw_frame.h"
 #endif
@@ -2737,6 +2740,9 @@ bool HostWindow::hd_jobs_available() {
 #if defined(GBARECOMP_ENABLE_PIXEL_FILTERS) && !defined(GBARECOMP_NATIVE_DRAW_JOBS)
     if (pixel_filter() != PixelFilterKind::Off) return false; // The optional filter needs the CPU picture.
 #endif
+#if defined(GBARECOMP_ENABLE_VISUAL_REMIX) && !defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    if (gbarecomp::remix::active()) return false; // An enabled remix needs the CPU picture too.
+#endif
 #if defined(GBARECOMP_GPU_HD_EXPERIMENT)
     if (!open_ || !impl_) return false;
     auto* b = static_cast<Backend*>(impl_);
@@ -2801,6 +2807,15 @@ bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFr
         b->native_frame=previous ? nullptr : frame;
         b->native_scale=scale;
     }
+#if defined(GBARECOMP_ENABLE_VISUAL_REMIX)
+    if(gbarecomp::remix::active()) {
+        std::vector<uint8_t> pixels;
+        if(!b->hd_gpu->readback_native(pixels))return false;
+        // An enabled remix package works on the finished picture, like a pixel filter.
+        present(pixels.data(),frame->width()*scale,frame->height()*scale);
+        return true;
+    }
+#endif
 #if defined(GBARECOMP_ENABLE_PIXEL_FILTERS)
     if(pixel_filter() != PixelFilterKind::Off) {
         std::vector<uint8_t> pixels;
@@ -2832,9 +2847,21 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
     if (!rgb888 && !frame_texture) return;
     if (!sampled_w) sampled_w = unsigned(b->base_w);
     if (!sampled_h) sampled_h = unsigned(b->base_h);
+    bool remixed = false;
+#if defined(GBARECOMP_ENABLE_VISUAL_REMIX)
+    // One null check when no remix package is enabled.
+    if (rgb888 && gbarecomp::remix::active()) {
+        unsigned remix_w = 0, remix_h = 0;
+        if (const uint8_t* out = gbarecomp::remix::process(rgb888, sampled_w, sampled_h,
+                                                           &remix_w, &remix_h)) {
+            rgb888 = out; sampled_w = remix_w; sampled_h = remix_h;
+            remixed = true;
+        }
+    }
+#endif
 #if defined(GBARECOMP_ENABLE_PIXEL_FILTERS)
     const PixelFilterKind filter = pixel_filter();
-    if (rgb888 && filter != PixelFilterKind::Off) {
+    if (rgb888 && !remixed && filter != PixelFilterKind::Off) {
         if (const auto* filtered=b->pixel_filter.apply(rgb888,sampled_w,sampled_h,filter)) {
             rgb888=filtered;
             sampled_w*=pixel_filter_scale(filter); sampled_h*=pixel_filter_scale(filter);

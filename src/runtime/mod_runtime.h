@@ -195,6 +195,12 @@ typedef void (*GBAModActivationCallback)(void);
 int gba_mod_register_activation_plugin(const char* id,
                                        GBAModActivationCallback callback);
 int gba_mod_register_reset_callback(GBAModActivationCallback callback);
+// Resolve the committed package that enabled a trusted plugin: its id and the
+// installed root that holds its data files. Returns 0 unless plugin_id is part
+// of the committed plan and both buffers are large enough.
+int gba_mod_committed_plugin_package(const char* plugin_id,
+                                     char* package_id, size_t package_id_cap,
+                                     char* root, size_t root_cap);
 
 // Trusted presentation plugins may request the engine's adaptive view. The
 // game's RunOptions capability gate remains authoritative.

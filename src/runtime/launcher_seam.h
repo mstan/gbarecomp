@@ -45,6 +45,9 @@
 #include "../gba/gba_bios.h"
 #if defined(GBARECOMP_ENABLE_MODS)
 #include "mod_runtime.h"
+#if defined(GBARECOMP_ENABLE_VISUAL_REMIX)
+#include "gba_remix.h"
+#endif
 #endif
 
 #include "recomp_launcher.h"    // recomp-ui C ABI (include dir via recomp_ui.cmake)
@@ -804,7 +807,16 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
         for (int i = 0; i < argc; ++i) filtered.emplace_back(argv[i]);
         args.swap(filtered);
     }
+#if defined(GBARECOMP_ENABLE_VISUAL_REMIX)
+    {
+        // Appends the remix core tag only when a core is linked in.
+        static char remix_version[160];
+        recomp_launcher_set_game_version(gbarecomp::remix::format_build_version(
+            opts.launcher_game_version, remix_version, sizeof(remix_version)));
+    }
+#else
     recomp_launcher_set_game_version(opts.launcher_game_version);
+#endif
 #endif
     {
         std::vector<std::string> filtered;
