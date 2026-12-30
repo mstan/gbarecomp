@@ -58,6 +58,9 @@
 #include "codebreaker.h"
 #if defined(GBARECOMP_ENABLE_MODS)
 #include "mod_runtime.h"
+#if defined(GBARECOMP_ENABLE_VISUAL_REMIX)
+#include "gba_remix.h"
+#endif
 #include "codebreaker_memory.h"
 #include <recomp_mod.h>
 #endif
@@ -1579,6 +1582,10 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         args.resize_view = false;
     }
     if (mods_requested && !netplay) {
+#if defined(GBARECOMP_ENABLE_VISUAL_REMIX)
+        // Registration alone changes nothing; only an enabled package activates it.
+        gbarecomp::remix::register_mod_plugin();
+#endif
         std::filesystem::path executable =
             argc > 0 && argv && argv[0] ? argv[0] : "";
         const std::filesystem::path executable_dir =
@@ -1801,6 +1808,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             return 1;
         }
         mod_runtime_activate_plugins();
+#if defined(GBARECOMP_ENABLE_VISUAL_REMIX)
+        gbarecomp::remix::set_identity(
+            opts.mod_game_id,
+            opts.builtin_game_name && *opts.builtin_game_name
+                ? opts.builtin_game_name : opts.mod_game_id);
+#endif
         if (opts.prepare_mod_rom_data) {
             const std::string source_sha1 = rom_sha1;
             if (!mod_rom_data_internal::prepare(opts, rom, &rom_sha1, &err,
@@ -1855,6 +1868,10 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 
     gba::GbaBus bus;
     gba::GbaPpu ppu;
+#if defined(GBARECOMP_ENABLE_VISUAL_REMIX)
+    // Read-only capture, installed only while a remix package is active.
+    gbarecomp::remix::PpuBinding remix_binding(ppu);
+#endif
 #if defined(GBARECOMP_DEFERRED_HD_EXPERIMENT) && !defined(GBARECOMP_GPU_HD_EXPERIMENT)
     ppu.set_deferred_hd_rendering(true);
 #endif

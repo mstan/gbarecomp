@@ -261,6 +261,12 @@ its complete corresponding HQx sources, build file and LGPL notices.
 `tests/pixel_filter` holds pictures made by the unchanged upstream shaders; the
 `pixel_filter_reference` target remakes them.
 
+### Visual Remix
+
+`GBARECOMP_ENABLE_VISUAL_REMIX` (default off) builds an adapter for data-only
+remix packages that name the trusted plugin `gbarecomp.visual_remix`. See
+[VISUAL_REMIX.md](VISUAL_REMIX.md).
+
 ### Cheat codes
 
 Cheats are delivered as ordinary package features; there is no separate

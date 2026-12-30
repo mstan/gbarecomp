@@ -2321,6 +2321,27 @@ extern "C" const char* gba_mod_option_value(
     return option == feature->second.end() ? nullptr : option->second.c_str();
 }
 
+extern "C" int gba_mod_committed_plugin_package(const char* plugin_id,
+                                                  char* package_id, size_t package_id_cap,
+                                                  char* root, size_t root_cap) {
+    if (!plugin_id || !package_id || !root || !gbarecomp::valid_id(plugin_id)) return 0;
+    const auto& runtime = gbarecomp::state();
+    const auto& plugins = runtime.committed.plugins;
+    const auto found = std::find_if(plugins.begin(), plugins.end(),
+        [plugin_id](const gbarecomp::ResolvedPlugin& plugin) {
+            return plugin.id == plugin_id;
+        });
+    if (found == plugins.end()) return 0;
+    const gbarecomp::Package* package =
+        gbarecomp::selected_package(runtime, found->package_id);
+    if (!package) return 0;
+    const std::string path = package->root.string();
+    if (found->package_id.size() >= package_id_cap || path.size() >= root_cap) return 0;
+    std::memcpy(package_id, found->package_id.c_str(), found->package_id.size() + 1);
+    std::memcpy(root, path.c_str(), path.size() + 1);
+    return 1;
+}
+
 extern "C" int gba_mod_publish_foreign_background(const char* plugin_id,
                                                     const uint16_t* pixels) {
     if (!plugin_id || !pixels || !gbarecomp::valid_id(plugin_id)) return 0;
