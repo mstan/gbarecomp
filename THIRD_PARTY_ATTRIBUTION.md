@@ -48,8 +48,9 @@ along, also in the earlier revisions that do not say so.
 
 The pinned `external/arm-recomp-core` submodule has a second such passage:
 `mul_wait_cycles` in its `arm_ir.cpp` follows the multiply wait macros of
-mGBA's `isa-inlines.h` and is under the MPL-2.0. The `PROVENANCE.md` of that
-repository covers it.
+mGBA's `isa-inlines.h` and is under the MPL-2.0. The pinned revision predates
+this correction and does not say so; `PROVENANCE.md` on that repository's
+`master`, from commit `b9c97f3` on, covers it.
 
 libmgba itself is linked only into the opt-in oracle binary
 (`-DGBARECOMP_BUILD_ORACLE=ON`), never into a shipping native build.
