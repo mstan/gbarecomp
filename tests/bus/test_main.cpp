@@ -901,6 +901,25 @@ void test_soundcnt_x_read_status() {
     check_eq(t, "master_off", bus.read16(0x04000084u), 0x0000u);
 }
 
+// Turning the sound off resets the PSG registers (GBATEK), and only them.
+void test_sound_off_clears_psg_registers() {
+    constexpr const char* t = "sound_off";
+    const uint32_t widths[] = {1u, 2u, 4u};
+    for (const uint32_t width : widths) {
+        gba::GbaBus bus;
+        bus.write16(0x04000084u, 0x0080u);
+        bus.write16(0x04000078u, 0x3100u);              // ch4 envelope
+        bus.write16(0x04000080u, 0xFF77u);              // PSG volume and routing
+        bus.write16(0x04000082u, 0x0002u);              // SOUNDCNT_H
+        if (width == 1u) bus.write8(0x04000084u, 0u);
+        else if (width == 2u) bus.write16(0x04000084u, 0u);
+        else bus.write32(0x04000084u, 0u);
+        check_eq(t, "ch4_envelope", bus.read16(0x04000078u), 0u);
+        check_eq(t, "soundcnt_l", bus.read16(0x04000080u), 0u);
+        check_eq(t, "soundcnt_h_kept", bus.read16(0x04000082u), 0x0002u);
+    }
+}
+
 int main() {
     test_native_ram_contract();
     test_minishcap_like();
@@ -924,6 +943,7 @@ int main() {
     test_eeprom_persistence_bytes_and_dirty();
     test_waitstates();
     test_soundcnt_x_read_status();
+    test_sound_off_clears_psg_registers();
     if (failures) {
         std::printf("\n%d failure(s)\n", failures);
         return 1;
