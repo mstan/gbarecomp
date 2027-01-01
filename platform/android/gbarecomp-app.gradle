@@ -22,6 +22,7 @@
 //   -PprivateRom=<path> [-PprivateBios=<path>]
 // An isolated QA app uses a separate application ID, label and signing key:
 //   -PgbaQa=true -PgbaQaKeystore=<dedicated debug-format keystore>
+//   -PgbaQaSuffix=platformqa keeps separate QA installs side by side.
 // Optional -PgbaBuildRoot=<directory> puts module/root output and persistent
 // native staging in sibling subdirectories outside the source checkout.
 // Android keeps its established graphics path by default. The shared GLES 3
@@ -41,10 +42,18 @@ def qaValue = providers.gradleProperty("gbaQa").orNull ?: "false"
 if (!(qaValue in ["true", "false"]))
     throw new GradleException("gbaQa must be true or false")
 def qaApp = qaValue == "true"
+def qaSuffix = providers.gradleProperty("gbaQaSuffix").orNull ?: "gpuqa"
+if (qaApp && !(qaSuffix ==~ /[a-z][a-z0-9]*qa/))
+    throw new GradleException("gbaQaSuffix must be a lowercase QA identifier ending in qa")
 def androidGraphics = providers.gradleProperty("gbaAndroidGraphics").orNull ?: "legacy"
 if (!(androidGraphics in ["legacy", "native-gpu-experimental"]))
     throw new GradleException("gbaAndroidGraphics must be legacy or native-gpu-experimental")
-def appTitle = qaApp ? "${g.title} QA" : g.title
+def appTitle = g.title
+if (qaApp) {
+    // Keep the existing QA label but distinguish parallel installs on the phone.
+    def label = qaSuffix == "gpuqa" ? "QA" : qaSuffix.dropRight(2).capitalize() + " QA"
+    appTitle = "${g.title} ${label}"
+}
 def qaKeystorePath = providers.gradleProperty("gbaQaKeystore").orNull
 if (qaApp && (!qaKeystorePath || !file(qaKeystorePath).isFile()))
     throw new GradleException("QA builds require gbaQaKeystore pointing to a dedicated debug-format keystore")
@@ -142,7 +151,7 @@ project.ext.recompApp = [
     nativeBuildRoot: isolatedBuildRoot ? new File(isolatedBuildRoot, "native") : null,
     manifest: new File(platformRoot, "AndroidManifest.xml"),
     namespace: g.namespace ?: g.applicationId,
-    applicationId: qaApp ? "${g.applicationId}.gpuqa" : g.applicationId,
+    applicationId: qaApp ? "${g.applicationId}.${qaSuffix}" : g.applicationId,
     title: appTitle,
     target: "main",
     versionCode: ((prop("gbaVersionCode", "GBARECOMP_VERSION_CODE") ?: g.versionCode) as String) as int,
