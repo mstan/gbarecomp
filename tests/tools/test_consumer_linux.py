@@ -284,11 +284,12 @@ class Image(Folder):
     def test_tools_are_pinned(self):
         data = self.put("served", "tool")
         digest = hashlib.sha256(b"tool").hexdigest()
-        self.assertEqual(linux.tool(self.root / "cache", "tool", data.as_uri(), digest).read_bytes(), b"tool")
-        with self.assertRaisesRegex(ValueError, "digest differs"):
-            linux.tool(self.root / "cache", "tool", data.as_uri(), "0" * 64)
+        tools = linux.appimage_tools()
+        self.assertEqual(tools.fetch(self.root / "cache", ("tool", data.as_uri(), digest)).read_bytes(), b"tool")
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            tools.fetch(self.root / "cache", ("tool", data.as_uri(), "0" * 64))
         runtime = json.loads((TOOLS / "notices/catalog.json").read_text(encoding="utf-8"))["appimage_runtime"]
-        for url in (linux.APPIMAGETOOL[1], runtime["url"]):
+        for url in (tools.APPIMAGETOOL[1], runtime["url"]):
             self.assertNotIn("continuous", url)
 
     def test_existing_image_is_not_replaced(self):

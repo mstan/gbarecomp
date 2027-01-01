@@ -6,7 +6,9 @@ oldest supported system, and written as an AppImage. Nothing is guessed: every
 library in the package, and every static library linked into the program, needs
 a component record from the release image (docs/LINUX_RELEASE.md).
 """
+from functools import lru_cache
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -14,7 +16,6 @@ import re
 import shlex
 import shutil
 import subprocess
-import urllib.request
 
 MAGIC = b"\x7fELF"
 # Ubuntu 22.04, the oldest supported system.
@@ -35,12 +36,7 @@ RECORDS = "share/recomp-release/components"
 # Code the GCC driver links into every program: C start-up objects, the static
 # part of the C library and the GCC support library, plus C++ header code.
 ALWAYS_LINKED = ("crt1.o", "crtbeginS.o", "libc_nonshared.a", "libgcc.a", "libstdc++.a")
-# A fixed release, never "continuous", which is rebuilt in place. The AppImage
-# runtime becomes part of the package, so its pin and notices are in
-# tools/notices/catalog.json.
-APPIMAGETOOL = ("appimagetool-x86_64.AppImage",
-                "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage",
-                "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0")
+APPIMAGE_PACKAGER = Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core/linux/appimage.py"
 DOCUMENTS = ("README.md", "LICENSE", "PERMISSIONS.md")
 
 
@@ -279,19 +275,15 @@ def notices(build, target, shipped, output, catalog_text, catalog):
     return owners, described
 
 
-def tool(folder, name, url, digest):
-    """One pinned downloaded file."""
-    path = Path(folder) / digest[:12] / name
-    if not path.is_file():
-        print(f"[package] fetching {url}", flush=True)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        partial = path.with_name(name + ".part")
-        urllib.request.urlretrieve(url, partial)
-        partial.replace(path)
-    if sha256(path) != digest:
-        raise ValueError(f"Packaging tool digest differs: {path}")
-    path.chmod(0o755)
-    return path
+@lru_cache(maxsize=1)
+def appimage_tools():
+    """Load the pinned packager only when a Linux AppImage is requested."""
+    if not APPIMAGE_PACKAGER.is_file():
+        raise ValueError("Initialize external/shared-cores/recomp-platform-core to package an AppImage")
+    spec = importlib.util.spec_from_file_location("recomp_platform_appimage", APPIMAGE_PACKAGER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def app_run(target, stage, config):
@@ -414,12 +406,9 @@ def appimage(stage, archive, work, target, name, config, icon_source, rasterize,
     print("[package] highest required system versions: "
           + ", ".join(f"{family} {version}" for family, version in highest.items()), flush=True)
     folder = app_dir(Path(stage), Path(work) / "AppDir", target, name, config, icon_source, rasterize)
-    packer = tool(Path(work) / "downloads", *APPIMAGETOOL)
-    loader = tool(Path(work) / "downloads", runtime["file"], runtime["url"], runtime["sha256"])
-    environment = {**os.environ, "APPIMAGE_EXTRACT_AND_RUN": "1", "ARCH": "x86_64"}
-    subprocess.run([str(packer), "--no-appstream", "--runtime-file", str(loader), str(folder), str(archive)],
-                   env=environment, check=True)
-    archive.chmod(0o755)
+    # Use the exact type-2 runtime matching the notices in the GBA catalog.
+    loader = (runtime["file"], runtime["url"], runtime["sha256"])
+    appimage_tools().package(Path(work) / "downloads", folder, archive, loader, no_appstream=True)
     verify(archive, folder, Path(work) / "verify")
     shutil.rmtree(folder)
     return sha256(archive)

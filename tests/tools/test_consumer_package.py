@@ -14,6 +14,7 @@ spec.loader.exec_module(package)
 
 # Stands in for appimagetool: "packs" a folder as a script that extracts it.
 PACKER = '''#!/bin/sh
+shift # --appimage-extract-and-run
 cp -Rp "$4" "$5.packed"
 printf '#!/bin/sh\\ncp -Rp "%s" squashfs-root\\n' "$5.packed" > "$5"
 '''
@@ -72,7 +73,7 @@ class PackageContract(unittest.TestCase):
                  patch.object(package.subprocess, "check_output", side_effect=git_output), \
                  patch.object(package, "stage_windows_dependencies"), \
                  patch.object(package.linux_package, "stage_libraries"), \
-                 patch.object(package.linux_package, "tool", return_value=packer), \
+                 patch.object(package.linux_package.appimage_tools(), "fetch", return_value=packer), \
                  patch.object(package.shutil, "which", return_value="powershell"):
                 package.main()
                 license_calls = [call.args for call in notices.call_args_list
