@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Package a built title with UI, own artwork and catalog; never publishes."""
 from pathlib import Path
-import argparse, hashlib, json, os, shutil, subprocess, sys, tarfile, zipfile
+import argparse, hashlib, json, os, shutil, subprocess, sys, tarfile
 import re
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import linux_package
 from consumer_build import pinned_source, resolve_release_version, stage_relative_files, stage_runtime_files
 from require_release import require_release
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_archive import write_zip
+from recomp_windows import imports, stage_sdk_dlls
 
 ROOT = None
 META = None
@@ -92,18 +96,8 @@ def title_path(key, default=None):
 
 def stage_windows_dependencies(stage, mingw):
     """Follow imports so optional UI/rendering libraries are packaged completely."""
-    pending = [*stage.glob('*.exe'), *stage.glob('*.dll')]
-    seen = set()
-    while pending:
-        binary = pending.pop()
-        if binary.name.lower() in seen: continue
-        seen.add(binary.name.lower())
-        imports = subprocess.check_output([str(mingw/'bin/objdump.exe'), '-p', str(binary)],
-                                          text=True, errors='replace')
-        for name in re.findall(r'DLL Name:\s*(\S+)', imports):
-            local, source = stage/name, mingw/'bin'/name
-            if not local.exists() and source.is_file(): shutil.copy2(source, local)
-            if local.is_file(): pending.append(local)
+    stage_sdk_dlls(stage, mingw / 'bin')
+
 
 def stage_windows_rom_archive(stage, cache, mingw):
     """Stage the configured archive DLL before the SDK dependency search."""
@@ -123,9 +117,7 @@ def stage_windows_rom_archive(stage, cache, mingw):
         raise ValueError('The Windows archive runtime and notices recipe requires libarchive 3.8.11')
     names = set()
     for exe in stage.glob('*.exe'):
-        imports = subprocess.check_output([str(mingw/'bin/objdump.exe'), '-p', str(exe)],
-                                          text=True, errors='replace')
-        names.update(name for name in re.findall(r'DLL Name:\s*(\S+)', imports)
+        names.update(name for name in imports(exe, mingw / 'bin/objdump.exe')
                      if re.fullmatch(r'(?:lib)?archive[-\w.]*\.dll', name, re.IGNORECASE))
     if not names:
         return prefix  # A static archive link still needs its matching notices.
@@ -401,11 +393,7 @@ def main():
         p.error(str(error))
     if windows:
         archive=out/(name+'.zip')
-        with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
-            for file in stage.rglob('*'):
-                if file.is_file(): z.write(file,Path(name)/file.relative_to(stage))
-        with zipfile.ZipFile(archive) as z:
-            if z.testzip(): raise SystemExit('Archive CRC failure')
+        write_zip(stage, archive, prefix=name, exclusive=False)
     else:
         # Portable directory archive as well as the launchable AppImage.
         archive=out/(name+'.tar.gz')
