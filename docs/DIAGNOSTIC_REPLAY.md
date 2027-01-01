@@ -152,10 +152,10 @@ BUILD <engine revision> <executable hash> <title>
 ROM <sha1>
 SEGMENT <n> <unix time>
 S <offset> <size> <hash> <C|R>   checkpoint (C: live continued, R: live restored)
-T <cycles> <vblanks> <yielded> <pending> <budget>   host scheduling at it
+T <cycles> <vblanks> <yielded> <pending> <budget> <cpu cycle rest>   host scheduling at it
 N <heal key>...                  complete self-healed native set
 O <heal key>...                  native code adopted at this boundary
-I <frame> <keys> <gyro> <solar> <rtc> <w> <h> <l> <r> <t> <b> <h|l>
+I <frame> <keys> <gyro> <solar> <rtc> <w> <h> <l> <r> <t> <b> <h|l> [<cpu speed, when it isn't 1>]
 H <frame> <hash per region>... <save hash>
 X <frame>                        frame cut short by a mid-frame restore
 G                                frames lost to a storage gap

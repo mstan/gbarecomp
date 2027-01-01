@@ -28,7 +28,7 @@
 //   O <heal key>...                   native code adopted at this boundary
 //                                      kind C = live continued in place,
 //                                           R = live restored this state
-//   I <frame> <keyinput> <gyro> <solar> <rtc> <w> <h> <l> <r> <t> <b> <site>
+//   I <frame> <keyinput> <gyro> <solar> <rtc> <w> <h> <l> <r> <t> <b> <site> [<cpu speed>]
 //   H <frame> <region hash>... <save hash>     after that frame executed
 //   X <frame>     that frame was cut short by a restore (no fingerprint)
 //   G             frames lost to a storage gap (the next checkpoint resyncs)
@@ -58,6 +58,7 @@ struct DiagnosticFrameInput {
     std::uint16_t width = 240, height = 160;
     std::uint16_t extra_left = 0, extra_right = 0;
     std::uint16_t extra_top = 0, extra_bottom = 0;
+    std::uint8_t cpu_speed = 1;  // RunOptions::cpu_speed, written when it isn't 1
 };
 
 // One fingerprinted memory range, named in divergence reports. Cartridge save
