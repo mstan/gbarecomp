@@ -927,8 +927,11 @@ GbaAudio::StereoFrame GbaAudio::mix_one_sample(uint32_t direct_slot, bool includ
         default: dmg_scale_num = 0; dmg_scale_den = 1; break; // prohibited
     }
 
-    // Retain the established gain policy, independently on each output.
-    constexpr int32_t kGain = 600;
+    // One step of the 10-bit DAC, in output units. A PSG volume step is 8 of
+    // them at full volume, a full-volume Direct Sound step is 4 (GBATEK, and
+    // the same balance as mGBA).
+    constexpr int32_t kDacStep = 48;
+    constexpr int32_t kGain = 8 * kDacStep;
     int32_t out_left=(((mix_left*volume_l_)/7)*dmg_scale_num/dmg_scale_den)*kGain;
     int32_t out_right=(((mix_right*volume_r_)/7)*dmg_scale_num/dmg_scale_den)*kGain;
 
@@ -949,8 +952,14 @@ GbaAudio::StereoFrame GbaAudio::mix_one_sample(uint32_t direct_slot, bool includ
                    direct_a_full_volume_);
         add_direct(fifo_b_, direct_b_left_, direct_b_right_,
                    direct_b_full_volume_);
-        out_left += direct_left*48;
-        out_right += direct_right*48;
+        out_left += direct_left*kDacStep;
+        out_right += direct_right*kDacStep;
+        // The DAC only has 10 bits around SOUNDBIAS: a loud mix clips there.
+        const int32_t bias = soundbias_ & 0x03FE;
+        const int32_t low = -bias * kDacStep;
+        const int32_t high = (0x03FF - bias) * kDacStep;
+        out_left = std::clamp(out_left, low, high);
+        out_right = std::clamp(out_right, low, high);
     }
 
 
