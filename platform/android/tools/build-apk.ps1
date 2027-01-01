@@ -105,17 +105,11 @@ function ConvertTo-WindowsCommandLine {
     return $sb.ToString()
 }
 
-if (-not $env:ANDROID_HOME -and -not $env:ANDROID_SDK_ROOT) {
-    $defaultSdk = "C:\Android\Sdk"
-    if (Test-Path -LiteralPath $defaultSdk) {
-        Write-Host "ANDROID_HOME/ANDROID_SDK_ROOT unset; defaulting to $defaultSdk"
-        $env:ANDROID_HOME = $defaultSdk
-        $env:ANDROID_SDK_ROOT = $defaultSdk
-    }
-} elseif (-not $env:ANDROID_HOME) {
-    $env:ANDROID_HOME = $env:ANDROID_SDK_ROOT
-} elseif (-not $env:ANDROID_SDK_ROOT) {
-    $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
+. (Join-Path $PSScriptRoot '../../../external/shared-cores/recomp-platform-core/windows/Toolchain.ps1')
+$sdkRoot = Get-RecompAndroidSdk -Candidates @('C:/Android/Sdk') -AllowMissing
+if ($sdkRoot) {
+    $env:ANDROID_HOME = $sdkRoot
+    $env:ANDROID_SDK_ROOT = $sdkRoot
 }
 
 $gameDir = (Resolve-Path -LiteralPath $GameAndroidDir).Path
