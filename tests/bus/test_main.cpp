@@ -897,6 +897,21 @@ void test_soundcnt_x_read_status() {
     check_eq(t, "ch1_on_read8", bus.read8(0x04000084u), 0x81u);
     check_eq(t, "ch1_on_read16", bus.read16(0x04000084u), 0x0081u);
     check_eq(t, "ch1_on_read32", bus.read32(0x04000084u) & 0xFFFFu, 0x0081u);
+    bus.write16(0x04000062u, 0x0000u);                  // volume 0, going down: off
+    check_eq(t, "ch1_off_by_envelope", bus.read16(0x04000084u), 0x0080u);
+    bus.write16(0x04000068u, 0xF000u);                  // the same for ch2
+    bus.write16(0x0400006Cu, 0x8000u);
+    check_eq(t, "ch2_on", bus.read16(0x04000084u), 0x0082u);
+    bus.write16(0x04000068u, 0x0000u);
+    check_eq(t, "ch2_off_by_envelope", bus.read16(0x04000084u), 0x0080u);
+    bus.write16(0x04000078u, 0xF000u);                  // and ch4
+    bus.write16(0x0400007Cu, 0x8000u);
+    check_eq(t, "ch4_on", bus.read16(0x04000084u), 0x0088u);
+    bus.write16(0x04000078u, 0x0000u);
+    check_eq(t, "ch4_off_by_envelope", bus.read16(0x04000084u), 0x0080u);
+    bus.write16(0x04000062u, 0xF000u);
+    bus.write16(0x04000064u, 0x8000u);
+    check_eq(t, "ch1_on_again", bus.read16(0x04000084u), 0x0081u);
     bus.write16(0x04000084u, 0x0000u);                  // master off stops all channels
     check_eq(t, "master_off", bus.read16(0x04000084u), 0x0000u);
 }
