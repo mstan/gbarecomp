@@ -34,3 +34,7 @@
 [submodule "external/shared-cores/recomp-diagnostics-core"]
 	path = external/shared-cores/recomp-diagnostics-core
 	url = https://github.com/RetroPortingToolKit/recomp-diagnostics-core.git
+
+[submodule "external/shared-cores/recomp-platform-core"]
+	path = external/shared-cores/recomp-platform-core
+	url = https://github.com/RetroPortingToolKit/recomp-platform-core.git

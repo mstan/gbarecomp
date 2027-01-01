@@ -7,12 +7,13 @@ import android.os.Build;
 import android.os.Bundle;
 import android.util.DisplayMetrics;
 import android.view.DisplayCutout;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
-import org.libsdl.app.SDLActivity;
+import org.retroporting.platform.PlatformActivity;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -28,10 +29,17 @@ import java.nio.charset.StandardCharsets;
  * orientation policy with live rotation, and reports safe-area insets to the
  * runtime so host chrome avoids cutouts and system-gesture edges.
  */
-public class GbaGameActivity extends SDLActivity {
+public class GbaGameActivity extends PlatformActivity {
     private GbaGameConfig config;
     private boolean nativeReady;
     private boolean ownsSaveSession;
+
+    @Override
+    protected void onMenu() {
+        // Back is a game gesture or the runtime menu. Escape can quit the game.
+        onNativeKeyDown(KeyEvent.KEYCODE_BACK);
+        onNativeKeyUp(KeyEvent.KEYCODE_BACK);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {

@@ -71,6 +71,7 @@
 #if defined(__ANDROID__)
 #include <atomic>
 #include <jni.h>
+#include <recomp_platform.h>
 // Safe-area insets (display cutout + system bars) pushed from the Activity's
 // WindowInsets listener. The shared Android template declares the Java side
 // as org.gbarecomp.GbaNative.setSafeInsets(int left, int top, int right,
@@ -439,7 +440,11 @@ struct Backend {
     bool black_bars = false;
     bool insets_from_env = false;    // GBARECOMP_SAFE_INSETS overrides platform
     // Mobile lifecycle / haptics.
+#if defined(__ANDROID__)
+    RpHost platform{};
+#else
     bool backgrounded = false;
+#endif
     SDL_Haptic* haptic = nullptr;
     bool haptic_tried = false;
     // Callback-driven clock-domain bridge (replaces SDL queue push).
@@ -618,6 +623,9 @@ bool open_game_controller(Backend* b, int device_index) {
         !SDL_IsGameController(device_index))
         return false;
 
+#if defined(__ANDROID__)
+    if (!rp_controller_connected(device_index)) return false;
+#endif
     SDL_GameController* controller = SDL_GameControllerOpen(device_index);
     if (!controller) return false;
 #if defined(GBARECOMP_GBA_PAD_BINDS)
@@ -1950,6 +1958,7 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
     b->scale = scale;
     b->title = title ? title : "gbarecomp";
 #if defined(__ANDROID__)
+    rp_init(&b->platform, {});
     b->touch_controls = true;
 #else
     if (const char* touch_env = std::getenv("GBARECOMP_TOUCH_CONTROLS"))
@@ -2005,7 +2014,7 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
                                    : "LandscapeLeft LandscapeRight";
     SDL_SetHint(SDL_HINT_ORIENTATIONS, orientation_hint);
     if (orientation_policy_ == 2) window_flags |= SDL_WINDOW_RESIZABLE;
-    window_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_BORDERLESS;
+    window_flags = rp_window_flags(window_flags | SDL_WINDOW_BORDERLESS);
 #endif
 #if defined(__ANDROID__) && defined(GBARECOMP_GPU_HD_EXPERIMENT)
     // Keep the ES3 context when SDL creates its opengles2 renderer. Without
@@ -2641,6 +2650,7 @@ void HostWindow::close() {
     close_game_controller(b);
     if (b->device_gyro) SDL_SensorClose(b->device_gyro);
 #if defined(__ANDROID__)
+    rp_gameplay(&b->platform, false);
     // The process outlives a game session (a launcher Activity can keep it),
     // but SDL's Android sensor driver binds every event queue to the ALooper
     // of the thread that initialised the subsystem: this session's game
@@ -3446,21 +3456,34 @@ void HostWindow::set_scene_presentation(bool anchor_top, bool black_bars) {
 bool HostWindow::wait_for_foreground() {
     if (!open_ || !impl_) return false;
     auto* b = static_cast<Backend*>(impl_);
+#if defined(__ANDROID__)
+    // A rapid background/foreground pair may already have been drained
+    // together. The caller has flushed its save. Never wait for a second
+    // foreground notification that may never arrive.
+    if (b->platform.stopping) return false;
+    bool resumed = !b->platform.suspended;
+#else
+    bool resumed = false;
+#endif
     std::fprintf(stderr, "host_window: background — emulation suspended\n");
     log_session_health(b, "background");
     if (b->audio_dev) SDL_PauseAudioDevice(b->audio_dev, 1);
     TouchHub::instance().cancel_all(touch_clock_ms());
     clear_touches(b);
-    bool resumed = false;
     SDL_Event e;
-    while (SDL_WaitEvent(&e)) {
+    while (!resumed && SDL_WaitEvent(&e)) {
+#if defined(__ANDROID__)
+        rp_event(&b->platform, &e);
+        if (!rp_poll(&b->platform)) break;
+        resumed = !b->platform.suspended;
+#else
         if (e.type == SDL_QUIT || e.type == SDL_APP_TERMINATING) break;
-        if (e.type == SDL_APP_DIDENTERFOREGROUND) {
-            resumed = true;
-            break;
-        }
+        resumed = e.type == SDL_APP_DIDENTERFOREGROUND;
+#endif
     }
+#if !defined(__ANDROID__)
     b->backgrounded = false;
+#endif
     b->health_prev_present = 0;  // the time away is not a stall
     if (resumed && b->audio_dev) {
         reset_audio();
@@ -3536,6 +3559,12 @@ HostWindow::Events HostWindow::pump() {
 
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+#if defined(__ANDROID__)
+        const bool suspended = b->platform.suspended;
+        rp_event(&b->platform, &e);
+        if (!suspended && b->platform.suspended) ev.enter_background = true;
+        if (e.type == SDL_APP_TERMINATING) ev.terminating = true;
+#endif
 #if SDL_VERSION_ATLEAST(2,0,4)
         if (e.type == SDL_RENDER_DEVICE_RESET || e.type == SDL_RENDER_TARGETS_RESET) {
             if (b->hd_gpu) b->hd_gpu->reset(e.type == SDL_RENDER_DEVICE_RESET);
@@ -3581,6 +3610,7 @@ HostWindow::Events HostWindow::pump() {
         if (!runtime_menu_open(b)) recomp_camera_event(&e,b->controller_id);
 #endif
 #endif
+#if !defined(__ANDROID__)
         if (e.type == SDL_QUIT) {
             ev.quit = true;
         } else if (e.type == SDL_APP_WILLENTERBACKGROUND ||
@@ -3592,7 +3622,9 @@ HostWindow::Events HostWindow::pump() {
         } else if (e.type == SDL_APP_TERMINATING) {
             ev.terminating = true;
             ev.quit = true;
-        } else if (e.type == SDL_JOYDEVICEADDED) {
+        }
+#endif
+        if (e.type == SDL_JOYDEVICEADDED) {
             // SDL announces an unmapped wheel only as a joystick.
             if (!b->controller && !SDL_IsGameController(e.jdevice.which))
                 open_first_game_controller(b);
@@ -3772,6 +3804,10 @@ HostWindow::Events HostWindow::pump() {
         }
     }
 
+#if defined(__ANDROID__)
+    if (!rp_poll(&b->platform)) ev.quit = true;
+#endif
+
     // Gesture timers (long press) run on the host clock between drains so the
     // engine-owned actions below fire while the finger is still held.
     if (touch_input_enabled(b)) {
@@ -3793,6 +3829,13 @@ HostWindow::Events HostWindow::pump() {
     }
 #if defined(GBARECOMP_RUNTIME_UI)
     runtime_ui_repeat(b);
+#endif
+#if defined(__ANDROID__)
+    bool gameplay = !ev.quit;
+#if defined(GBARECOMP_RUNTIME_UI)
+    gameplay = gameplay && !runtime_menu_open(b);
+#endif
+    rp_gameplay(&b->platform, gameplay);
 #endif
 
     // Build the GBA KEYINPUT value from current keyboard state via the

@@ -20,6 +20,9 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:resizeableActivity="true"
         android:theme="@style/GbaTheme">
+        <!-- Native GBA controls share touch events with game-specific gestures. -->
+        <meta-data android:name="recomp.library" android:value="main" />
+        <meta-data android:name="recomp.pad" android:value="none" />
         <meta-data android:name="gbarecomp.title" android:value="${gbaTitle}" />
         <meta-data android:name="gbarecomp.rom_label" android:value="${gbaRomLabel}" />
         <meta-data android:name="gbarecomp.rom_sha1" android:value="${gbaRomSha1}" />
@@ -51,6 +54,7 @@
              re-lays out live instead of the Activity being recreated. -->
         <activity
             android:name="org.gbarecomp.GbaGameActivity"
+            android:enableOnBackInvokedCallback="true"
             android:alwaysRetainTaskState="true"
             android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density"
             android:exported="false"

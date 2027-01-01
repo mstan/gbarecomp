@@ -18,8 +18,7 @@
 #include <pthread.h>
 #include <unistd.h>
 
-#include <SDL.h>
-#include <SDL_system.h>
+#include <recomp_platform.h>
 #endif
 
 namespace gbarecomp {
@@ -131,8 +130,11 @@ void host_stack_guard_arm_current(std::size_t reserve_bytes) {
 bool mobile_prepare_process(std::vector<std::string>& args,
                             const MobileProcessOptions& options) {
 #if defined(__ANDROID__)
-    if (const char* storage = SDL_AndroidGetInternalStoragePath())
-        (void)chdir(storage);
+    const char* storage = rp_data_root();
+    if (!storage || chdir(storage) != 0) {
+        std::fprintf(stderr, "mobile: cannot access private game storage\n");
+        return false;
+    }
     const char* log = options.log_file ? options.log_file : "android-runtime.log";
     // One open file description for both streams: separate freopen()s would
     // give stderr and stdout independent offsets, and each would overwrite
@@ -148,8 +150,7 @@ bool mobile_prepare_process(std::vector<std::string>& args,
     std::fprintf(stderr,
                  "mobile: storage=%s selfheal=report-only "
                  "(dispatch misses bridge loudly -> recomp_master_misses.toml.frag)\n",
-                 SDL_AndroidGetInternalStoragePath()
-                     ? SDL_AndroidGetInternalStoragePath() : "(unknown)");
+                 storage);
     if (args.empty()) args.emplace_back("main");
     if (options.program_name) args[0] = options.program_name;
     if (options.game_config) args.emplace_back(options.game_config);

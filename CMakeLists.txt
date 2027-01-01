@@ -365,6 +365,10 @@ foreach(provider IN ITEMS mod persistence audio input diagnostics presentation)
     endif()
     add_subdirectory("${provider_root}" "${CMAKE_CURRENT_BINARY_DIR}/shared-${provider}" EXCLUDE_FROM_ALL)
 endforeach()
+if(ANDROID)
+    add_subdirectory("${RECOMP_SHARED_CORE_ROOT}/recomp-platform-core"
+        "${CMAKE_CURRENT_BINARY_DIR}/shared-platform" EXCLUDE_FROM_ALL)
+endif()
 add_library(gbarecomp_shared_audio_headers INTERFACE)
 target_include_directories(gbarecomp_shared_audio_headers INTERFACE
     "${RECOMP_SHARED_CORE_ROOT}/recomp-audio-core/include")
@@ -694,6 +698,9 @@ if(GBARECOMP_SDL2_OK)
     # `#include_next <stdlib.h>`.
     target_include_directories(gbarecomp_runtime PUBLIC ${SDL2_INCLUDE_DIRS})
     target_link_libraries(gbarecomp_runtime PUBLIC ${SDL2_LIBRARIES})
+    if(ANDROID)
+        target_link_libraries(gbarecomp_runtime PRIVATE recomp::platform)
+    endif()
 endif()
 if(WIN32 OR MSYS)
     # asset_picker uses GetOpenFileNameA (comdlg32) and MessageBoxA (user32).
@@ -1338,6 +1345,9 @@ add_executable(stack_guard_tests
 target_include_directories(stack_guard_tests PRIVATE src/runtime)
 find_package(Threads REQUIRED)
 target_link_libraries(stack_guard_tests PRIVATE Threads::Threads)
+if(ANDROID)
+    target_link_libraries(stack_guard_tests PRIVATE recomp::platform)
+endif()
 add_test(NAME stack_guard_tests COMMAND stack_guard_tests)
 
 # FramePacer banked-frame throttling — wall-clock pacing, links only
