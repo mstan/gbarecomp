@@ -209,7 +209,11 @@ interfaces so the recompiled game still talks to them through its own driver.
 
 ## Android
 
-The runtime supports Android through the SDL application boundary. The first
+The Android runner uses the [shared Android platform core](https://github.com/RetroPortingToolKit/recomp-platform-core)
+for its SDL activity, lifecycle, storage and controller discovery. GBA keeps
+its native touch gestures, screen rotation, gyro and cartridge save handling.
+Initialize the pinned dependencies with `git submodule update --init --recursive`.
+The first
 public Android game build is
 [*WarioWare: Twisted!*](https://github.com/mstan/WarioWareTwistedRecomp/releases/tag/android-v0.0.1),
 distributed as an experimental arm64 APK with a touch-friendly setup flow,

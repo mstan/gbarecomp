@@ -51,6 +51,7 @@ int game_main(int argc, char** argv) {
     mobile.game_config = GBARECOMP_DEFAULT_GAME_CONFIG;
     mobile.program_name = GBARECOMP_PROGRAM_NAME;
     const bool on_mobile = gbarecomp::mobile_prepare_process(args, mobile);
+    if (gbarecomp::mobile_platform() && !on_mobile) return 1;
     gbarecomp::RunOptions opts;
     opts.launcher_game_version = GBARECOMP_GAME_VERSION;
     opts.launcher_game_config = GBARECOMP_DEFAULT_GAME_CONFIG;
