@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Package a built title with UI, own artwork and catalog; never publishes."""
 from pathlib import Path
-import argparse, hashlib, json, os, shutil, subprocess, sys, tarfile
+import argparse, hashlib, json, os, shutil, subprocess, sys
 import re
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import linux_package
@@ -9,7 +9,7 @@ from consumer_build import pinned_source, resolve_release_version, stage_relativ
 from require_release import require_release
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
-from recomp_archive import write_zip
+from recomp_archive import stage_payload, write_entries, write_tar_gz
 from recomp_windows import imports, stage_sdk_dlls
 
 ROOT = None
@@ -391,13 +391,15 @@ def main():
         tracked_title_inputs(ROOT,title_inputs,mods)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         p.error(str(error))
+    data=stage_payload(stage,version=META['version'],sources=sources,
+                       notices=['licenses/recomp-ui.txt','licenses/SOURCES.md'])
     if windows:
         archive=out/(name+'.zip')
-        write_zip(stage, archive, prefix=name, exclusive=False)
+        write_entries(archive, data, prefix=name, exclusive=False)
     else:
         # Portable directory archive as well as the launchable AppImage.
         archive=out/(name+'.tar.gz')
-        with tarfile.open(archive,'w:gz') as t: t.add(stage,arcname=name)
+        write_tar_gz(archive,data,prefix=name,directories=stage,level=9,exclusive=False)
         # A title without a committed supported icon still
         # receives the portable directory archive, without inventing artwork.
         if icon:
