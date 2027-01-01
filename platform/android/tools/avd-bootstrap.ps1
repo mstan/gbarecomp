@@ -154,10 +154,12 @@ function Invoke-Process {
     [pscustomobject]@{ Output = @($lines); ExitCode = $code }
 }
 
-$sdkRoot = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { "C:\Android\Sdk" }
+. (Join-Path $PSScriptRoot '../../../external/shared-cores/recomp-platform-core/windows/Toolchain.ps1')
+$sdkRoot = Get-RecompAndroidSdk -Candidates @('C:/Android/Sdk')
 $avdManager = Join-Path $sdkRoot "cmdline-tools\latest\bin\avdmanager.bat"
 $emulatorExe = Join-Path $sdkRoot "emulator\emulator.exe"
-$adbPath = (Get-Command adb -ErrorAction Stop).Source
+$adbPath = Join-Path $sdkRoot 'platform-tools/adb.exe'
+if (!(Test-Path -LiteralPath $adbPath -PathType Leaf)) { throw "Missing adb at $adbPath" }
 if (-not (Test-Path -LiteralPath $avdManager)) { throw "avdmanager.bat not found at $avdManager" }
 if (-not (Test-Path -LiteralPath $emulatorExe)) { throw "emulator.exe not found at $emulatorExe" }
 

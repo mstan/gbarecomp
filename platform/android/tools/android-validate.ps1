@@ -169,7 +169,14 @@ function ConvertTo-WindowsCommandLine {
     return $sb.ToString()
 }
 
-$adbPath = (Get-Command adb -ErrorAction Stop).Source
+. (Join-Path $PSScriptRoot '../../../external/shared-cores/recomp-platform-core/windows/Toolchain.ps1')
+$sdkRoot = Get-RecompAndroidSdk -AllowMissing
+if ($sdkRoot) {
+    $adbPath = Join-Path $sdkRoot 'platform-tools/adb.exe'
+    if (!(Test-Path -LiteralPath $adbPath -PathType Leaf)) { throw "Missing adb at $adbPath" }
+} else {
+    $adbPath = (Get-Command adb -ErrorAction Stop).Source
+}
 
 function Get-AdbFullArgList {
     param([string[]]$ArgList)

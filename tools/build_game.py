@@ -70,7 +70,7 @@ def main():
         os.environ['PATH'] = prepend_path(os.environ, prefix / 'bin')['PATH']
         if cmake == 'cmake':
             cmake = prefix / 'bin/cmake.exe'
-        flags += cmake_compilers(bin_dir=prefix / 'bin', cc='gcc.exe', cxx='g++.exe', ninja='ninja.exe')
+        flags += cmake_compilers(build=build, bin_dir=prefix / 'bin', cc='gcc.exe', cxx='g++.exe', ninja='ninja.exe')
     flags += [f'-DGBARECOMP_ROOT={engine.as_posix()}', f'-DRECOMP_UI_ROOT={ui.as_posix()}',
               f'-DGBARECOMP_RUNTIME_UI_ROOT={ui.as_posix()}',
               f'-DGBARECOMP_ROM={a.rom.resolve().as_posix()}',
