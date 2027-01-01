@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_build import build_command, configuration, configure_command
 from recomp_toolchain import cmake_compilers, prepend_path
 
 
@@ -31,7 +32,7 @@ def main():
     p.add_argument('--ui', type=Path, help='Explicit shared launcher preview checkout')
     p.add_argument('--profile', choices=('quick', 'review', 'release'), default='quick')
     p.add_argument('--execution-profile', choices=('hle', 'lle', 'qa-stop'), default='hle')
-    p.add_argument('--jobs', type=int, default=2)
+    p.add_argument('--jobs', type=int, default=os.getenv('CMAKE_BUILD_PARALLEL_LEVEL') or 2)
     p.add_argument('--mingw-root', type=Path, default=Path('C:/msys64/mingw64') if os.name == 'nt' else None)
     p.add_argument('--cmake', default='cmake')
     p.add_argument('--cmake-arg', action='append', default=[],
@@ -49,7 +50,7 @@ def main():
             p.error('Generated files and new clones must be on a non-C: drive')
     temp = cache / 'temp'
     temp.mkdir(parents=True, exist_ok=True)
-    os.environ.update(TEMP=str(temp), TMP=str(temp), CCACHE_DIR=str(cache / 'ccache'),
+    os.environ.update(CMAKE_BUILD_PARALLEL_LEVEL=str(a.jobs), TEMP=str(temp), TMP=str(temp), CCACHE_DIR=str(cache / 'ccache'),
                       SCCACHE_DIR=str(cache / 'sccache'), XDG_CACHE_HOME=str(cache),
                       PYTHONPYCACHEPREFIX=str(cache / 'pycache'))
     if a.repo:
@@ -80,8 +81,8 @@ def main():
               f'-DGBARECOMP_BUILD_JOBS={a.jobs}', f'-DPython3_EXECUTABLE={sys.executable}', '-DGBARECOMP_BUILD_ORACLE=OFF']
     if a.bios:
         flags += [f'-DGBARECOMP_BIOS={a.bios.resolve().as_posix()}']
-    run([cmake, '-S', root, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *flags, *a.cmake_arg])
-    run([cmake, '--build', build, '--target', a.target, '--parallel', a.jobs])
+    run(configure_command(cmake, root, build, [*flags, *a.cmake_arg], config=configuration(a.profile)))
+    run(build_command(cmake, build, a.target, jobs=a.jobs))
 
 
 if __name__ == '__main__':

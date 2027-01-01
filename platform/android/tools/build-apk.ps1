@@ -28,7 +28,7 @@
     Build assembleRelease instead of assembleDebug.
 
 .PARAMETER Jobs
-    Native compile job pool size -> -PgbaNativeJobs=<n>. Default 8.
+    Native compile job pool size -> -PgbaNativeJobs=<n>. Defaults to CMAKE_BUILD_PARALLEL_LEVEL or 8.
 
 .PARAMETER PrivateRom
     Path to a verified ROM dump to embed for a private build -> -PprivateRom=.
@@ -54,7 +54,8 @@ param(
     [string]$RecompUiRoot,
     [string]$Abis,
     [switch]$Release,
-    [int]$Jobs = 8,
+    [ValidateRange(1, 2147483647)]
+    [int]$Jobs = $(if ($env:CMAKE_BUILD_PARALLEL_LEVEL) { [int]$env:CMAKE_BUILD_PARALLEL_LEVEL } else { 8 }),
     [string]$PrivateRom,
     [string]$PrivateBios
 )
@@ -124,6 +125,7 @@ $variant = if ($Release) { "release" } else { "debug" }
 $gradleArgs = [System.Collections.Generic.List[string]]::new()
 $gradleArgs.Add($task)
 $gradleArgs.Add("-PgbaNativeJobs=$Jobs")
+$gradleArgs.Add("--max-workers=$Jobs")
 if ($EngineRoot)   { $gradleArgs.Add("-PgbarecompRoot=$((Resolve-Path -LiteralPath $EngineRoot).Path)") }
 if ($RecompUiRoot) { $gradleArgs.Add("-PrecompUiRoot=$((Resolve-Path -LiteralPath $RecompUiRoot).Path)") }
 if ($Abis)         { $gradleArgs.Add("-PgbaAbis=$Abis") }
@@ -146,6 +148,7 @@ try {
     $psi.Arguments = ConvertTo-WindowsCommandLine -ArgList $gradleArgs
     $psi.WorkingDirectory = $gameDir
     $psi.UseShellExecute = $false
+    $psi.EnvironmentVariables["CMAKE_BUILD_PARALLEL_LEVEL"] = [string]$Jobs
 
     $proc = [System.Diagnostics.Process]::Start($psi)
     try {

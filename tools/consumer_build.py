@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_build import build_command, build_environment, configuration, configure_command, job_count
 from recomp_toolchain import cmake_compilers
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -138,7 +139,7 @@ def commands(root, meta, args):
         tracked = subprocess.run(tracking, cwd=root, capture_output=True, text=True)
         if tracked.returncode or not tracked.stdout.strip():
             raise ValueError("generation_script must be tracked in the selected title source: " + relative)
-    common = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DGBARECOMP_BUILD_ORACLE=OFF",
+    common = ["-DGBARECOMP_BUILD_ORACLE=OFF",
               f"-DGBARECOMP_BUILD_PROFILE={args.profile}",
               "-DGBARECOMP_EXECUTION_PROFILE=hle", *HLE_FLAGS]
     if sys.platform.startswith("linux") and args.profile == "release":
@@ -176,14 +177,15 @@ def commands(root, meta, args):
                 raise ValueError("--staged-pins cannot override the quick build profile")
             if separator and key in source_paths and Path(value).resolve() != source_paths[key]:
                 raise ValueError(f"--staged-pins cannot override the verified {key}")
-    plan = [[args.cmake, "-S", root, "-B", build, *common, *flags]]
+    plan = [configure_command(args.cmake, root, build, [*common, *flags],
+                              config=configuration(args.profile, human=args.package))]
     if args.package:
         plan.append([sys.executable, Path(__file__).with_name("require_release.py"),
                      "--build-dir", build])
     elif args.staged_pins:
         plan.append([sys.executable, Path(__file__).with_name("require_release.py"),
                      "--build-dir", build, "--quick"])
-    plan.append([args.cmake, "--build", build, "--target", target, "--parallel", args.jobs])
+    plan.append(build_command(args.cmake, build, target, jobs=args.jobs))
     return [[str(part) for part in command] for command in plan]
 
 
@@ -211,13 +213,15 @@ def main(argv=None):
     parser.add_argument("--profile", choices=("quick", "review", "release"),
                         help="Default: release when packaging, otherwise quick")
     parser.add_argument("--version", help="Release version override; otherwise use release.json")
-    parser.add_argument("--jobs", type=int, choices=range(1, 9), default=2)
+    parser.add_argument("--jobs", type=int, choices=range(1, 9))
     parser.add_argument("--cmake", default="cmake")
     parser.add_argument("--mingw-root", type=Path,
                         default=Path(os.environ.get("MINGW_PREFIX", "C:/msys64/mingw64")) if os.name == "nt" else None)
     parser.add_argument("--cmake-arg", action="append", default=[])
     parser.add_argument("--plan", action="store_true", help="Validate inputs and print commands without running them")
     args = parser.parse_args(argv)
+    if args.jobs is None:
+        args.jobs = min(8, job_count(default=2))
     args.profile = args.profile or ("release" if args.package else "quick")
     if args.staged_pins and (args.package or args.profile != "quick"):
         parser.error("--staged-pins is only for quick, unpackaged preview builds")
@@ -264,9 +268,10 @@ def main(argv=None):
                           "variant": args.variant, "commands": plan}, indent=2))
         return
     args.build_dir.mkdir(parents=True, exist_ok=True)
+    env = build_environment(args.jobs)
     for command in plan:
         print("+", *command, flush=True)
-        subprocess.run(command, cwd=root, check=True)
+        subprocess.run(command, cwd=root, env=env, check=True)
     try:
         stage_runtime_files(root, args.build_dir, meta)
     except (OSError, ValueError) as error:
@@ -282,7 +287,7 @@ def main(argv=None):
             package_command += ["--version", args.version]
         if args.out_dir:
             package_command += ["--out-dir", str(args.out_dir.resolve())]
-        subprocess.run(package_command, cwd=root, check=True)
+        subprocess.run(package_command, cwd=root, env=env, check=True)
 
 
 if __name__ == "__main__":
