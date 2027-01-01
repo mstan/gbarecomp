@@ -9,6 +9,7 @@ from consumer_build import pinned_source, resolve_release_version, stage_relativ
 from require_release import require_release
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_project import checkout, project_data
 from recomp_archive import stage_payload, write_entries, write_tar_gz
 from recomp_windows import imports, stage_sdk_dlls
 
@@ -276,13 +277,13 @@ def main():
     a=p.parse_args(); ROOT=a.project_root.resolve()
     windows=os.name=='nt'
     if not windows and not sys.platform.startswith('linux'): p.error('Packages are made for Windows and Linux only')
-    engine=(a.engine or ROOT/'gbarecomp').resolve()
-    ui=(a.ui or ROOT/'recomp-ui').resolve()
+    engine=checkout(ROOT,'gbarecomp',a.engine)
+    ui=checkout(ROOT,'recomp-ui',a.ui)
     try:
         sources=release_sources(ROOT,engine,ui)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         p.error(str(error))
-    META=json.loads((ROOT/'release.json').read_text())
+    META=project_data(ROOT,'release.json')
     try:
         META['version']=resolve_release_version(META,a.version,required=True)
         docs=title_path('docs','docs')
