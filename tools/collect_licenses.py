@@ -10,10 +10,12 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import linux_package
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_toolchain import fetch_pinned, file_sha256 as digest
 
 CORE_NAMES = ("audio", "diagnostics", "input", "mod", "persistence", "presentation")
 TCC_URL = "https://download.savannah.gnu.org/releases/tinycc/tcc-0.9.27.tar.bz2"
@@ -125,22 +127,10 @@ def archive_notices(a):
              'libiconv is a separate replaceable LGPL DLL; its source and build inputs are included.', '']
     for filename, url, digest in archive_sources:
         cached = source_cache / filename
-        if not cached.exists():
-            with urllib.request.urlopen(url, timeout=60) as response:
-                cached.write_bytes(response.read())
-        if hashlib.sha256(cached.read_bytes()).hexdigest() != digest:
-            raise RuntimeError(f'Archive dependency source checksum differs: {filename}')
+        fetch_pinned(url, digest, cached)
         shutil.copyfile(cached, archive_out / filename)
         lines.append(f'- {filename}: {url} (SHA-256 {digest})')
     (archive_out / 'SOURCES.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
-
-
-def digest(path):
-    result = hashlib.sha256()
-    with path.open("rb") as stream:
-        while block := stream.read(1 << 20):
-            result.update(block)
-    return result.hexdigest()
 
 
 def load_catalog():
@@ -434,13 +424,7 @@ def collect(args):
         archive = args.tcc_source
         if archive is None:
             archive = args.cache_dir / "tcc-0.9.27.tar.bz2"
-            if not archive.exists():
-                archive.parent.mkdir(parents=True, exist_ok=True)
-                with urllib.request.urlopen(TCC_URL) as response:
-                    data = response.read()
-                if hashlib.sha256(data).hexdigest() != TCC_SHA256:
-                    raise RuntimeError("TinyCC source archive checksum differs")
-                archive.write_bytes(data)
+            fetch_pinned(TCC_URL, TCC_SHA256, archive)
         tinycc_source(archive, output / "TinyCC")
 
     if getattr(args, 'archive_root', None):
