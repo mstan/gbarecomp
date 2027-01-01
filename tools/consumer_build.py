@@ -10,6 +10,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_toolchain import cmake_compilers
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from linux_package import RUNPATH
 
@@ -143,10 +146,8 @@ def commands(root, meta, args):
         common += ["-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON", f"-DCMAKE_INSTALL_RPATH={RUNPATH}"]
     if args.mingw_root:
         prefix = args.mingw_root.resolve()
-        common += [f"-DCMAKE_C_COMPILER={(prefix/'bin/cc.exe').as_posix()}",
-                   f"-DCMAKE_CXX_COMPILER={(prefix/'bin/c++.exe').as_posix()}",
-                   f"-DCMAKE_MAKE_PROGRAM={(prefix/'bin/ninja.exe').as_posix()}",
-                   f"-DSDL2_INCLUDE_DIR={(prefix/'include/SDL2').as_posix()}",
+        common += cmake_compilers(bin_dir=prefix / "bin", cc="cc.exe", cxx="c++.exe", ninja="ninja.exe")
+        common += [f"-DSDL2_INCLUDE_DIR={(prefix/'include/SDL2').as_posix()}",
                    f"-DSDL2_LIBRARY={(prefix/'lib/libSDL2.dll.a').as_posix()}"]
     flags = [f"-DGBARECOMP_ROOT={engine.as_posix()}", f"-DRECOMP_UI_ROOT={ui.as_posix()}",
              f"-DGBARECOMP_RUNTIME_UI_ROOT={ui.as_posix()}",
