@@ -7,6 +7,9 @@ from pathlib import Path
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_toolchain import cmake_compilers, prepend_path
+
 
 def run(argv, cwd=None):
     print('+', *map(str, argv), flush=True)
@@ -64,12 +67,10 @@ def main():
     flags = []
     if a.mingw_root:
         prefix = a.mingw_root.resolve()
-        os.environ['PATH'] = str(prefix / 'bin') + os.pathsep + os.environ['PATH']
+        os.environ['PATH'] = prepend_path(os.environ, prefix / 'bin')['PATH']
         if cmake == 'cmake':
             cmake = prefix / 'bin/cmake.exe'
-        flags += [f'-DCMAKE_C_COMPILER={prefix.as_posix()}/bin/gcc.exe',
-                  f'-DCMAKE_CXX_COMPILER={prefix.as_posix()}/bin/g++.exe',
-                  f'-DCMAKE_MAKE_PROGRAM={prefix.as_posix()}/bin/ninja.exe']
+        flags += cmake_compilers(bin_dir=prefix / 'bin', cc='gcc.exe', cxx='g++.exe', ninja='ninja.exe')
     flags += [f'-DGBARECOMP_ROOT={engine.as_posix()}', f'-DRECOMP_UI_ROOT={ui.as_posix()}',
               f'-DGBARECOMP_RUNTIME_UI_ROOT={ui.as_posix()}',
               f'-DGBARECOMP_ROM={a.rom.resolve().as_posix()}',
