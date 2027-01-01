@@ -58,6 +58,8 @@ void runtime_restore_timing_values(const RuntimeTimingContext&);
 // harness. CPU instructions accrue cycle debt; the session advances devices
 // for every machine on one timeline. No machine's hardware runs ahead.
 void runtime_session_execution(bool enabled);
+// A linked session runs devices between instructions: none of its interrupts is taken during one.
+bool runtime_in_session_execution();
 void runtime_session_begin_instruction();
 void runtime_session_begin_slice(std::uint64_t deadline, std::uint64_t* solo_clock = nullptr);
 void runtime_session_sync_device_access();
