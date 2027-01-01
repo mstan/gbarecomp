@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_project import checkout, project_data
 from recomp_build import build_command, build_environment, configuration, configure_command, job_count
 from recomp_toolchain import cmake_compilers
 
@@ -228,7 +229,7 @@ def main(argv=None):
     if args.package and args.profile != "release":
         parser.error("Packaging requires --profile release")
     root = args.project_root.resolve()
-    meta = json.loads((root / "release.json").read_text())
+    meta = project_data(root, "release.json")
     try:
         args.generation_inputs = {}
         for value in args.generation_input:
@@ -245,8 +246,8 @@ def main(argv=None):
     args.variant = "usa" if args.usa else args.variant or meta["default_variant"]
     if args.variant not in meta["variants"]:
         parser.error(f"Unsupported variant: {args.variant}")
-    args.engine = (args.engine or root / "gbarecomp").resolve()
-    args.ui = (args.ui or root / "recomp-ui").resolve()
+    args.engine = checkout(root, "gbarecomp", args.engine)
+    args.ui = checkout(root, "recomp-ui", args.ui)
     args.build_dir = args.build_dir or root / f'build-{"windows" if os.name == "nt" else "linux"}-{args.variant}'
     if args.mingw_root:
         os.environ["PATH"] = str(args.mingw_root / "bin") + os.pathsep + os.environ["PATH"]
