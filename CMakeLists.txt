@@ -1546,6 +1546,7 @@ add_gbarecomp_runtime_stack_test(vertical_obj_tests tests/ppu/vertical_obj_test.
 add_gbarecomp_runtime_stack_test(dma_tests tests/dma/test_main.cpp)
 add_gbarecomp_runtime_stack_test(dma_bulk_tests tests/dma/bulk_test_main.cpp)
 add_gbarecomp_runtime_stack_test(timer_tests tests/timers/test_main.cpp)
+add_gbarecomp_runtime_stack_test(vblank_hook_mmio_tests tests/runtime/vblank_hook_mmio_test.cpp)
 add_gbarecomp_runtime_stack_test(device_audio_window_tests tests/runtime/device_audio_window_test.cpp)
 target_compile_definitions(device_audio_window_tests PRIVATE
     GBARECOMP_TEST_DEVICE_AUDIO_WINDOWS=1)

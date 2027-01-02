@@ -805,6 +805,11 @@ extern "C" void runtime_mmio_catch_up(void) {
         if (g_solo_clock) gbarecomp::runtime_session_sync_device_access();
         return;
     }
+    // A host hook run from tick_devices (vblank input, frame start) may read
+    // MMIO. The pending cycles are being materialized right then and are cleared
+    // only afterwards: ticking them again would advance the devices twice and run
+    // the same hook from inside itself.
+    if (g_in_device_tick) return;
     // A shadow/transactional re-run must not materialize the real machine's
     // pending time. The bus observer will reject or diagnose the MMIO access;
     // flushing here first would irreversibly advance PPU/audio/timers despite
