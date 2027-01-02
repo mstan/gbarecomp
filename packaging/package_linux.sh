@@ -60,6 +60,7 @@ case "$APP_NAME" in
 esac
 [ "$(uname -s)" = "Linux" ] || { echo "package_linux.sh only runs on Linux" >&2; exit 1; }
 
+CORE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../external/shared-cores/recomp-platform-core" && pwd)"
 ROOT="$(cd -- "$ROOT" && pwd -P)"
 cd -- "$ROOT"
 case "$BUILD_DIR" in
@@ -102,10 +103,13 @@ cp "$EXE" "$OUT/$TARGET"
 # any machine with a different kernel/driver/glibc than the build box. Bundling
 # libGL in particular breaks hardware acceleration.
 echo "==> collect shared libraries"
-KEEP_OUT='^(linux-vdso|ld-linux|libc|libm|libdl|libpthread|librt|libstdc\+\+|libgcc_s|libGL|libGLX|libGLdispatch|libEGL|libOpenGL|libX11|libxcb|libwayland|libdrm|libgbm|libasound|libpulse)'
+# The names come from the platform core; the package check uses the same list.
+# libOpenGL.so.0 is not on it and must not be copied either: the check refuses
+# a program that needs it, and libGL.so.1 is the one to link.
+KEEP_OUT="$(python3 -c 'import json, sys; print(*json.load(open(sys.argv[1]))["system"], "libOpenGL.so.0", sep="\n")' "$CORE/linux/RuntimePolicy.json")"
 ldd "$OUT/$TARGET" | awk '/=> \//{print $3}' | sort -u | while read -r so; do
     base="$(basename "$so")"
-    if echo "$base" | grep -qE "$KEEP_OUT"; then continue; fi
+    if grep -qxF -- "$base" <<<"$KEEP_OUT"; then continue; fi
     [ -f "$OUT/$base" ] && continue
     cp -L "$so" "$OUT/$base"
     echo "    + $base"
@@ -179,8 +183,14 @@ else
 fi
 
 echo "==> tarball"
-( cd "$RELEASE_STAGE" && tar -czf "$APP_NAME-linux-$ARCH.tar.gz" -- \
-    "$APP_NAME-linux-$ARCH" )
+# The writer refuses a package with a missing library or a too new glibc.
+PYTHONPATH="$CORE" python3 - "$OUT" <<'PY'
+import sys
+from recomp_archive import stage_payload, write_tar_gz
+stage = sys.argv[1]
+write_tar_gz(stage + ".tar.gz", stage_payload(stage, preserve_links=True), prefix=stage.rsplit("/", 1)[1],
+             directories=stage, exclusive=False)
+PY
 echo "    release-stage/$APP_NAME-linux-$ARCH.tar.gz"
 
 echo

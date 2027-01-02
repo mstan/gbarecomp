@@ -10,6 +10,9 @@ import stat
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"))
+from recomp_archive import write_zip
+
 
 ARCHIVE = "gbarecomp-cli-windows-x86_64.zip"
 CORE_RUNTIME_TYPES = Path("external/arm-recomp-core/profiles/armv4t_gba/runtime_arm_types.h")
@@ -131,9 +134,8 @@ def main() -> int:
         encoding="utf-8",
         newline="\n",
     )
-    archive = Path(shutil.make_archive(
-        str(output / ARCHIVE.removesuffix(".zip")), "zip", package
-    ))
+    archive = output / ARCHIVE
+    write_zip(package, archive, exclusive=False)
     print(f"Created {archive} ({archive.stat().st_size} bytes)")
     return 0
 

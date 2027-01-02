@@ -48,6 +48,15 @@ if ($LASTEXITCODE -ne 0) { throw "Release build failed ($LASTEXITCODE)." }
 $BuiltExe = Join-Path $BuildPath "bios_smoke.exe"
 & "$MingwBin\strip.exe" $BuiltExe
 
+# A player's computer has only Windows' own libraries. Refuse anything else.
+. (Join-Path $Root 'external/shared-cores/recomp-platform-core/windows/PackageCheck.ps1')
+$env:RECOMP_PYTHON = (Get-Command $Python -ErrorAction Stop).Source
+$Stage = Join-Path $BuildPath 'release-stage'
+if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
+New-Item -ItemType Directory -Path $Stage | Out-Null
+Copy-Item -LiteralPath $BuiltExe -Destination $Stage
+Write-Host (Assert-RecompPackage -StageDir $Stage)
+
 # Rename to gba.exe and drop in the repo root.
 if (Test-Path $ExeOut) {
     Remove-Item -Force $ExeOut
@@ -57,9 +66,3 @@ Copy-Item $BuiltExe $ExeOut
 Write-Host ""
 Write-Host "Built standalone: $ExeOut"
 Get-Item $ExeOut | Format-List FullName, Length
-
-# Confirm no third-party DLL dependencies sneaked in (only Windows
-# system DLLs should appear).
-Write-Host ""
-Write-Host "DLL imports (should be Windows system DLLs only):"
-& "$MingwBin\objdump.exe" -p $ExeOut | Select-String 'DLL Name'

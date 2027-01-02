@@ -55,8 +55,9 @@ class Dependencies(Folder):
         self.assertEqual(highest, {"GLIBC": "2.35", "GLIBCXX": "3.4.30"})
 
     def test_unpackaged_library_is_refused(self):
-        with self.assertRaisesRegex(ValueError, "Game needs libfreetype.so.6"):
-            self.check({"Game": (["libfreetype.so.6"], ["$ORIGIN/lib"], [])})
+        for library in ("libpng16.so.16", "libOpenGL.so.0"):
+            with self.subTest(library), self.assertRaisesRegex(ValueError, f"Game needs {library}"):
+                self.check({"Game": ([library], ["$ORIGIN/lib"], [])})
 
     def test_library_must_be_where_the_run_path_looks(self):
         with self.assertRaisesRegex(ValueError, "Game needs libSDL2-2.0.so.0"):
@@ -120,7 +121,7 @@ class LinkRecord(Folder):
         self.assertEqual(sorted(linux.contents(self.root / "stage")), ["Game", "lib/libSDL2-2.0.so.0"])
 
     def test_unrecorded_libraries_are_refused(self):
-        for library in ("libz.a", "libfreetype.so", "libm.a"):
+        for library in ("libz.a", "libpng16.so", "libOpenGL.so", "libm.a"):
             with self.subTest(library), self.assertRaisesRegex(ValueError, "without a component record"):
                 linux.components(self.record(f"{self.root.as_posix()}/system/{library}"), "Game")
 
