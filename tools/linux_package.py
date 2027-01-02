@@ -20,12 +20,9 @@ import subprocess
 MAGIC = b"\x7fELF"
 # Ubuntu 22.04, the oldest supported system.
 FLOOR = {"GLIBC": (2, 35), "GLIBCXX": (3, 4, 30), "CXXABI": (1, 3, 13), "GCC": (12, 0, 0)}
-# Present on every desktop Linux system. The C++ and GCC runtimes stay with the
-# system: a graphics driver loaded into the game may need newer ones than ours.
-SYSTEM_LIBRARIES = {
-    "ld-linux-x86-64.so.2", "libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1",
-    "libgcc_s.so.1", "libstdc++.so.6", "libGL.so.1", "libOpenGL.so.0", "libEGL.so.1", "libGLX.so.0",
-}
+PLATFORM_CORE = Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core"
+# Present on every desktop Linux system; the file names its source.
+SYSTEM_LIBRARIES = set(json.loads((PLATFORM_CORE / "linux/RuntimePolicy.json").read_text(encoding="utf-8"))["system"])
 SYSTEM_LINK_FLAGS = {"-lm", "-ldl", "-lpthread", "-lrt", "-pthread"}
 # consumer_build.py links release programs with this run path. AppRun exports
 # no library path: the system programs that the launcher starts (file dialogs,
@@ -36,7 +33,7 @@ RECORDS = "share/recomp-release/components"
 # Code the GCC driver links into every program: C start-up objects, the static
 # part of the C library and the GCC support library, plus C++ header code.
 ALWAYS_LINKED = ("crt1.o", "crtbeginS.o", "libc_nonshared.a", "libgcc.a", "libstdc++.a")
-APPIMAGE_PACKAGER = Path(__file__).resolve().parents[1] / "external/shared-cores/recomp-platform-core/linux/appimage.py"
+APPIMAGE_PACKAGER = PLATFORM_CORE / "linux/appimage.py"
 DOCUMENTS = ("README.md", "LICENSE", "PERMISSIONS.md")
 
 
