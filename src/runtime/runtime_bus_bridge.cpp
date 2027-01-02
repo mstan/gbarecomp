@@ -1072,6 +1072,13 @@ extern "C" void runtime_idle_backedge(uint32_t header_pc) {
 // runner and by bounded, passive headless frame runs; unset for TCP and
 // frame-driven input/replay paths, which keep the unwind-and-redispatch path.
 std::function<bool()> g_frame_present_hook;
+// Shows the completed frame when its VBlank finds the guest inside an interrupt
+// handler, where the present hook has to wait. A handler that runs for part of
+// the next frame would otherwise delay the picture by as much, and leave the
+// work of up to two frames for the interval after it. Display, sound and pacing
+// only: it must not touch the guest or unwind it.
+std::function<void()> g_frame_early_present_hook;
+unsigned long long g_early_presented_vblank_start = 0;
 // Sticky quit: once the present hook requests exit, EVERY subsequent yield must
 // unwind (return true) so the guest's whole host call stack pops back to the
 // runner — one return only frees one frame. Cleared when a hook is (re)set.
@@ -1143,6 +1150,11 @@ void runtime_set_frame_present_hook(std::function<bool()> h) {
     g_frame_present_hook = std::move(h);
     g_frame_present_quit = false;
     g_frame_present_unwind = false;
+}
+
+void runtime_set_frame_early_present_hook(std::function<void()> h) {
+    g_frame_early_present_hook = std::move(h);
+    g_early_presented_vblank_start = g_runtime_vblank_starts;
 }
 
 void runtime_request_present_unwind() {
@@ -1343,6 +1355,12 @@ extern "C" bool runtime_should_yield(void) {
         const char* e = std::getenv("GBARECOMP_YIELD_ON_VBLANK");
         return !(e && e[0] == '0' && e[1] == '\0');
     }();
+    if (g_irq_nest_depth != 0u && g_frame_early_present_hook &&
+        g_runtime_vblank_starts != g_runtime_yielded_vblank_start &&
+        g_runtime_vblank_starts != g_early_presented_vblank_start) {
+        g_early_presented_vblank_start = g_runtime_vblank_starts;
+        g_frame_early_present_hook();
+    }
     if (yield_on_vblank && g_irq_nest_depth == 0u &&
         g_runtime_vblank_starts != g_runtime_yielded_vblank_start) {
         const uint32_t mode = g_cpu.cpsr & 0x1Fu;

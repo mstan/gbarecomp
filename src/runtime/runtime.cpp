@@ -119,6 +119,7 @@ extern "C" unsigned long long g_runtime_irq_entries;
 // a hook makes the per-VBlank frame-present yield present + resume in place
 // instead of unwinding the guest stack — see the windowed runner below.
 void runtime_set_frame_present_hook(std::function<bool()>);
+void runtime_set_frame_early_present_hook(std::function<void()>);
 void runtime_request_present_unwind();
 void runtime_mark_present_stack_base();
 void runtime_set_host_service_hook(std::function<void()>);
@@ -3276,6 +3277,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         GbaStageCounters prev{};
         uint64_t prev_interp = 0;
         uint64_t diag_begin_ns = 0;  // accumulated by the boundary's frame_begin
+        // Spent by an early present since the last boundary, inside the guest's time.
+        uint64_t early_present_ns = 0, early_audio_ns = 0, early_pacer_ns = 0;
         std::string dump_path;
         // Totals over every recorded frame (the ring keeps the tail).
         double sum_us[11] = {};
@@ -3310,7 +3313,10 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             };
             const uint32_t scan = clock_us(now.scanline_clock - prev.scanline_clock);
             const uint32_t dev = clock_us(now.device_clock - prev.device_clock);
-            const uint32_t between = prev_exit_ns ? us(prev_exit_ns, tp) : 0;
+            const uint32_t early = static_cast<uint32_t>(
+                (early_present_ns + early_audio_ns + early_pacer_ns) / 1000ull);
+            uint32_t between = prev_exit_ns ? us(prev_exit_ns, tp) : 0;
+            between = between > early ? between - early : 0;
             s.scanline_us = prev_exit_ns ? scan : 0;
             s.devices_us = prev_exit_ns ? (dev > scan ? dev - scan : 0) : 0;
             const uint32_t device_total = s.scanline_us + s.devices_us;
@@ -3324,6 +3330,10 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             s.pump_us = pump > begin_us ? pump - begin_us : 0;
             s.pacer_us = us(t4, t5);
             diag_begin_ns = 0;
+            s.present_us += static_cast<uint32_t>(early_present_ns / 1000ull);
+            s.audio_us += static_cast<uint32_t>(early_audio_ns / 1000ull);
+            s.pacer_us += static_cast<uint32_t>(early_pacer_ns / 1000ull);
+            early_present_ns = early_audio_ns = early_pacer_ns = 0;
             const unsigned long long cc = overlay_game_thread_compile_ns();
             s.compile_us = static_cast<uint32_t>(
                 (cc - prev_compile_ns) / 1000ull);
@@ -5073,12 +5083,60 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             }
         }
     }
+    // Two boundaries present a windowed game: the hook below, at the first
+    // instruction outside an interrupt handler, and the runner loop, after
+    // scanline 0. A game that alternates between them, or has a long handler,
+    // gets its pictures unevenly: one interval with almost no work, the next
+    // with the work of two frames, and that one is late. So each picture is
+    // shown and paced once, as soon as its VBlank completes it, and a boundary
+    // that finds it shown does only the rest (input, states, the menu), at the
+    // same point of the guest's execution as ever.
+    bool early_present = false;
+    uint64_t shown_vblank = 0, shown_epoch = ~0ull;
+    const auto picture_shown = [&] {
+        return early_present && shown_vblank == g_runtime_vblank_starts &&
+               shown_epoch == g_runtime_state_epoch;
+    };
+    const auto mark_shown = [&] {
+        shown_vblank = g_runtime_vblank_starts;
+        shown_epoch = g_runtime_state_epoch;
+    };
+    // Show, sound and pace, and nothing else: also runs inside a handler.
+    const auto show_frame = [&] {
+        // After a load, and with the menu or fast forward on, the regular
+        // boundary does all of it.
+        if (shown_epoch != g_runtime_state_epoch || !ppu.has_latched_framebuffer() ||
+            fast_forward_active || host_paused || host_quit || diag.playing()) return;
+#if defined(GBARECOMP_RUNTIME_UI)
+        if (runtime_ui_context.ui && recomp_runtime_ui_is_open(runtime_ui_context.ui)) return;
+#endif
+        const uint64_t t0 = FramePhaseRing::now_ns();
+        std::memcpy(live_fb.data(), ppu.latched_framebuffer(), ppu.render_bytes());
+        present_live_frame();
+        const uint64_t t1 = FramePhaseRing::now_ns();
+        drain_host_audio();
+        const uint64_t t2 = FramePhaseRing::now_ns();
+        if (pacer) pacer->wait_for_next_frame();
+        frame_phase.early_present_ns += t1 - t0;
+        frame_phase.early_audio_ns += t2 - t1;
+        frame_phase.early_pacer_ns += FramePhaseRing::now_ns() - t2;
+        mark_shown();
+    };
     if (args.window && present_in_place) {
         std::fprintf(stderr, "[gbarecomp:runtime] present-in-place ON "
                      "(frame-boundary resume misses eliminated structurally; "
                      "GBARECOMP_PRESENT_IN_PLACE=0 to disable)\n");
+#if !defined(GBARECOMP_WEB_HOST) && !defined(GBARECOMP_NATIVE_DRAW_JOBS)
+        // GBARECOMP_EARLY_PRESENT=0 waits for the interrupt handler, as before.
+        const char* early_env = std::getenv("GBARECOMP_EARLY_PRESENT");
+        early_present = !early_env || early_env[0] != '0';
+        if (early_present) runtime_set_frame_early_present_hook(show_frame);
+#endif
         runtime_set_frame_present_hook([&]() -> bool {
             uint64_t frame = ppu.frame_count();
+            // frame_count() steps at scanline 0, so the boundary before may have
+            // taken this number already. Nothing else is due, but the picture is new.
+            if (early_present && frame == last_presented_frame && !picture_shown()) show_frame();
             if (frame != last_presented_frame) {
                 // The previous frame has executed: fingerprint it before any
                 // host work at this boundary.
@@ -5095,13 +5153,15 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 const bool present_frame = !fast_forward_active ||
                     (frame % static_cast<uint64_t>(
                          fast_forward_multiplier) == 0);
-                if (present_frame) {
+                const bool paced = picture_shown();
+                // A resized window is drawn again in its new shape.
+                const bool view_changed = present_frame && sync_resize_driven_view();
+                const bool show = present_frame && (view_changed || !paced);
+                if (show) {
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-                    (void)sync_resize_driven_view();
                     if (!ppu.native_draw_frame())
                         std::fill(live_fb.begin(),live_fb.end(),0);
 #else
-                    const bool view_changed = sync_resize_driven_view();
                     if (ppu.has_latched_framebuffer() && !view_changed) {
                         std::memcpy(live_fb.data(), ppu.latched_framebuffer(),
                                     ppu.render_bytes());
@@ -5113,7 +5173,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 #endif
                 }
                 if (phase_active) fp_t1 = FramePhaseRing::now_ns();
-                if (present_frame) present_live_frame();
+                if (show) { present_live_frame(); mark_shown(); }
                 if (phase_active) fp_t2 = FramePhaseRing::now_ns();
                 drain_host_audio();
                 // Windowed present-in-place stays inside one step_once() for
@@ -5149,7 +5209,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                     if ((args.frames >= 0 && frames_presented >= args.frames) ||
                         gbarecomp::capture::should_exit())
                         host_quit = true;
-                    if (pacer) pacer->wait_for_next_frame(banked_frames);
+                    if (pacer && !paced) pacer->wait_for_next_frame(banked_frames);
                 }
                 if (phase_active) {
                     frame_phase.record(frame, fp_tp, fp_t0, fp_t1, fp_t2, fp_t3,
@@ -5546,13 +5606,15 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 const bool present_frame = !fast_forward_active ||
                     (frame % static_cast<uint64_t>(
                          fast_forward_multiplier) == 0);
-                if (present_frame) {
+                const bool paced = picture_shown();
+                // A resized window is drawn again in its new shape.
+                const bool view_changed = present_frame && sync_resize_driven_view();
+                const bool show = present_frame && (view_changed || !paced);
+                if (show) {
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
-                    (void)sync_resize_driven_view();
                     if (!ppu.native_draw_frame())
                         std::fill(live_fb.begin(),live_fb.end(),0);
 #else
-                    const bool view_changed = sync_resize_driven_view();
                     if (ppu.has_latched_framebuffer() && !view_changed) {
                         std::memcpy(live_fb.data(), ppu.latched_framebuffer(),
                                     ppu.render_bytes());
@@ -5564,7 +5626,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 #endif
                 }
                 if (phase_active) fp_t1 = FramePhaseRing::now_ns();
-                if (present_frame) present_live_frame();
+                if (show) { present_live_frame(); mark_shown(); }
                 // Framedump (capture runs only) is attributed to present_us.
                 if (framedump_dir && frame >= framedump_start &&
                     framedump_written < framedump_max) {
@@ -5603,7 +5665,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                     // Normal play presents/paces every frame. Fast-forward
                     // runs N guest frames per one paced host presentation,
                     // making its selected multiplier independent of monitor Hz.
-                    if (pacer) pacer->wait_for_next_frame(banked_frames);
+                    if (pacer && !paced) pacer->wait_for_next_frame(banked_frames);
                 }
                 if (phase_active) {
                     frame_phase.record(frame, fp_tp, fp_t0, fp_t1, fp_t2, fp_t3,
@@ -5636,6 +5698,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     // Drop the present-in-place hook before the captured runner locals (win,
     // pacer, live_fb, …) go out of scope at function return.
     runtime_set_frame_present_hook(nullptr);
+    runtime_set_frame_early_present_hook(nullptr);
     runtime_set_host_service_hook(nullptr);
     frame_phase.dump();  // HP-002: CSV of the always-on ring when requested
     std::fprintf(stderr, "[GBA-PATH-AUDIT] phase=exit build=%s execution=%s debug_rings=%d fallback=linked\n",
