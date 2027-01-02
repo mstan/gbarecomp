@@ -27,7 +27,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -167,11 +166,13 @@ public class GbaSetupActivity extends Activity {
             try {
                 installVerifiedAsset(uri, bios);
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     setBusy(false, null);
                     refreshStatus();
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     setBusy(false, null);
                     refreshStatus();
                     showError(bios ? "BIOS not accepted" : "ROM not accepted",
@@ -560,25 +561,12 @@ public class GbaSetupActivity extends Activity {
                 "%s is not the supported clean %s dump.\n\nSize: %,d bytes (expected %,d)\nSHA-1: %s",
                 displayName, bios ? "GBA BIOS" : config.romLabel, total, expectedSize, actual));
         }
-        if (destination.exists() && !destination.delete()) {
+        // rename() replaces the old file in one step. Deleting it first, or copying
+        // over it, leaves no file or a cut one when the app is killed or the disk
+        // is full, and a file of the right size is taken for a verified one.
+        if (!temporary.renameTo(destination)) {
             temporary.delete();
             throw new IOException("Could not replace the previously imported file.");
-        }
-        if (!temporary.renameTo(destination)) {
-            copyFile(temporary, destination);
-            temporary.delete();
-        }
-    }
-
-    private static void copyFile(File source, File destination) throws IOException {
-        try (FileInputStream input = new FileInputStream(source);
-             FileOutputStream output = new FileOutputStream(destination)) {
-            byte[] buffer = new byte[1024 * 1024];
-            int read;
-            while ((read = input.read(buffer)) >= 0) {
-                if (read > 0) output.write(buffer, 0, read);
-            }
-            output.getFD().sync();
         }
     }
 

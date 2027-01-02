@@ -24,6 +24,14 @@ int main() {
     { std::ofstream file(save); file << "new progress"; }
     check(!gbarecomp::suspend_marker_matches_battery(marker, save), "failed refresh preserves newer save");
     check(!gbarecomp::write_suspend_marker(root.string(), save, 3), "marker write errors are reported");
+    check(!fs::exists(root.string() + ".tmp"), "a failed marker leaves no temporary file");
+    // A write that cannot finish must leave the marker that is already there.
+    check(gbarecomp::write_suspend_marker(marker, save, 4), "marker is replaced");
+    check(!fs::exists(marker + ".tmp"), "a written marker leaves no temporary file");
+    fs::create_directory(marker + ".tmp");
+    check(!gbarecomp::write_suspend_marker(marker, save, 5), "an unfinished write is reported");
+    check(gbarecomp::suspend_marker_matches_battery(marker, save), "an unfinished write keeps the old marker");
+    fs::remove(marker + ".tmp");
     { std::ofstream file(marker); file << "2\n"; }
     check(!gbarecomp::suspend_marker_matches_battery(marker, save), "incomplete marker cannot resume");
     fs::remove(marker); fs::remove(save); fs::remove(root);

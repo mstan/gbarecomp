@@ -4494,8 +4494,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             const bool ran = ppu.frame_count() > 0;
             const bool suspended = ran && do_savestate_save(state_path, e);
             if (!ran) e = "no frame run, previous state kept";
-            if (suspended) {
-                write_suspend_marker(suspend_marker_path(), args.save_path, ppu.frame_count());
+            if (suspended && !write_suspend_marker(suspend_marker_path(), args.save_path,
+                                                   ppu.frame_count())) {
+                // An older marker stays: it still resumes this state while the
+                // cartridge save it names is unchanged.
+                std::fprintf(stderr, "[gbarecomp:runtime] could not write the resume marker\n");
             }
             if (ev.terminating) suspend_on_exit = suspended || !ran;
             std::fprintf(stderr,
