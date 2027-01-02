@@ -26,10 +26,23 @@ inline bool write_suspend_marker(const std::string& marker, const std::string& s
                                  std::uint64_t frame) {
     const auto fingerprint = suspend_battery_fingerprint(save);
     if (fingerprint.empty()) return false;
-    std::ofstream file(marker, std::ios::trunc);
-    file << frame << '\n' << fingerprint << '\n';
-    file.flush();
-    return static_cast<bool>(file);
+    // Through a temporary file: an app killed in the middle would otherwise
+    // leave a cut marker, and the state beside it would not be resumed.
+    const std::string temporary = marker + ".tmp";
+    std::error_code ec;
+    {
+        std::ofstream file(temporary, std::ios::trunc);
+        file << frame << '\n' << fingerprint << '\n';
+        file.close();
+        if (!file) {
+            std::filesystem::remove(temporary, ec);
+            return false;
+        }
+    }
+    std::filesystem::rename(temporary, marker, ec);
+    if (!ec) return true;
+    std::filesystem::remove(temporary, ec);
+    return false;
 }
 
 inline bool suspend_marker_matches_battery(const std::string& marker,
